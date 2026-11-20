@@ -17,10 +17,12 @@ import { parseJson } from "../db";
 import type { CompanyResearchInput, DiscoveryCriteria, DiscoveryInput, FacilityType, MatchKind, Provenance, ResultReviewStatus, ReviewReason, RouteType } from "../types";
 import type { AskFor, RouteView } from "../api-types";
 import { FACILITY_TYPE_LABEL, ROUTE_TYPE_LABEL } from "../types";
-import { bestRoutes, contactStatus, evidenceForSubjects, facilityDisplayName, getFacilityRow, repRejectedFacility, routeViews, searchCounts as readSearchCounts, type FacilityRow } from "../read";
+import { evidenceForSubjects, facilityDisplayName, getFacilityRow, repRejectedFacility, routeViews, searchCounts as readSearchCounts, type FacilityRow } from "../read";
 import { audit } from "../repo";
 import { buildBrief, collectOperatingFacts, describeFact, facilityTagRows, routeDateClause, tagStrength, type OperatingFact, type TagRow } from "../research/brief";
 import { askForPhrase, nextActionLine, siteNoun, sitePhrase } from "../callprep";
+// Who to ask for on a route is the call prep's rule (one source; prep.ts reads this module's helpers only inside functions).
+import { callRouteFor } from "../calls/prep";
 import { identityQuestion } from "../talktrack";
 import { matchReasonFor, prepareCriteria, sharedWorkflowFor, universalOnly, type PreparedCriteria } from "../research/matching";
 import { factOrgIds, resolveOrgSet } from "../research/orgset";
@@ -439,7 +441,9 @@ function requestOrder(refProducts: string[], hinted: string[]): string[] {
 function referenceContext(db: DB, judge: EvidenceJudge, s: SearchRow): RefContext | null {
   if (s.input_kind === "saved_records") return null;
   const crit = parseJson<DiscoveryCriteria | null>(s.criteria_json, null);
-  if (!crit) return null;
+  // Criteria without term lists (an empty "{}") compare nothing: identity, duplicate and route rules only, as for an
+  // unreadable criteria row.
+  if (!crit || !Array.isArray(crit.productTerms) || !Array.isArray(crit.workSteps)) return null;
   const input = runInput<DiscoveryInput>(db, s.run_id);
   const hint = input?.criteriaHint ?? {};
   const hintProducts = (hint.productTerms ?? []).map((x) => x.toLowerCase());
@@ -614,27 +618,6 @@ function isCustomerFacility(db: DB, f: FacilityRow): boolean {
   return !!db.prepare(`SELECT 1 FROM organizations WHERE crm_status = 'customer' AND id IN (${ph(ids.length)}) LIMIT 1`).get(...ids);
 }
 
-function roleToAskFor(type: FacilityType): string {
-  if (type === "co_packer") return "plant manager";
-  if (type === "fulfillment_center" || type === "distribution_center") return "fulfillment operations lead";
-  if (type === "production_plant") return "packaging manager";
-  return "operations lead";
-}
-
-/** The role to ask for: a stored role-only contact at the site (packaging / plant ops first), else by facility type. */
-function storedRoleToAskFor(db: DB, f: FacilityRow): string {
-  const rows = db
-    .prepare(
-      `SELECT target_role, title, role_category FROM contacts
-       WHERE facility_id = ? AND status = 'active' AND full_name IS NULL AND COALESCE(target_role, title) IS NOT NULL
-       ORDER BY CASE role_category WHEN 'packaging' THEN 0 WHEN 'plant_ops' THEN 1 WHEN 'fulfillment' THEN 2 WHEN 'warehouse' THEN 3 WHEN 'engineering' THEN 4 ELSE 9 END, created_at`,
-    )
-    .all(f.id) as { target_role: string | null; title: string | null; role_category: string }[];
-  const r = rows.find((x) => x.role_category !== "receptionist" && x.role_category !== "executive");
-  const role = r?.target_role ?? r?.title ?? null;
-  return role ? lowerFirst(role) : roleToAskFor(f.facility_type);
-}
-
 /**
  * The words for the site in a routing instruction or opener ("Alameda Point bakery", "Reno plant"): the facility-name
  * suffix after " — ", else "{City} {noun}" with the noun from the facility type and the confirmed tags. The same inputs
@@ -649,66 +632,71 @@ export function sitePhraseFor(
   return sitePhrase({ facilityName: facilityDisplayName(f), city: f.city, noun: siteNoun({ facilityType: f.facility_type, confirmedTags: confirmed }) });
 }
 
-/** The person on a route (unless the name is held for review), else the role to ask for; and who referred the rep. */
-function routeAskFor(db: DB, f: FacilityRow, route: RouteView, role: string | null): { askFor: AskFor; referrer: string | null } {
-  const c = route.contactId
-    ? (db
-        .prepare(
-          `SELECT c.full_name, c.title, c.target_role, c.name_status, c.suggested_name, c.referred_by_text, r.full_name AS referrer_name
-           FROM contacts c LEFT JOIN contacts r ON r.id = c.referred_by_contact_id WHERE c.id = ?`,
-        )
-        .get(route.contactId) as
-        | {
-            full_name: string | null;
-            title: string | null;
-            target_role: string | null;
-            name_status: string | null;
-            suggested_name: string | null;
-            referred_by_text: string | null;
-            referrer_name: string | null;
-          }
-        | undefined)
-    : undefined;
-  const referrer = c ? (c.referrer_name ?? c.referred_by_text ?? null) : null;
-  if (c) {
-    // A name held for review (or rejected) is not presented as the person on the line; a rep-set name replaces it.
-    const held = c.name_status === "needs_review" || c.name_status === "rejected";
-    const name = held ? null : c.name_status === "ok" && c.suggested_name ? c.suggested_name : c.full_name;
-    if (name) return { askFor: askForPhrase({ contactName: name, contactTitle: c.title }), referrer };
-    const contactRole = c.target_role ?? c.title;
-    if (contactRole) return { askFor: askForPhrase({ role: contactRole }), referrer };
-  }
-  return { askFor: askForPhrase({ role: role ?? storedRoleToAskFor(db, f) }), referrer };
+/** Who referred the rep to the person on `route` (a referral's "referred by"), else null. */
+function routeReferrer(db: DB, route: RouteView): string | null {
+  if (!route.contactId) return null;
+  const c = db
+    .prepare(`SELECT c.referred_by_text, r.full_name AS referrer_name FROM contacts c LEFT JOIN contacts r ON r.id = c.referred_by_contact_id WHERE c.id = ?`)
+    .get(route.contactId) as { referred_by_text: string | null; referrer_name: string | null } | undefined;
+  return c ? (c.referrer_name ?? c.referred_by_text ?? null) : null;
+}
+
+/**
+ * Who to ask for on `route`: the call prep's rule (calls/prep.callRouteFor, the queue's rule: the route's own contact
+ * unless its name is held, else the brief's first target role, else the site's best-ranked contact, else the facility
+ * type's role). ONE source, so the stored next action, the match row's route line, the facility page and Calls never
+ * name different people for the same route (decision 6). A route that is not the call prep's pick (a caller passing
+ * another route) gets the same rule with only that route offered.
+ */
+function routeAskFor(db: DB, f: FacilityRow, route: RouteView, routes: RouteView[] = routeViews(db, f.id)): AskFor {
+  const first = callRouteFor(db, f.id, { routes });
+  const cr =
+    first?.route?.id === route.id
+      ? first
+      : callRouteFor(db, f.id, { routes: [route, ...routes.filter((r) => r.id !== route.id && r.status !== "active")] });
+  return cr?.askFor ?? askForPhrase({});
+}
+
+/** The stored next-action line for a phone route with the ask-for already chosen (callprep.nextActionLine). */
+function phoneRouteLine(db: DB, f: FacilityRow, route: RouteView, askFor: AskFor, judge?: EvidenceJudge): string {
+  return nextActionLine({
+    routeType: route.routeType,
+    askFor,
+    site: sitePhraseFor(db, f, judge),
+    referrer: routeReferrer(db, route),
+    dateClause: routeDateClause(db, route),
+  });
 }
 
 /**
  * Next-action text for a phone route (decision 6, callprep.nextActionLine): the routing instruction, then the kind of
  * date — "Company line · Ask for the Alameda Point bakery, then the production or packing manager · page date unknown,
  * retrieved Nov 18, 2026". No phone number: every screen shows the route's number beside it from the structured route.
- * opts.role overrides the stored role to ask for (the saved-corpus loader passes the record's role-only contact).
+ * Who to ask for is the call prep's (routeAskFor). `opts.role` is no longer used: a caller's own role (the saved-corpus
+ * loader's role-only contact) could name someone other than the call prep on the same route; the loader's contacts
+ * are already in the database, where the shared rule reads them.
  */
 export function routeNextAction(db: DB, f: FacilityRow, route: RouteView, opts: { role?: string | null; judge?: EvidenceJudge } = {}): string {
-  const { askFor, referrer } = routeAskFor(db, f, route, opts.role ?? null);
-  return nextActionLine({
-    routeType: route.routeType,
-    askFor,
-    site: sitePhraseFor(db, f, opts.judge),
-    referrer,
-    dateClause: routeDateClause(db, route),
-  });
+  return phoneRouteLine(db, f, route, routeAskFor(db, f, route), opts.judge);
 }
 
 /**
- * Next action for a result row: the best callable route's routing instruction with its kind of date, else where to
- * find one. Same text as discovery writes when the run is saved; a site under review asks to verify the site first.
+ * The call prep's route (calls/prep.callRouteFor: the same pick as Calls, the facility page and the row's route line)
+ * when it has a phone, as its stored next-action line; null when the site has no phone route.
+ */
+function phoneNextAction(db: DB, f: FacilityRow, judge?: EvidenceJudge): string | null {
+  const cr = callRouteFor(db, f.id);
+  return cr?.route?.phone ? phoneRouteLine(db, f, cr.route, cr.askFor, judge) : null;
+}
+
+/**
+ * Next action for a result row: the call prep's route (the best callable route) as its routing instruction with its
+ * kind of date, else where to find one. Same text as discovery writes when the run is saved; a site under review asks
+ * to verify the site first.
  */
 export function nextActionText(db: DB, f: FacilityRow, verifySite: boolean, judge?: EvidenceJudge): string {
-  const routes = routeViews(db, f.id);
-  const { best } = bestRoutes(routes, (cid) => contactStatus(db, cid));
-  let text: string;
-  if (best?.phone) {
-    text = routeNextAction(db, f, best, { judge });
-  } else {
+  let text = phoneNextAction(db, f, judge);
+  if (!text) {
     const op = f.operator_org_id
       ? (db.prepare(`SELECT domain, website FROM organizations WHERE id = ?`).get(f.operator_org_id) as { domain: string | null; website: string | null } | undefined)
       : undefined;
@@ -847,7 +835,10 @@ function computeResult(
       match_kind: r.match_kind,
       match_reason: r.match_reason,
       shared_workflow: r.shared_workflow,
-      next_action: r.next_action,
+      // The loader's text stays for a site with no phone route (the record's key unknown). A phone route's line comes
+      // from the same writer as the loader and discovery, so it follows the call prep when the site's contacts, routes
+      // or brief change after the load (one ask-for on every surface, decision 6).
+      next_action: phoneNextAction(db, f, judge) ?? r.next_action,
       review_status: status,
       review_reasons_json: JSON.stringify(dedupeReasons(reasons)),
     };
@@ -956,7 +947,18 @@ interface BriefRowLite {
   key_unknown: string | null;
 }
 
-/** Rebuild brief content deterministically (same as_of) from current evidence and review state. */
+/** The brief's first target role (what the call prep asks for when the route has no contact of its own), else null. */
+function firstTargetRole(content: unknown): string | null {
+  const roles = (content as { whoKnowsTheWork?: { targetRoles?: unknown } } | null)?.whoKnowsTheWork?.targetRoles;
+  return Array.isArray(roles) && typeof roles[0] === "string" ? roles[0] : null;
+}
+
+/**
+ * Rebuild brief content deterministically (same as_of) from current evidence and review state. The search-results
+ * pass runs before this one, and a stored next action asks for the brief's first target role the way the call prep
+ * does (routeAskFor): when a rebuild changes that role, the site's search rows are recomputed here, so the stored text
+ * follows the brief in the same pass and a second full pass changes nothing.
+ */
 export function rebuildBriefs(db: DB, scope: PassScope): number {
   let rows: BriefRowLite[];
   if (scope.briefIds) {
@@ -980,6 +982,7 @@ export function rebuildBriefs(db: DB, scope: PassScope): number {
   const judge = new EvidenceJudge(db);
   const upd = db.prepare(`UPDATE briefs SET content_json = ?, strongest_evidence_id = ?, key_unknown = ? WHERE id = ?`);
   let n = 0;
+  const roleChanged = new Set<string>();
   db.transaction(() => {
     for (const b of rows) {
       if (!b.org_id) continue;
@@ -1004,9 +1007,11 @@ export function rebuildBriefs(db: DB, scope: PassScope): number {
       upd.run(json, built.strongestEvidenceId, built.keyUnknown, b.id);
       // The brief's Formic reference rows follow its rebuilt content (same links the research write stores).
       writeBriefReferences(db, b.id, built.links);
+      if (b.facility_id && firstTargetRole(parseJson<unknown>(b.content_json, null)) !== firstTargetRole(built.content)) roleChanged.add(b.facility_id);
       n++;
     }
   })();
+  if (roleChanged.size) n += revalidateSearchResults(db, { facilityIds: [...roleChanged], now: scope.now });
   return n;
 }
 

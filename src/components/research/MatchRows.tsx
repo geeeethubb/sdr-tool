@@ -30,7 +30,6 @@ import {
   MATCH_KIND_LABEL,
   NAME_THIS_BUSINESS,
   NEEDS_A_NUMBER,
-  NOT_CONFIRMED,
   OPENING_QUESTION,
   OPEN_FACILITY_RECORD,
   PACKING_UNCONFIRMED,
@@ -49,6 +48,7 @@ import {
 import { operatorIfDistinct } from "@/lib/client/format";
 import { Pill, ProvenanceBadge, Uncertain } from "@/components/ui";
 import { ICON } from "@/components/ui/icons";
+import { NotConfirmedLine } from "@/components/facility/NotConfirmedLine";
 import { briefHref, searchHref } from "./batchRows";
 import { ClaimLine, ClaimSource, GroupedEvidence, ScopeChip } from "./Evidence";
 import { placeOf } from "./labels";
@@ -270,14 +270,8 @@ function DetailsPanel({
           {r.sharedWorkflow && r.matchReason ? " — " : null}
           {r.matchReason || (!r.sharedWorkflow ? <span className="faint">Match reason ?</span> : null)}
         </p>
-        {r.unconfirmed.length ? (
-          <div className={s.unconfirmed} role="group" aria-label={NOT_CONFIRMED}>
-            <span className={s.detailLabel}>{NOT_CONFIRMED}:</span>
-            {r.unconfirmed.map((u) => (
-              <Uncertain key={u}>{u.replace(/\s*\?\s*$/, "")}</Uncertain>
-            ))}
-          </div>
-        ) : null}
+        {/* One amber "Not confirmed: …" line in its named group, as on the facility page, the brief and Calls (V10). */}
+        <NotConfirmedLine items={r.unconfirmed} className={s.unconfirmed} field="unconfirmed" />
       </div>
 
       {route.basis || nextStep ? (

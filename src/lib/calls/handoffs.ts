@@ -58,8 +58,32 @@ export interface HandoffDraftInput {
   now: Date;
 }
 
-/** Longest a handoff field may be (the editor's limit). */
+/** Longest a handoff field may be (the editor's limit). Notes have their own, larger limit: HANDOFF_NOTES_MAX. */
 export const HANDOFF_FIELD_MAX = 4000;
+
+/**
+ * Longest the Notes field may be. The draft keeps the call's Notes and What you learned in full (the call form takes up
+ * to 8,000 characters of each) and adds the earlier call's context, so the editor accepts at least that much: the rep's
+ * own notes are never cut to fit a field.
+ */
+export const HANDOFF_NOTES_MAX = 20_000;
+
+/**
+ * Fields the editor shows as multi-line text areas (the same keys as MULTILINE_KEYS in components/handoff/fields.ts;
+ * tests/calls-handoffs-preserve.test.ts keeps the two in step). An edit keeps their line breaks; single-line fields
+ * are collapsed to one line.
+ */
+export const HANDOFF_MULTILINE_KEYS: ReadonlySet<keyof HandoffFields> = new Set<keyof HandoffFields>([
+  "nextStep",
+  "researchToVerify",
+  "automationInterest",
+  "confirmedLines",
+  "confirmedShifts",
+  "confirmedStaffing",
+  "painPoints",
+  "obstacles",
+  "notes",
+]);
 
 /** Split "Who answered" into a name and a role: "Maria (receptionist)", "Plant manager", "Maria Lopez". */
 export function answeredByParts(text: string | null | undefined): { name: string; title: string } {
@@ -150,29 +174,47 @@ export function buildHandoffFields(db: DB, i: HandoffDraftInput): HandoffFields 
     confirmedStaffing: confirmedEvidence("staffing"),
     painPoints: "",
     obstacles: "",
-    notes: withinLimit(callNotes, earlier),
+    notes: withEarlier(callNotes, earlier),
     leadSource: LEAD_SOURCE,
     sdrOwner: sdrName(),
-    nextStep: nextStep.slice(0, HANDOFF_FIELD_MAX),
+    // The meeting note in full (the call form already keeps it within HANDOFF_FIELD_MAX); never cut here.
+    nextStep,
     researchToVerify: researchToVerifyFor(db, i.facilityId).slice(0, HANDOFF_FIELD_MAX),
   };
 }
 
-/** Notes, then the earlier call's context, cut so the whole field stays within the 4,000-character limit. */
-function withinLimit(notes: string, earlier: string | null): string {
-  const sep = " · ";
-  if (!earlier) return notes.slice(0, HANDOFF_FIELD_MAX);
-  if (!notes) return earlier.length <= HANDOFF_FIELD_MAX ? earlier : `${earlier.slice(0, HANDOFF_FIELD_MAX - 1)}…`;
-  const room = HANDOFF_FIELD_MAX - notes.length - sep.length;
-  if (room <= 0) return notes.slice(0, HANDOFF_FIELD_MAX);
-  return `${notes}${sep}${earlier.length <= room ? earlier : `${earlier.slice(0, Math.max(0, room - 1))}…`}`;
+const NOTES_SEP = " · ";
+
+/**
+ * The call's notes in full, then the earlier call's context. The rep's own notes are never cut. The earlier context
+ * fills only the room left within the 4,000-character limit (BP9), cut with "…" when it does not fit; when the notes
+ * leave no room, its heading is still kept ("Earlier: Nov 19 · Front desk — …") so the reader can see an earlier call
+ * was left out (its notes stay in the call history).
+ */
+function withEarlier(notes: string, earlier: EarlierContext | null): string {
+  if (!earlier) return notes;
+  const room = notes ? HANDOFF_FIELD_MAX - notes.length - NOTES_SEP.length : HANDOFF_FIELD_MAX;
+  const full = `${earlier.head}${earlier.detail}`;
+  let ctx: string;
+  if (full.length <= room || !earlier.detail) ctx = full;
+  else {
+    const marker = `${earlier.head} — …`;
+    ctx = room > marker.length ? `${full.slice(0, room - 1)}…` : marker;
+  }
+  return notes ? `${notes}${NOTES_SEP}${ctx}` : ctx;
+}
+
+/** The earlier call: its heading ("Earlier: Nov 19 · Front desk") and what was said and referred (" — …"). */
+interface EarlierContext {
+  head: string;
+  detail: string;
 }
 
 /**
  * "Earlier: Nov 19 · Gatekeeper — Dana runs kitting; call Thursday (referred by the front desk to Dana)": the call
  * that set up the follow-up this meeting call completed, from stored records only. Null when there is none.
  */
-function earlierContext(db: DB, followUpId: string | null, tz: string | null): string | null {
+function earlierContext(db: DB, followUpId: string | null, tz: string | null): EarlierContext | null {
   if (!followUpId) return null;
   const r = db
     .prepare(
@@ -203,7 +245,7 @@ function earlierContext(db: DB, followUpId: string | null, tz: string | null): s
   const referrer = (r.referrer_name ?? r.referrer_text ?? "").trim();
   const referral = r.ask_for?.trim() ? ` (referred${referrer ? ` by ${referrer}` : ""} to ${r.ask_for.trim()})` : "";
   const day = fmtMonthDay(r.occurred_at, tz || r.due_timezone || "America/Los_Angeles");
-  return `Earlier: ${day} · ${who}${said ? ` — ${said}` : ""}${referral}`;
+  return { head: `Earlier: ${day} · ${who}`, detail: `${said ? ` — ${said}` : ""}${referral}` };
 }
 
 const STEP_FIELDS = new Set(["process", "work_step", "pack_format"]);
@@ -350,12 +392,29 @@ export function handoffCopyText(fields: HandoffFields): string {
 /* Editing                                                             */
 /* ------------------------------------------------------------------ */
 
-const fieldText = z.string().max(4000, "Keep each field under 4,000 characters");
+const fieldText = z.string().max(HANDOFF_FIELD_MAX, "Keep each field under 4,000 characters");
+/** Notes take what the draft can hold (HANDOFF_NOTES_MAX), so a long draft note can be edited without cutting it. */
+const notesText = z.string().max(HANDOFF_NOTES_MAX, "Keep notes under 20,000 characters");
 
-const fieldsShape = Object.fromEntries(HANDOFF_KEYS.map((k) => [k, fieldText.optional()])) as Record<
+const fieldsShape = Object.fromEntries(HANDOFF_KEYS.map((k) => [k, (k === "notes" ? notesText : fieldText).optional()])) as Record<
   keyof HandoffFields,
-  z.ZodOptional<typeof fieldText>
+  z.ZodOptional<z.ZodString>
 >;
+
+/**
+ * An edited value as stored. Notes are kept as typed (ends trimmed). Other multi-line fields keep their line breaks,
+ * with spaces collapsed within each line. Single-line fields are collapsed to one line.
+ */
+function cleanFieldValue(k: keyof HandoffFields, v: string): string {
+  if (k === "notes") return v.trim();
+  if (HANDOFF_MULTILINE_KEYS.has(k))
+    return v
+      .split(/\r\n?|\n/)
+      .map((line) => line.replace(/\s+/g, " ").trim())
+      .join("\n")
+      .trim();
+  return v.replace(/\s+/g, " ").trim();
+}
 
 export const updateHandoffSchema = z
   .object({
@@ -379,7 +438,7 @@ export function updateHandoff(db: DB, id: string, body: UpdateHandoffRequest | u
   const fields = normalizeFields(parseJson<unknown>(cur.fields_json, {}));
   for (const k of HANDOFF_KEYS) {
     const v = req.fields?.[k];
-    if (typeof v === "string") fields[k] = k === "notes" ? v.trim() : v.replace(/\s+/g, " ").trim();
+    if (typeof v === "string") fields[k] = cleanFieldValue(k, v);
   }
   db.prepare(`UPDATE handoffs SET fields_json = ?, status = ?, updated_at = ? WHERE id = ?`).run(
     JSON.stringify(fields),

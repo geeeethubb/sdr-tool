@@ -4,14 +4,12 @@
  * lucide outline icons) still holding. FOUNDATION owns this file; others request changes through HANDOFF.md.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import fs from "node:fs";
-import path from "node:path";
+import { readText } from "./helpers/sourceText";
 import { tsxRenderer } from "./workflow-render-tsx";
 import { ICON, ICON_LG, Icons } from "@/components/ui/icons";
 import { openHashTarget } from "@/components/ui/hashTarget";
 
-const ROOT = path.resolve(__dirname, "..");
-const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+const read = (rel: string) => readText(rel);
 const ui = () => tsxRenderer("src/components/ui/index.tsx");
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 

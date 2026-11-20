@@ -107,7 +107,7 @@ function srcOf(evs: EvidenceView[]): { label: string | null; date: string | null
   const e = evs.find((x) => x.source) ?? evs[0];
   if (!e) return { label: null, date: null };
   return {
-    label: e.source ? sourceShortName(e.source.title, e.source.domain) : null,
+    label: e.source ? sourceShortName(e.source.title, e.source.domain, e.source.url) : null,
     date: e.source?.publishedAt ?? e.observedAt ?? null,
   };
 }
@@ -226,7 +226,7 @@ function isCustomerTerm(value: string): boolean {
   return fams.length > 0 && fams.every((x) => x === "cpg_fulfillment");
 }
 
-/** Human-readable operating fact: "Produces crackers (published, Nevada GOED board packet)". */
+/** Human-readable operating fact: "Produces crackers (published, Example State board packet)". */
 export function describeFact(f: OperatingFact): string {
   const customerTerm = f.kind === "product" && isCustomerTerm(f.value);
   const what =
@@ -637,12 +637,14 @@ function historicalYearOf(judge: EvidenceJudge, tags: Pick<TagRow, "kind" | "val
 }
 
 /**
- * "(Nevada GOED board packet, dated Aug 7, 2025)": the source and the kind of date (U1 §2.7), in the evidence-chip
- * words. The page's own date ("dated …", or "documented in 2022" for an old record about work or equipment); a rep or
- * call confirmation says so; a retrieval date is never shown as the source date ("page date unknown").
+ * "(Example State board packet, dated Aug 7, 2025)": the source and the kind of date (U1 §2.7), in the evidence-chip
+ * words. The source is named by its publisher, as the "Publisher · year" attribution beside the line names it
+ * (sourceShortName → publisherOf). The page's own date ("dated …", or "documented in 2022" for an old record about
+ * work or equipment); a rep or call confirmation says so; a retrieval date is never shown as the source date ("page
+ * date unknown").
  */
 function evidenceSuffix(e: EvidenceView): string {
-  const src = e.source ? sourceShortName(e.source.title, e.source.domain) : null;
+  const src = e.source ? sourceShortName(e.source.title, e.source.domain, e.source.url) : null;
   let date: string | null;
   if (e.status === "rep_confirmed" || e.provenance === "manual") date = confirmedDate("rep", e.observedAt);
   else if (e.status === "call_confirmed" || e.provenance === "call") date = confirmedDate("call", e.observedAt);
@@ -684,6 +686,19 @@ function sameStep(a: string, b: string): boolean {
   return x === y || STEP_EQUIV[x] === y || STEP_EQUIV[y] === x || (!!STEP_EQUIV[x] && STEP_EQUIV[x] === STEP_EQUIV[y]);
 }
 
+/** Case containers stored under a bare name rather than the taxonomy's "shipping cases" (see GENERIC_STEP_VALUES). */
+const BARE_CASE_VALUES = new Set(["cases", "case", "shipping case"]);
+
+/**
+ * The case step or its container: case packing ↔ shipping cases and cartoning ↔ cartons (STEP_EQUIV), plus bare case
+ * values. Matched by equivalence, never by substring: "open-case picking" (piece picking) only contains the word and
+ * is not a packing step, so it never stands in for case packing (pilot review finding 13).
+ */
+function isCaseStep(v: string): boolean {
+  const x = v.toLowerCase().trim();
+  return BARE_CASE_VALUES.has(x) || sameStep(x, "case packing") || sameStep(x, "cartoning");
+}
+
 const HANDLING_STEP = /(case pack|bagging|kitting|carton|palletiz|wrapping|variety pack|bundl|sealed retail pack|vacuum seal|canning|bottling|filling|packing)/;
 
 /** A pack format names containers, not an activity: "How do sealed retail packs get filled…", never "Is sealed retail packs done…". */
@@ -693,9 +708,24 @@ function isPackFormat(t: { kind: TagKind; value: string }): boolean {
   return kinds.length > 0 && kinds.every((k) => k === "pack_format");
 }
 
-/** Grammatical question about manual handling of one step or pack format. */
-export function handlingQuestion(t: { kind: TagKind; value: string }): string {
-  return isPackFormat(t) ? `How do ${t.value} get filled and into cases today — by hand or on a machine?` : `Is ${t.value} done by hand today?`;
+/**
+ * Grammatical question about manual handling of one CONFIRMED step or pack format. `confirmed` is everything the site
+ * confirms (defaults to the tag alone). A pack format's question names the case step ("…get filled and into cases…")
+ * only when the presupposition guard (questions.unsupportedPresuppositions, via firstUsableQuestion) finds case packing
+ * or shipping cases confirmed; a confirmed carton, sealed retail pack or variety pack alone gets the open wording.
+ */
+export function handlingQuestion(t: { kind: TagKind; value: string }, confirmed: Iterable<string> = []): string {
+  if (!isPackFormat(t)) return `Is ${t.value} done by hand today?`;
+  const open = `How do ${t.value} get filled today — by hand or on a machine?`;
+  return firstUsableQuestion([`How do ${t.value} get filled and into cases today — by hand or on a machine?`, open], [t.value, ...confirmed]) ?? open;
+}
+
+/** The volume question: cases or kits only when the guard finds them confirmed, else the open wording. */
+export function volumeQuestion(fulfillment: boolean, confirmed: Iterable<string>): string {
+  const candidates = fulfillment
+    ? ["How many orders or kits go out on a typical day?", "How many orders go out on a typical day?"]
+    : ["How many cases go out on a typical production day?", "How much finished product goes out on a typical production day?"];
+  return firstUsableQuestion(candidates, confirmed) ?? candidates[candidates.length - 1];
 }
 
 /**
@@ -867,11 +897,16 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
   const verifiedValueEv = (value: string) =>
     [...facEvOk, ...orgEv].filter((e) => isVerified(e.status) && (e.value ?? "").toLowerCase().trim() === value && e.field !== "address");
   const workSteps: CitedText[] = [];
-  const caseTag = stepTags.find((t) => /case|carton/.test(t.value));
+  // The case step or its container, by equivalence (isCaseStep): a step that only contains the word ("open-case
+  // picking") never yields a flow line or a synthesized case-packing question.
+  const caseTag = stepTags.find((t) => isCaseStep(t.value));
   // The product whose path into cases is asked about: never a customer descriptor ("ecommerce orders → shipping cases").
   const flowProduct = siteProducts.find((p) => !isCustomerTerm(p)) ?? allProducts.find((p) => !isCustomerTerm(p)) ?? null;
   if (flowProduct && caseTag) {
-    const target = caseTag.kind === "pack_format" ? caseTag.value : "shipping cases";
+    // The container the case step names: a pack format as stored, a work step's own format partner (case packing →
+    // shipping cases, cartoning → cartons). A confirmed cartoning step never reads as "→ shipping cases".
+    const target =
+      caseTag.kind === "pack_format" ? caseTag.value : (Object.entries(STEP_EQUIV).find(([, step]) => step === caseTag.value)?.[0] ?? caseTag.value);
     // Published only when both the product at this site and the case step are verified.
     const ok = siteProducts.includes(flowProduct) && isVerified(caseTag.status);
     workSteps.push({
@@ -883,12 +918,13 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
   const orderedSteps = [...stepTags].sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status]);
   for (const t of orderedSteps) {
     const evs = verifiedValueEv(t.value);
-    const evIds = [...new Set([t.evidence_id, ...evs.map((e) => e.id)].filter((x): x is string => !!x))];
+    // The row the line names leads the ids, so the "Publisher · year" attribution beside it cites the same source.
+    const lead = evs.find((e) => e.id === t.evidence_id) ?? evs[0];
+    const evIds = [...new Set([lead?.id, t.evidence_id, ...evs.map((e) => e.id)].filter((x): x is string => !!x))];
     if (isVerified(t.status)) {
-      const e = evs[0];
-      workSteps.push({ text: `${cap(t.value)}${e ? evidenceSuffix(e) : ""}`, status: t.status, evidenceIds: evIds });
-    } else if (evs.length) {
-      const who = evs[0].source?.domain ?? rootName;
+      workSteps.push({ text: `${cap(t.value)}${lead ? evidenceSuffix(lead) : ""}`, status: t.status, evidenceIds: evIds });
+    } else if (lead) {
+      const who = lead.source ? sourceShortName(lead.source.title, lead.source.domain, lead.source.url) : rootName;
       workSteps.push({
         text: `${cap(t.value)}? — stated company-wide (${who}); not confirmed at this site`,
         status: "hypothesis",
@@ -931,55 +967,57 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
     facEvOk.some((e) => isVerified(e.status) && (re.test(e.field) || (e.field === "work_step" && re.test(e.value ?? "")))) ||
     tags.some((t) => isVerified(t.status) && re.test(t.value));
   const handlingTag = stepTags.find((t) => HANDLING_STEP.test(t.value) && !GENERIC_STEP_VALUES.has(t.value)) ?? null;
+  // A case step synthesized from the case container counts as confirmed only when that container is case packing's own
+  // format partner (a verified "shipping cases"); a bare "cases" tag does not confirm the packing step, so it gets the
+  // unconfirmed wording ("Is case packing done at this site — and if so, …?").
   const handling: { kind: TagKind; value: string; verified: boolean } | null = handlingTag
     ? { kind: handlingTag.kind, value: handlingTag.value, verified: isVerified(handlingTag.status) }
     : flowProduct && caseTag
-      ? { kind: "work_step", value: "case packing", verified: isVerified(caseTag.status) }
+      ? { kind: "work_step", value: "case packing", verified: isVerified(caseTag.status) && sameStep(caseTag.value, "case packing") }
       : null;
   const fulfillment = facilityType === "fulfillment_center" || facilityType === "distribution_center";
   // What the site confirms (verified status + accepted evidence; the same set as acceptedFacilityTags): the only steps,
   // formats and products a question may name (decision 6).
   const confirmedValues = uniqCI(tags.filter((t) => isVerified(t.status)).map((t) => t.value.toLowerCase().trim()));
-  const confirms = (re: RegExp) => confirmedValues.some((v) => re.test(v));
+  // Every open question passes the same presupposition guard as the talk track (decision 6, BC2/C3): the first
+  // candidate that names no step, format or product the site does not confirm (questions.firstUsableQuestion). A
+  // candidate list ends with wording that names none, so a related confirmed format (cartons, sealed retail packs,
+  // variety packs) never turns into an unconfirmed case-packing or kitting step.
   const openQuestions: string[] = [];
+  const ask = (...candidates: string[]) => {
+    const q = firstUsableQuestion(candidates, confirmedValues);
+    if (q) openQuestions.push(q);
+  };
   if (fac && (facilityType === "unconfirmed" || !typeVerified)) {
-    openQuestions.push(
+    ask(
       fac.address_line
         ? "What happens at this address — production, co-packing or fulfillment?"
         : `What happens at the ${fac.city ?? "listed"} location — production, co-packing or fulfillment?`,
+      "What happens at this site — production, co-packing or fulfillment?",
     );
   }
   // An unconfirmed handling step is asked about once, as a yes/no question (never "Is case packing done by hand
   // today?" for a step no source confirms at the site).
   const askedStep = handling && !handling.verified ? handling.value : null;
   if (!confirmedAbout(/manual|by hand|hand[- ]?pack/)) {
-    openQuestions.push(
+    ask(
       handling
         ? handling.verified
-          ? handlingQuestion(handling)
+          ? handlingQuestion(handling, confirmedValues)
           : unconfirmedHandlingQuestion(handling)
         : flowProduct
           ? `Is packing for ${flowProduct} done by hand today?`
           : "Is the packing step done by hand today?",
+      "Is the packing step done by hand today?",
     );
   }
-  if (!confirmedAbout(/volume|throughput|cases per|units per/)) {
-    openQuestions.push(
-      fulfillment
-        ? confirms(/kit|variety/)
-          ? "How many orders or kits go out on a typical day?"
-          : "How many orders go out on a typical day?"
-        : confirms(/case|carton/)
-          ? "How many cases go out on a typical production day?"
-          : "How much finished product goes out on a typical production day?",
-    );
-  }
-  if (!confirmedAbout(/staffing|headcount|shift|crew/)) openQuestions.push("How many people work that step per shift?");
+  if (!confirmedAbout(/volume|throughput|cases per|units per/)) ask(volumeQuestion(fulfillment, confirmedValues));
+  if (!confirmedAbout(/staffing|headcount|shift|crew/)) ask("How many people work that step per shift?");
   for (const t of stepTags) {
     // The step asked about above is not asked again, nor its pack-format partner (kitting ↔ variety packs).
     if (isVerified(t.status) || GENERIC_STEP_VALUES.has(t.value) || (askedStep && sameStep(t.value, askedStep))) continue;
     if (openQuestions.length >= 6) break;
-    openQuestions.push(siteStepQuestion(t));
+    ask(siteStepQuestion(t));
   }
 
   /* ---------------- who knows the work ---------------- */

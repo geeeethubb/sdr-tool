@@ -3174,3 +3174,46 @@ of the two pilot reps after the first real session.
 6. Lead, not rep-facing: QA finding 8. The client bundle carries key names (no values) in "Setup needed" messages. The
    lead can accept names in setup messages, as the test-results scan already does, or have the three owners change the
    strings.
+
+## Review fixes (adversarial review of 58fb28d, 2026-11-20)
+
+A read-only review of commit 58fb28d ran six lenses: behaviour, visual system, backend correctness, data preservation, content truth and accessibility. Two independent skeptics checked each finding. 27 findings were raised; 19 were confirmed (both skeptics, or one skeptic on a high-severity finding) and 8 were rejected. All 19 were fixed on branch `pilot-fixes`, and an independent checker re-traced each one.
+
+Rounds:
+- Round 1: one owner per area, in parallel.
+- Round 2: what the checkers still found.
+- Round 3: siblings outside the original owners' files: every `<details>` now uses a shared chevron (`InlineDisclosure` / `DisclosureChevron` in `src/components/ui`); one amber "Unconfirmed" line on the brief, facility, match rows and Calls; publisher naming shared by brief suffixes and attribution; source-text tests made safe on CRLF checkouts.
+- Round 4: no grey "?" after a real value. The visible "?" is kept only for blank fact-table values (V10).
+
+| # | Sev | Finding | Resolved in | Tests |
+|---|---|---|---|---|
+| 1 | medium | Calls start reorders the sources but keeps the server's overlap counts, so shared facilities are counted twice | round 2 | tests/calls-start.test.ts, tests/ui-queue-empty.test.ts |
+| 2 | medium | Calls shows only the site clock; the route's own local time from callPrep is ignored | round 1 | tests/ui-calls-pilot-review.test.ts, tests/ui-daily-dates.test.ts |
+| 3 | low | Edit this search accepts a 200-character name; POST /api/discover rejects anything over 120 | round 2 | tests/ui-research-input-limits.test.ts, tests/ui-research-input-limits-dom.test.ts |
+| 4 | medium | Settings › Providers at phone width: name, value and status run together as one word | round 1 | tests/ui-calls-pilot-review.test.ts, tests/helpers/css-cascade.ts |
+| 5 | medium | Pilot metrics at ≤720: the four lead numbers land in four different positions (not aligned) | round 1 | tests/ui-calls-pilot-review.test.ts |
+| 6 | medium | Shared call-prep "Scripts" disclosure has no disclosure cue; it reads as an empty labelled section | rounds 3–4 | tests/ui-brief-pilot-review-r2.test.ts |
+| 7 | medium | Facility "Why it's on your list" still shows unconfirmed work steps as grey dashed chips ("Bagging?") | rounds 3–4 | tests/ui-brief-pilot-review-r2.test.ts, tests/ui-brief-pilot-review-r1.test.ts |
+| 8 | low | Empty states are not one composition: Calls/Campaigns sit 12px under the h1, Handoffs/Metrics sit 32px (28px) under it | round 1 | tests/ui-calls-pilot-review.test.ts |
+| 9 | medium | planAdd checks membership by exact facility id, not by site, so the same site can be added to a campaign twice | round 1 | tests/campaigns-site-membership.test.ts |
+| 10 | medium | Due-callback counts include do-not-contact sites that the queue always excludes, so a 'Resume' or 'callback due' link can never be cleared | round 1 | tests/calls-start.test.ts |
+| 11 | medium | Handoff draft silently cuts the rep's call notes and 'What you learned' at 4,000 characters | round 1 | tests/calls-handoffs-preserve.test.ts |
+| 12 | low | Meeting notes moved to 'Agreed next step', which loses its line breaks when edited | round 1 | tests/calls-handoffs-preserve.test.ts |
+| 13 | medium | Brief open questions still assume an unconfirmed case-packing step when a carton, sealed-pack or variety-pack format is confirmed | round 2 | tests/review-briefs.test.ts |
+| 14 | medium | Stored next action and call prep tell the rep to ask for different people on the same route | round 1 | tests/pilot-askfor-shared.test.ts |
+| 15 | medium | "Publisher · year" attribution names the page, not the publisher, for "Page — Site" titles | rounds 3–4 | tests/sources.test.ts |
+| 16 | low | Facility type line claims a listing that does not exist ("listing says unconfirmed site · not confirmed") | round 2 | tests/ui-brief-pilot-review-r2.test.ts, tests/ui-brief-pilot-review-r1.test.ts, tests/ui-facility-detail.test.ts |
+| 17 | high | "Edit this search" on a Research home row (same-page soft navigation) never enters edit mode, prefills or focuses the form | round 1 | tests/ui-research-edit-soft-nav.test.ts, tests/ui-research-edit-name-limit.test.ts |
+| 18 | medium | Route details disclosure snaps shut and drops focus after Cancel or Retire | round 2 | tests/ui-brief-pilot-review-r2-dom.test.ts, tests/ui-brief-pilot-review-r2.test.ts, tests/ui-brief-pilot-review-r1.test.ts |
+| 19 | low | Module-level claimFocus leaks across pages, so "Back to <claim>" points at the wrong claim | round 1 | tests/ui-brief-pilot-review-r1.test.ts, tests/ui-brief-pilot-review-r1-dom.test.ts |
+
+Superseded statements elsewhere in this file:
+- The research-row unconfirmed group is now labelled "Unconfirmed" on every screen, not "Not confirmed" (guide table and test note in the UI-GUIDE and QA sections).
+- The research.why guide source is now `<InlineDisclosure summary="Why"` and no longer a bare `<summary>Why</summary>`.
+- Unverified non-blank values now show an amber "Unverified" (or "Operator of this site unconfirmed"), not a grey "? (unverified)".
+- `getCallsStart` keeps the B1 source order. The client recounts overlap against the lists actually shown above each one (`shownEligibleSources`).
+
+Lead notes:
+- `CREDIBILITY_RULES_VERSION` stays 3. `./data` is still at v2 and has never been opened by a v3 build, so its first start runs the audited v3 rebuild with the new suffix logic. No bump is needed.
+- The two trailing-ChevronDown dropdowns (header More, match-toolbar Process) are deliberate exceptions, listed by name in the disclosure scan test.
+- `src/lib/http.ts` maps every ZodError to a bare "Invalid request"; input limits are now enforced client-side to match the routes. Surfacing zod field messages is left as a later improvement.

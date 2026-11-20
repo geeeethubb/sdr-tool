@@ -46,6 +46,7 @@ import {
   OPEN_CALLS,
   OPEN_CALL_QUEUE,
   OPEN_FACILITY_RECORD,
+  OPERATOR_UNCONFIRMED,
   PACKING_UNCONFIRMED,
   PROVENANCE_LABEL,
   REFERENCE_SITE,
@@ -246,7 +247,7 @@ export const CONTROLS = {
     savedSearched: ctl(R, "link", "Saved records searched", { name: /Saved records searched/, when: "live research is pending and no saved record matched" }),
     soFar: ctl(R, "link", "N matches so far", { name: /matches so far|Partial search|Partial brief/, source: ["so far", "\"Partial brief\""], when: "a search stopped part-way" }),
     retry: ctl(R, "button", "Retry", { name: /^Retry\b/, source: '"Retry"', when: "a run failed" }),
-    why: ctl(R, "disclosure", "Why", { name: /^Why$/, source: "<summary>Why</summary>", when: "a run is pending, partial or failed" }),
+    why: ctl(R, "disclosure", "Why", { name: /^Why$/, source: '<InlineDisclosure summary="Why"', when: "a run is pending, partial or failed" }),
     blocked: ctl(R, "text", "Blocked", { source: 'label: "Blocked"', when: "a run cannot start" }),
     runPending: ctl(R, "button", "Run pending research", { when: "live research was set up after the batch ran" }),
     researchCompany: ctl(R, "heading", RESEARCH_A_COMPANY, { source: "{RESEARCH_A_COMPANY}</h2>" }),
@@ -302,6 +303,7 @@ export const CONTROLS = {
     scripts: ctl(BRIEF, "disclosure", SCRIPTS, { source: "<summary>{SCRIPTS}</summary>", when: "the call prep has follow-ups or a voicemail" }),
     followUps: ctl(BRIEF, "text", "Follow-ups", { source: ">Follow-ups<", when: "Scripts is open" }),
     ownership: ctl(BRIEF, "disclosure", "Ownership: brand, operator, parent"),
+    operatorUnconfirmed: ctl(BRIEF, "text", OPERATOR_UNCONFIRMED, { source: "<Uncertain>{OPERATOR_UNCONFIRMED}</Uncertain>", when: "the site is not verified and the operator is named" }),
     evidence: ctl(BRIEF, "disclosure", "Evidence", { name: /^Evidence/, source: 'title="Evidence"' }),
     pickSite: ctl(BRIEF, "heading", "Pick a site", { source: 'id="pick-site-h"', when: "the research found several sites" }),
     useSite: ctl(BRIEF, "button", "Use this site", { name: /^Use\b/, when: "the research found several sites" }),
@@ -638,7 +640,7 @@ export const GUIDE_CHAPTERS: readonly GuideChapter[] = [
         parts: t`A reference brief leads with ${B.localMatches}: the plants in the territory that do similar work. ${B.viewEligible} opens them; ${B.reviewHeld} opens the held list when nothing is eligible yet; ${B.editSearch} reopens a search that found nothing. A brief for a site in the territory leads with its call prep instead (on narrow screens, Jump to number and opener skips to it).`,
       },
       {
-        parts: t`Under ${B.contactReference}, the call prep for the reference itself (to learn from it, not to sell to it locally) opens with one sourced fact: ${q("Newark, CA is one of three F.O.B. ship points for teapigs wholesale orders (WorldPantry wholesale accounts); the page does not name who operates it.")} Its attribution, ${as(B.attribution, "publisher · year")}, opens the saved excerpt under ${B.evidence}. ${B.ownership} names the operator, World Pantry, apart from the partners whose pages were cited.`,
+        parts: t`Under ${B.contactReference}, the call prep for the reference itself (to learn from it, not to sell to it locally) opens with one sourced fact: ${q("Newark, CA is one of three F.O.B. ship points for teapigs wholesale orders (WorldPantry wholesale accounts); the page does not name who operates it.")} Its attribution, ${as(B.attribution, "publisher · year")}, opens the saved excerpt under ${B.evidence}. ${B.ownership} names the operator, World Pantry, then ${B.operatorUnconfirmed}, apart from the partners whose pages were cited.`,
       },
       {
         parts: t`In ${B.evidence}, each source is one row with its publisher, document date and number of excerpts. The Union City excerpt, ${q("WorldPantry.com®/Mariani Returns 2917 Whipple Road Union City, CA 94587")}, is a returns address in another city; the page does not say it is the Newark ship point. Keep the two places apart in your notes.`,

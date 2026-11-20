@@ -6,8 +6,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DB } from "@/lib/db";
 import { getCallsStart } from "@/lib/calls/start";
+import { computeQueue } from "@/lib/calls/queue";
 import { listCampaigns } from "@/lib/campaigns";
-import { NOW, seedCampaign, seedFacility, tmpDb } from "./calls-fixtures";
+import { upsertOrganization } from "@/lib/repo";
+import { callsStartModel } from "@/components/calls/start";
+import { NOW, addMember, seedCampaign, seedFacility, tmpDb } from "./calls-fixtures";
 
 const h = vi.hoisted(() => ({ db: null as unknown as import("@/lib/db").DB }));
 vi.mock("server-only", () => ({}));
@@ -148,6 +151,100 @@ describe("getCallsStart (BP6)", () => {
     // The Campaigns list reads the same rule per campaign.
     const due = Object.fromEntries(listCampaigns(db, NOW).map((c) => [c.name, c.dueCallbackCount]));
     expect(due).toEqual({ "Bravo list": 2, "Alpha list": 1, Overlap: 1 });
+  });
+
+  it("keeps the B1 ranking, and Calls start counts overlap against the lists it shows above each one (pilot finding 1)", () => {
+    const w = workspace();
+    // Both of the live list's eligible facilities are already in a campaign, so the saved-records list is the primary.
+    seedCampaign(db, "Already calling", [w.a, w.b]);
+    const v = getCallsStart(db, NOW);
+    // The response keeps the documented B1 order (live discovery before saved records), with overlap in that ranking.
+    expect(v.sources.map((s) => s.searchId)).toEqual([w.live, w.saved, w.held, w.zero]);
+    const [live, saved] = v.sources;
+    expect(live).toMatchObject({ eligibleCount: 2, notInCampaignCount: 0, overlapCount: 0 });
+    expect(saved).toMatchObject({ eligibleCount: 3, notInCampaignCount: 2, overlapCount: 1 });
+    expect(v.sources.reduce((n, s) => n + s.eligibleCount - s.overlapCount, 0)).toBe(v.distinctEligible);
+    expect(v.distinctEligible).toBe(4);
+    // What an empty campaign's Calls start shows from this response: the saved list leads, and Bravo (in both lists)
+    // is counted by it, so the live list below says "1 also in the list above" instead of reading as 2 new facilities.
+    const model = callsStartModel({ queue: null, scopeId: "cmp_empty", scopeName: "Empty campaign", memberCount: 0, campaigns: [], start: v })!;
+    expect(model.primary).toMatchObject({ label: "Review 3 eligible in Saved test public records" });
+    expect(model.primarySource).toMatchObject({ searchId: w.saved, overlapCount: 0 });
+    expect(model.otherSources.map((s) => [s.searchId, s.eligibleCount, s.overlapCount])).toEqual([[w.live, 2, 1]]);
+    // The lines on screen add up to the union: nothing is counted twice.
+    const shown = [model.primarySource!, ...model.otherSources];
+    expect(shown.reduce((n, s) => n + s.eligibleCount - s.overlapCount, 0)).toBe(v.distinctEligible);
+    // The model never rewrites the response it was given.
+    expect(v.sources.map((s) => s.overlapCount)).toEqual([0, 1, 0, 0]);
+  });
+
+  it("never counts a due callback at a do-not-contact site: the queue never surfaces it (pilot finding 10)", () => {
+    const w = workspace();
+    const a = seedCampaign(db, "Bravo list", [w.a, w.c]);
+    const b = seedCampaign(db, "Worked list", [w.b]);
+    callback(w.a, "2026-11-18T17:00:00.000Z");
+    callback(w.c, "2026-11-18T17:30:00.000Z");
+    // The rep marks Alpha's account do-not-contact after its callback was scheduled; the follow-up stays open.
+    db.prepare(`UPDATE organizations SET dnc = 1 WHERE id = (SELECT operator_org_id FROM facilities WHERE id = ?)`).run(w.a);
+    const v = getCallsStart(db, NOW);
+    expect(v).toMatchObject({ state: "callbacks_due", dueCallbacks: 1, dueByCampaign: [{ id: a, name: "Bravo list", count: 1 }] });
+    expect(Object.fromEntries(listCampaigns(db, NOW).map((c) => [c.name, c.dueCallbackCount]))).toEqual({ "Bravo list": 1, "Worked list": 0 });
+    // Charlie's parent company is marked do-not-contact too (operator, brand or parent: the queue's rule).
+    const parent = upsertOrganization(db, { name: "Charlie Test Holdings", provenance: "fixture" });
+    db.prepare(`UPDATE organizations SET dnc = 1 WHERE id = ?`).run(parent);
+    db.prepare(`UPDATE facilities SET parent_org_id = ? WHERE id = ?`).run(parent, w.c);
+    const none = getCallsStart(db, NOW);
+    expect(none).toMatchObject({ state: "eligible_research", dueCallbacks: 0, dueByCampaign: [] });
+    // Calls scoped to the worked campaign offers no "Resume" link to work that does not exist.
+    expect(callsStartModel({ queue: null, scopeId: b, memberCount: 1, campaigns: [], start: none })!.state).toBe("eligible_research");
+    expect(listCampaigns(db, NOW).every((c) => c.dueCallbackCount === 0)).toBe(true);
+    // The follow-ups themselves are untouched (still open): un-marking the account brings the callbacks back.
+    db.prepare(`UPDATE organizations SET dnc = 0`).run();
+    expect(getCallsStart(db, NOW).dueCallbacks).toBe(2);
+  });
+
+  it("each campaign's due count is exactly the due callbacks its queue surfaces for its members", () => {
+    const w = workspace();
+    const noPhone = seedFacility(db, { name: "India Test Pantry", phone: null }).facilityId;
+    const customer = seedFacility(db, { name: "Juliet Test Foods", phone: "510-555-0199", crm: { status: "customer", owner: "Account Exec" } }).facilityId;
+    const a = seedCampaign(db, "Bravo list", [w.a, w.b, w.c, w.d2, noPhone, customer, w.h]);
+    const b = seedCampaign(db, "Second list", [w.b, w.a]);
+    for (const f of [w.a, w.b, w.c, w.d, noPhone, customer, w.h]) callback(f, "2026-11-18T17:00:00.000Z");
+    db.prepare(`UPDATE organizations SET dnc = 1 WHERE id = (SELECT operator_org_id FROM facilities WHERE id = ?)`).run(w.a); // do not contact
+    const brand = upsertOrganization(db, { name: "Charlie Test Brand", provenance: "fixture" });
+    db.prepare(`UPDATE organizations SET dnc = 1 WHERE id = ?`).run(brand);
+    db.prepare(`UPDATE facilities SET brand_org_id = ? WHERE id = ?`).run(brand, w.c); // do not contact via the brand
+    db.prepare(`UPDATE facilities SET lead_status = 'meeting_booked' WHERE id = ?`).run(w.d); // closed, callback still due
+    db.prepare(`UPDATE facilities SET review_status = 'needs_review' WHERE id = ?`).run(w.h); // held for review
+    const members = new Map([
+      [a, new Set([w.a, w.b, w.c, w.d, noPhone, customer, w.h])],
+      [b, new Set([w.b, w.a])],
+    ]);
+    const due = Object.fromEntries(listCampaigns(db, NOW).map((c) => [c.id, c.dueCallbackCount]));
+    for (const [id, sites] of members) {
+      const q = computeQueue(db, { campaignId: id, now: NOW });
+      const surfaced =
+        q.items.filter((i) => i.bucket === "due_callback" && sites.has(i.facilityId)).length +
+        q.excluded.needsContactRoute.filter((n) => n.dueCallback && sites.has(n.facilityId)).length;
+      expect(due[id]).toBe(surfaced);
+    }
+    expect(due[a]).toBe(5); // all but the two do-not-contact sites
+    expect(due[b]).toBe(1);
+    const v = getCallsStart(db, NOW);
+    expect(v.dueCallbacks).toBe(5);
+    expect(v.dueByCampaign.reduce((n, c) => n + c.count, 0)).toBe(v.dueCallbacks);
+  });
+
+  it("a site in two campaigns is credited to the campaign it joined first, not the older campaign", () => {
+    const w = workspace();
+    const older = seedCampaign(db, "Older campaign", [w.c], "2026-11-01T00:00:00.000Z");
+    const newer = seedCampaign(db, "Newer campaign", [w.a], "2026-11-05T00:00:00.000Z");
+    addMember(db, older, w.a, 2);
+    db.prepare(`UPDATE campaign_members SET added_at = '2026-11-12T00:00:00.000Z' WHERE campaign_id = ? AND facility_id = ?`).run(older, w.a);
+    callback(w.a, "2026-11-18T17:00:00.000Z");
+    expect(getCallsStart(db, NOW).dueByCampaign).toEqual([{ id: newer, name: "Newer campaign", count: 1 }]);
+    // Each campaign's own count still includes it.
+    expect(Object.fromEntries(listCampaigns(db, NOW).map((c) => [c.name, c.dueCallbackCount]))).toEqual({ "Older campaign": 1, "Newer campaign": 1 });
   });
 
   it("states: no research, no eligible", () => {

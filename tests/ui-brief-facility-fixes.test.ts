@@ -26,6 +26,7 @@ import {
   siteRestriction,
 } from "@/components/facility/facilityModel";
 import { phoneKindToShow } from "@/components/facility/contactModel";
+import { OPERATOR_UNCONFIRMED } from "@/lib/client/vocabulary";
 import { tsxRenderer } from "./workflow-render-tsx";
 import { NOW, contact, ev, facilityDetail, matchReason, referenceBrief, route, src, unresolvedBrief } from "./ui-brief-render-fixtures";
 
@@ -184,13 +185,23 @@ describe("facility call-prep match reason keeps qualifiers and whole addresses",
 });
 
 describe("the brief's Ownership on an unverified site", () => {
-  it("marks the operator unconfirmed instead of stating it as fact", () => {
+  // Decision 10 / V10: the plain name, then amber words; the visible "?" is only for blank fact-table values.
+  it("marks the operator unconfirmed in amber words after the plain name, never a grey '?'", () => {
     const html = renderBrief(unresolvedBrief(), null);
     const own = html.slice(html.indexOf('aria-labelledby="sec-companies"'));
     const at = own.indexOf('data-field="operator">') + 'data-field="operator">'.length;
-    const op = text(own.slice(at, own.indexOf("</dd>", at)));
-    expect(op).toContain("Ridge Baking (Fixture) ? (unverified)");
-    expect(op).toContain("company researched; operator of this site unconfirmed");
+    const dd = own.slice(at, own.indexOf("</dd>", at));
+    const op = text(dd);
+    expect(op).toMatch(/^Ridge Baking \(Fixture\) /);
+    expect(op).toContain(OPERATOR_UNCONFIRMED);
+    expect(dd).toMatch(new RegExp(`class="uncertain"[^>]*>.*<span>${OPERATOR_UNCONFIRMED}</span>`, "s"));
+    // No "?" after the name, visible or not, and no grey or muted note beside it.
+    expect(op).not.toContain("?");
+    expect(dd).not.toContain('aria-hidden="true">?');
+    expect(dd).not.toMatch(/class="[^"]*\b(muted|faint)\b/);
+    expect(op).not.toContain("(unverified)");
+    // Screen readers still hear that the name is the company researched.
+    expect(dd).toContain('<span class="sr-only">, the company researched;</span>');
   });
 
   it("a verified site keeps the plain operator", () => {

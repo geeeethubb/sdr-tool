@@ -3,11 +3,12 @@
  * Shared UI primitives. Status is always icon + short label (never color alone); icon-only buttons need aria-label.
  * Labels come from src/lib/client/vocabulary.ts so provenance and evidence read the same on every screen.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type DetailsHTMLAttributes, type ReactNode } from "react";
 import {
   AlertTriangle,
   Archive,
   BadgeCheck,
+  ChevronRight,
   CircleDashed,
   CircleHelp,
   ExternalLink,
@@ -101,6 +102,37 @@ export function Uncertain({ children, title, tint }: { children: ReactNode; titl
       <Icon size={ICON} aria-hidden />
       <span>{children}</span>
     </span>
+  );
+}
+
+/**
+ * The disclosure cue (B12: chevrons only on disclosures). Put it first inside a <summary> and nowhere else: the global
+ * `.disclosure-chevron` rule turns it a quarter when its own <details> opens.
+ */
+export function DisclosureChevron({ size = ICON }: { size?: number }) {
+  return <ChevronRight size={size} aria-hidden className="disclosure-chevron" />;
+}
+
+/**
+ * A compact disclosure for secondary detail inside a row or a cell ("Why", "Query", "Sample rows"). The summary is a
+ * control, never a bare grey label: the shared chevron that turns when open, a pointer and hover state, a 32px target
+ * (44px on phones) and the global focus ring (`.disclosure-sm` in globals.css). The native <details>/<summary> pair
+ * exposes the expanded state to assistive tech. Section-level rows use the `.disclosure` class instead.
+ */
+export function InlineDisclosure({
+  summary,
+  className,
+  children,
+  ...details
+}: { summary: ReactNode; className?: string; children?: ReactNode } & Omit<DetailsHTMLAttributes<HTMLDetailsElement>, "children" | "className">) {
+  return (
+    <details {...details} className={className ? `disclosure-sm ${className}` : "disclosure-sm"}>
+      <summary>
+        <DisclosureChevron />
+        {summary}
+      </summary>
+      {children}
+    </details>
   );
 }
 

@@ -527,9 +527,11 @@
   font-weight: 550;
   background: var(--surface);
 }
-.tagUnconfirmed {
-  border-style: dashed;
-  color: var(--text-2);
+/* Inferred tags: one amber "Not confirmed: …" line under the supported tags (V10), never dashed pills. */
+.unconfirmedLine {
+  margin: 0 0 12px;
+  font-size: var(--fs-meta);
+  max-width: var(--measure);
 }
 .tagKind {
   font-size: var(--fs-tag);

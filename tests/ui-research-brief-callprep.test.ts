@@ -321,8 +321,26 @@ describe("Brief (reference): an unresolved site gets the verification question",
     const site = row(html, "site");
     expect(text(site)).toContain("Site unverified");
     expect(site).toMatch(/class="uncertain"[^>]*>.*Site unverified/s);
+    // A blank fact-table value keeps the visible "?" (announced as "(unverified)").
     expect(text(site)).toContain("Street address not found ? (unverified)");
     expect(text(site)).toContain("Unconfirmed site");
+  });
+
+  // Decision 10 / V10: the visible "?" is only for a BLANK value inside a fact table; a real value that is not
+  // confirmed (the operator of an unverified site) keeps its text and gets amber words instead.
+  it("puts a visible '?' only on blank values; the named operator gets amber words", () => {
+    const marks = [...html.matchAll(/<span aria-hidden="true">\?<\/span>/g)];
+    expect(marks.length).toBeGreaterThan(0);
+    for (const m of marks) {
+      const before = html.slice(Math.max(0, m.index! - 200), m.index);
+      const blank = /<dd[^>]*><span class="faint">$/.test(before) || /(Street address not found|No site record yet)\s*$/.test(before.replace(/<[^>]+>/g, ""));
+      expect(blank, before).toBe(true);
+    }
+    const at = html.indexOf('data-field="operator">') + 'data-field="operator">'.length;
+    const op = html.slice(at, html.indexOf("</dd>", at));
+    expect(text(op)).toMatch(/^Ridge Baking \(Fixture\) .*Operator of this site unconfirmed$/);
+    expect(op).toMatch(/class="uncertain"[^>]*>.*Operator of this site unconfirmed/s);
+    expect(op).not.toContain('aria-hidden="true">?');
   });
 
   it("shows the sourced fact with its scope (company-wide), not the unverified site line", () => {
@@ -472,8 +490,12 @@ describe("Brief: disclosures and the evidence source index", () => {
     expect(text(own)).toContain("Ridge Baking operates the plant for the brand. Published filing.fixture.example · 2025");
   });
 
-  it("unverified tags keep a visible ? announced as (unverified)", () => {
-    expect(html).toContain('case packing<span aria-hidden="true">?</span><span class="sr-only"> (unverified)</span>');
+  it("an inferred tag reads on the amber 'Not confirmed' line, not as a grey '?' pill (decision 10, V10)", () => {
+    const work = html.slice(html.indexOf('aria-labelledby="sec-discuss"'), html.indexOf('<summary id="sec-formic"'));
+    const list = /<ul [^>]*aria-label="Product, pack format and work step tags">([\s\S]*?)<\/ul>/.exec(work);
+    expect(text(list?.[1] ?? "")).toBe("product crackers");
+    expect(work).toMatch(/role="group" aria-label="Unconfirmed" data-field="unconfirmed-tags"><span class="uncertain"><svg[\s\S]*?<\/svg><span>Not confirmed: case packing \(work step\)<\/span>/);
+    expect(work).not.toContain('case packing<span aria-hidden="true">?</span>');
   });
 
   it("similar facilities keep the peers with their match type in words; the derived search leads the page instead", () => {

@@ -10,10 +10,13 @@
  * territory is shown read-only, with a note when the active territory differs from the search's. Nothing is posted
  * before submit; submit starts a NEW run (POST /api/discover with editedFromSearchId) and opens the new search — the
  * original search, its results and its history stay. /research?reference=<briefId>#find-similar preselects a reference.
+ * Both are followed on a full load and on a same-page soft navigation (the Research home row's "Edit this search"):
+ * the form enters edit mode, prefills and takes focus either way. Every text field is held to its route's own limit
+ * (SEARCH_NAME_MAX, DISCOVER_QUERY_MAX, COMPANY_QUERY_MAX), so nothing typed, pasted or prefilled fails only on submit.
  */
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { KeyRound, LoaderCircle, RotateCcw } from "lucide-react";
 import type { BriefSummary, DiscoverRequest, EditSearchDraft, RunDetail, RunView, SavedSearchView, StartedRun, TerritorySettings } from "@/lib/api-types";
 import {
@@ -30,6 +33,7 @@ import {
 } from "@/lib/client/vocabulary";
 import { api } from "@/lib/client/api";
 import { ErrorNotice, Spinner } from "@/components/ui";
+import { focusFirstField } from "@/components/ui/hashTarget";
 import { ICON } from "@/components/ui/icons";
 import { briefHref, searchHref } from "./batchRows";
 import { briefTitle, defaultReferenceQuery, displayQueryText } from "./labels";
@@ -83,6 +87,38 @@ export function editTerritoryNote(draft: Pick<EditSearchDraft, "territoryId" | "
   return differs ? territoryDiffersNote(draft.territoryName, active.name) : null;
 }
 
+/*
+ * The routes' own text limits, one per field (K26: one limit for client and server). Each route collapses whitespace
+ * (squish) and then rejects anything longer with a bare 400 "Invalid request", so every field here carries its limit
+ * as maxLength, and every value set or sent is clipped to it: a value can never fail only after submit.
+ * tests/ui-research-edit-name-limit.test.ts and tests/ui-research-input-limits.test.ts check each against its route.
+ */
+/** The longest search name POST /api/discover accepts (`name`: squished, then at most 120). */
+export const SEARCH_NAME_MAX = 120;
+/** The longest "What to find" request POST /api/discover accepts (`query`: squished, then at most 400). */
+export const DISCOVER_QUERY_MAX = 400;
+/** The longest "Name or domain" POST /api/research accepts (`query`: squished, then at most 200). */
+export const COMPANY_QUERY_MAX = 200;
+
+/**
+ * Text as the routes read it: whitespace collapsed and trimmed (their squish), cut to `max` UTF-16 units — the unit
+ * of both maxLength and the routes' `.max()` — never splitting a surrogate pair. Empty when nothing is left.
+ */
+export function clipText(raw: string | null | undefined, max: number): string {
+  let v = (raw ?? "").replace(/\s+/g, " ").trim();
+  if (v.length > max) {
+    v = v.slice(0, max);
+    if (/[\uD800-\uDBFF]$/.test(v)) v = v.slice(0, -1);
+    v = v.trim();
+  }
+  return v;
+}
+
+/** A search name as the server stores it: clipText to SEARCH_NAME_MAX. Empty when nothing is left. */
+export function cleanSearchName(raw: string | null | undefined): string {
+  return clipText(raw, SEARCH_NAME_MAX);
+}
+
 /**
  * The POST /api/discover body. A reference-only request (no text typed) is named after the active territory; an edit
  * carries editedFromSearchId and the (edited) name, so the server creates a new run and saved search.
@@ -95,11 +131,16 @@ export function discoverBody(a: {
   name?: string | null;
   editedFromSearchId?: string | null;
 }): DiscoverRequest {
-  const q = a.query.trim();
+  // Held to the route's limit, typed or generated (a long territory or reference name cannot push it over either).
+  const q = clipText(a.query, DISCOVER_QUERY_MAX);
   const body: DiscoverRequest = a.referenceBriefId
-    ? { query: q.length >= 2 ? q : defaultReferenceQuery(a.territoryName, a.referenceTitle), kind: "reference_brief", referenceBriefId: a.referenceBriefId }
+    ? {
+        query: q.length >= 2 ? q : clipText(defaultReferenceQuery(a.territoryName, a.referenceTitle), DISCOVER_QUERY_MAX),
+        kind: "reference_brief",
+        referenceBriefId: a.referenceBriefId,
+      }
     : { query: q, kind: "plain" };
-  const name = a.name?.replace(/\s+/g, " ").trim();
+  const name = cleanSearchName(a.name);
   if (name) body.name = name;
   if (a.editedFromSearchId) body.editedFromSearchId = a.editedFromSearchId;
   return body;
@@ -204,7 +245,8 @@ export function ResearchCompanyTool({ setupLine }: { setupLine: string | null })
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const q = query.trim();
+    // The field's maxLength stops typing and pasting at the route's limit; clip anyway so no value can reach it longer.
+    const q = clipText(query, COMPANY_QUERY_MAX);
     if (q.length < 2) {
       setError("Enter a company name or domain.");
       return;
@@ -239,6 +281,7 @@ export function ResearchCompanyTool({ setupLine }: { setupLine: string | null })
             onChange={(e) => setQuery(e.target.value)}
             placeholder="e.g. a company name or its website"
             autoComplete="off"
+            maxLength={COMPANY_QUERY_MAX}
             aria-invalid={!!error || undefined}
           />
         </div>
@@ -276,6 +319,34 @@ interface EditState {
   error: string | null;
 }
 
+/** What the URL asks of Find similar plants (B10): `?edit=<searchId>` revises that search; `?reference=<briefId>` preselects a reference. */
+export interface FindSimilarIntent {
+  editId: string | null;
+  referenceId: string | null;
+}
+
+/** The Find similar intent in a URL's search params (an edit wins over a reference). */
+export function findSimilarIntent(params: { get(name: string): string | null } | null | undefined): FindSimilarIntent {
+  const editId = params?.get("edit")?.trim() || null;
+  const referenceId = editId ? null : params?.get("reference")?.trim() || null;
+  return { editId, referenceId };
+}
+
+/**
+ * Reports the URL's Find similar intent on load and after every later navigation, including a same-page soft
+ * navigation (a Link or router.push to /research?edit=… while /research is open). That keeps the page mounted and
+ * fires no hashchange, so only the router's search params see it. Renders nothing; it sits in its own Suspense
+ * boundary (useSearchParams on a static page) so the form itself still renders on the server.
+ */
+function UrlIntent({ onIntent }: { onIntent: (intent: FindSimilarIntent) => void }) {
+  const params = useSearchParams();
+  const search = params ? params.toString() : null;
+  useEffect(() => {
+    onIntent(findSimilarIntent(new URLSearchParams(search ?? window.location.search)));
+  }, [search, onIntent]);
+  return null;
+}
+
 export function DiscoverTool({
   briefs,
   setupLine,
@@ -303,16 +374,42 @@ export function DiscoverTool({
     if (activeTerritory) setTerritory(activeTerritory);
   }, [activeTerritory]);
 
-  // ?edit=<searchId> prefills from that search (GET only); ?reference=<briefId> preselects a reference brief.
+  // ?edit=<searchId> prefills from that search (GET only); ?reference=<briefId> preselects a reference brief. Followed
+  // on load AND on every later navigation (UrlIntent): "Edit this search" on a Research home row is a same-page soft
+  // navigation, so this form is already mounted when the URL asks for an edit.
+  const sectionRef = useRef<HTMLElement>(null);
+  const [intent, setIntent] = useState<FindSimilarIntent | null>(null);
+  const editId = intent?.editId ?? null;
+  const referenceId = intent?.referenceId ?? null;
+  /** The search this form is editing because the URL asked (null: a new search). */
+  const followed = useRef<string | null>(null);
+  /** Bumped when the form should take focus once the render that prompted it has committed. */
+  const [focusAsk, setFocusAsk] = useState(0);
+
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const reference = params.get("reference");
-    const editId = params.get("edit");
-    if (reference && !editId) setRefId(reference);
-    if (!editId) return;
+    if (!editId) {
+      if (followed.current) {
+        // The URL no longer asks for an edit (Back, the Research tab): the form is a new search again.
+        followed.current = null;
+        setEdit(null);
+        setQuery("");
+        setName("");
+        setError(null);
+        setRefId(referenceId ?? "");
+      } else if (referenceId) {
+        setRefId(referenceId);
+      }
+      if (referenceId) setFocusAsk((n) => n + 1);
+      return;
+    }
+    followed.current = editId;
     let stopped = false;
+    // Nothing from another search (or a half-typed new one) stays in the fields while this one loads.
     setEdit({ searchId: editId, draft: null, loading: true, error: null });
+    setQuery("");
+    setRefId("");
+    setName("");
+    setError(null);
     void (async () => {
       try {
         const view = await api<SavedSearchView>(`/api/searches/${encodeURIComponent(editId)}`);
@@ -320,18 +417,25 @@ export function DiscoverTool({
         const draft = editDraftOf(view);
         setEdit({ searchId: editId, draft, loading: false, error: draft ? null : "This saved list has no search to edit. Start a new search below." });
         if (draft) {
-          setQuery(draft.query);
+          setQuery(clipText(draft.query, DISCOVER_QUERY_MAX));
           setRefId(draft.referenceBriefId ?? "");
-          setName(draft.name);
+          setName(cleanSearchName(draft.name));
         }
       } catch (e) {
-        if (!stopped) setEdit({ searchId: editId, draft: null, loading: false, error: errMsg(e) });
+        if (stopped) return;
+        setEdit({ searchId: editId, draft: null, loading: false, error: errMsg(e) });
       }
+      // Land on the form (edit mode, prefilled) with its first field focused, however the rep got here.
+      setFocusAsk((n) => n + 1);
     })();
     return () => {
       stopped = true;
     };
-  }, []);
+  }, [editId, referenceId]);
+
+  useEffect(() => {
+    if (focusAsk) focusFirstField(sectionRef.current);
+  }, [focusAsk]);
 
   // The read-only territory in edit mode needs the active one; read it from Settings when the page did not pass it.
   const editing = !!edit?.draft;
@@ -370,7 +474,8 @@ export function DiscoverTool({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (working) return;
+    // While the search to edit is loading, a submit would start an unrelated new search.
+    if (working || edit?.loading) return;
     const q = query.trim();
     if (q.length < 2 && !refId) {
       setError("Describe the plants to find, or pick a reference brief.");
@@ -402,11 +507,14 @@ export function DiscoverTool({
   };
 
   const cancelEdit = () => {
+    followed.current = null;
     setEdit(null);
     setQuery("");
     setRefId("");
     setName("");
     setError(null);
+    // The Cancel button disappears with edit mode: keep the keyboard in the (now new-search) form.
+    setFocusAsk((n) => n + 1);
     router.replace("/research#find-similar");
   };
 
@@ -414,7 +522,10 @@ export function DiscoverTool({
   const territoryNote = draft ? editTerritoryNote(draft, territory) : null;
 
   return (
-    <section className={s.tool} id="find-similar" aria-labelledby={`${baseId}-h`} data-mode={editing ? "edit" : undefined}>
+    <section ref={sectionRef} className={s.tool} id="find-similar" aria-labelledby={`${baseId}-h`} data-mode={editing ? "edit" : undefined}>
+      <Suspense fallback={null}>
+        <UrlIntent onIntent={setIntent} />
+      </Suspense>
       <h2 id={`${baseId}-h`}>{editing ? EDIT_THIS_SEARCH : "Find similar plants"}</h2>
       {edit?.loading ? <Spinner label="Loading the search" /> : null}
       {edit?.error ? <p className="small muted">{edit.error}</p> : null}
@@ -427,7 +538,7 @@ export function DiscoverTool({
         {editing ? (
           <div className="field">
             <label htmlFor={`${baseId}-name`}>{SEARCH_NAME_LABEL}</label>
-            <input id={`${baseId}-name`} className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" maxLength={200} />
+            <input id={`${baseId}-name`} className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" maxLength={SEARCH_NAME_MAX} />
           </div>
         ) : null}
         <div className="field">
@@ -439,6 +550,7 @@ export function DiscoverTool({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="e.g. snack makers packing bags into cases"
             autoComplete="off"
+            maxLength={DISCOVER_QUERY_MAX}
             aria-invalid={!!error || undefined}
           />
         </div>
@@ -456,7 +568,7 @@ export function DiscoverTool({
               ))}
             </select>
           </div>
-          <button type="submit" className="btn" disabled={working}>
+          <button type="submit" className="btn" disabled={working || !!edit?.loading}>
             {working ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
             {editing ? RUN_EDITED_SEARCH : FIND_PLANTS}
           </button>

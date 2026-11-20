@@ -1,10 +1,13 @@
 "use client";
 /**
- * The selected facility, arranged for the call in reading order: who and why (name, place, local time, territory,
+ * The selected facility, arranged for the call in reading order: who and why (name, place, site time, territory,
  * the one supported fact with its year for a prospect, else the reason it is up now), a due callback (when, who and
  * who referred them, the prior note), the number with Call / Copy number and directly beneath it the routing
  * instruction (route type + who to ask for), one quiet line of basis and dates, the prior note, the opener (the one
  * peach callout), then Log outcome after a clear gap. Sources and older activity load on demand.
+ * The clock follows the shared call prep (callClock): a line with a clock of its own (a zone documented in its label,
+ * or the site's switchboard) shows "Local time …" beside the number, as on the facility page and the brief; otherwise
+ * the header keeps "Site time …" with the place, apart from the route.
  * Opening the dialer or copying the number is logged as a dial, not an attempt: an attempt counts once an outcome
  * is saved. Labels come from src/lib/client/vocabulary.ts. Internal to the Calls workbench.
  */
@@ -19,6 +22,8 @@ import { askForPhrase, routingInstruction, sitePhrase } from "@/lib/callprep";
 import { EvidenceBadge, ErrorNotice, Pill, ProvenanceBadge, SourceLink, Spinner, Uncertain } from "@/components/ui";
 import { ICON, ICON_LG, Icons } from "@/components/ui/icons";
 import { guideHref } from "@/components/workflow/guideNav";
+import { clockLabel, routeClock, type RouteClock } from "@/components/facility/facilityModel";
+import { NotConfirmedLine } from "@/components/facility/NotConfirmedLine";
 import { LocalClock } from "./LocalClock";
 import { OutcomeForm } from "./OutcomeForm";
 import { contactLine, dateWithAge, outcomeLabel, placeLabel, routeDatesLine } from "./queue";
@@ -125,6 +130,10 @@ export function FacilityBriefPanel(p: Props) {
   const referralReason = !due && item.referral?.reason ? item.referral.reason : null;
   const lastFirst = !!lastNote || !!referralReason;
   const bannerWho = due ? callbackPersonLine(item, due, referrer) : null;
+  // Whose clock (K35, decision 6): the line's own clock sits beside the number it belongs to; the site's clock stays
+  // with the place. Without a number on screen the site's clock is the one shown.
+  const clock = callClock(item);
+  const lineClock = clock.scope === "route" && !!phone && !!tel ? clock : null;
 
   const last = (
     <>
@@ -201,10 +210,12 @@ export function FacilityBriefPanel(p: Props) {
               {place}
             </span>
           ) : null}
-          <span>
-            <Clock size={ICON} aria-hidden />
-            <LocalClock timeZone={item.timezone} label="Site time" showLabel />
-          </span>
+          {lineClock ? null : (
+            <span data-field="site-time">
+              <Clock size={ICON} aria-hidden />
+              <LocalClock timeZone={item.timezone} label={clockLabel({ scope: "site" })} showLabel />
+            </span>
+          )}
           <span>
             <MapIcon size={ICON} aria-hidden />
             {territoryText(item.territoryStatus)}
@@ -261,9 +272,16 @@ export function FacilityBriefPanel(p: Props) {
         {phone && tel ? (
           <>
             <div className={s.dial}>
-              <span className={s.number} data-prep="number">
-                {phone.display}
-                {phone.extension ? <span className={s.ext}>ext. {phone.extension}</span> : null}
+              <span className={s.numberGroup}>
+                <span className={s.number} data-prep="number">
+                  {phone.display}
+                  {phone.extension ? <span className={s.ext}>ext. {phone.extension}</span> : null}
+                </span>
+                {lineClock ? (
+                  <span className={s.numberClock} data-field="local-time">
+                    <LocalClock timeZone={lineClock.timeZone} label={clockLabel(lineClock)} showLabel />
+                  </span>
+                ) : null}
               </span>
               <div className={s.dialBtns}>
                 <a href={tel} className={`btn btn-lg ${primary === "call" ? "btn-primary" : ""}`} onClick={onCall}>
@@ -459,6 +477,21 @@ export function routingLine(item: QueueItem, prep: CallPrepView | null, referrer
 }
 
 /**
+ * The clock the call screen shows, by the same rule as the shared call prep (buildCallPrep → routeClock): the call
+ * prep's own route.timeZone / timeScope when it describes the number on screen; otherwise routeClock applied to the
+ * queue's route (a callback's direct line documented as "Eastern time" rings on Eastern time, as its callback zone
+ * defaults to — outcome.ts defaultCallbackZone); the site's clock when there is no route. Scope "route" reads
+ * "Local time" beside the number; scope "site" reads "Site time" with the place.
+ */
+export function callClock(item: Pick<QueueItem, "timezone" | "route" | "callPrep">): RouteClock {
+  const prepRoute = item.callPrep?.route ?? null;
+  if (prepRoute?.timeZone && item.route && prepRoute.routeId === item.route.routeId) {
+    return { timeZone: prepRoute.timeZone, scope: prepRoute.timeScope === "route" ? "route" : "site" };
+  }
+  return routeClock(item.route, item.timezone) ?? { timeZone: item.timezone, scope: "site" };
+}
+
+/**
  * Due banner line 2 (K32): the person and their role, and who referred them on which day. Null when neither the
  * person nor the referrer is known (the banner then keeps the queue's reason).
  */
@@ -522,7 +555,8 @@ function Fallback({ route }: { route: QueueRoute }) {
   );
 }
 
-function Sources({
+/** The Sources disclosure's body (exported for render tests). */
+export function Sources({
   item,
   detail,
   loading,
@@ -570,11 +604,8 @@ function Sources({
                 ) : null}
               </span>
               <span>{m.sharedWorkflow ? `${m.sharedWorkflow} — ${m.reason}` : m.reason}</span>
-              {m.unconfirmed.length ? (
-                <span className="small" role="group" aria-label="Unconfirmed">
-                  <Uncertain>Unconfirmed: {m.unconfirmed.map((u) => u.replace(/\?$/, "")).join(" · ")}</Uncertain>
-                </span>
-              ) : null}
+              {/* One amber "Not confirmed: …" line in its named group, as on the facility page and the match row (V10). */}
+              <NotConfirmedLine items={m.unconfirmed} as="span" className="small" field="unconfirmed" />
               {m.evidence.slice(0, 3).map((ev) =>
                 ev.source ? <SourceLink key={ev.id} source={ev.source} retrievedAt={ev.retrievedAt} field={ev.field} status={ev.status} observedAt={ev.observedAt} /> : null,
               )}

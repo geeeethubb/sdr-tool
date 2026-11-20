@@ -4,20 +4,17 @@
  * frame, unfilled buttons, one ringed target), and sample values stay fictional and presuppose no packing step.
  */
 import { describe, expect, it } from "vitest";
-import fs from "node:fs";
-import path from "node:path";
 import { WORKFLOW_STEPS, instructionMarkdown, instructionText, stepAnchor } from "@/components/workflow/steps";
 import { SAMPLE, SAMPLE_OPENER, SAMPLE_QUESTION, SAMPLE_ROUTE_LINE, sampleOpener } from "@/components/workflow/samples";
 import { receptionOpener } from "@/lib/callprep";
 import { unsupportedPresuppositions } from "@/lib/questions";
 import { parsePhone } from "@/lib/util/phone";
 import { tsxRenderer } from "./workflow-render-tsx";
-
-const ROOT = path.resolve(__dirname, "..");
+import { readText } from "./helpers/sourceText";
 
 /** Rows of the DESIGN.md "Workflow tab · ready-to-use copy" table as { title, instruction } (markdown). */
 function designRows(): { title: string; instruction: string }[] {
-  const md = fs.readFileSync(path.join(ROOT, "DESIGN.md"), "utf8");
+  const md = readText("DESIGN.md");
   const start = md.indexOf("## Workflow tab · ready-to-use copy");
   expect(start).toBeGreaterThan(-1);
   const rest = md.slice(start).split("\n").slice(1);

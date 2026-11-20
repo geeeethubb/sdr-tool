@@ -25,6 +25,10 @@ export const HANDOFF_GROUPS: { title: string; keys: HandoffKey[] }[] = [
 
 export const ALL_HANDOFF_KEYS = Object.keys(HANDOFF_FIELD_LABELS) as HandoffKey[];
 
+/**
+ * Fields edited in a text area. Keep in step with HANDOFF_MULTILINE_KEYS in lib/calls/handoffs.ts: the server keeps
+ * the line breaks of exactly these fields when an edit is saved (tests/calls-handoffs-preserve.test.ts checks the two match).
+ */
 export const MULTILINE_KEYS: ReadonlySet<HandoffKey> = new Set<HandoffKey>([
   "nextStep",
   "researchToVerify",

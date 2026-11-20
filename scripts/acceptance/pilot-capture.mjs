@@ -331,6 +331,23 @@ function installLib() {
     for (const m of String(text).matchAll(pc.PROV_RE)) by[`${m[1]} · ${m[2]}`] = (by[`${m[1]} · ${m[2]}`] ?? 0) + 1;
     return { total: Object.values(by).reduce((a, b) => a + b, 0), byString: by };
   };
+  /**
+   * What a screen marks as unconfirmed (V10): each "Unconfirmed" group holds one amber line, "Not confirmed: A · B",
+   * the same on the facility page, the brief, a match row and Calls. Returns its items, each once, without the label.
+   */
+  pc.UNCONFIRMED_GROUP = '[role="group"][aria-label="Unconfirmed"]';
+  pc.unconfirmed = (root) => [
+    ...new Set(
+      [...root.querySelectorAll(pc.UNCONFIRMED_GROUP)].flatMap((g) =>
+        pc
+          .norm(g.textContent)
+          .replace(/^Not confirmed:\s*/, "")
+          .split(" · ")
+          .map((t) => t.trim())
+          .filter(Boolean),
+      ),
+    ),
+  ];
   pc.common = () => {
     pc.reset();
     const h1 = [...document.querySelectorAll("h1")].filter(pc.rendered)[0];
@@ -468,7 +485,7 @@ function measureMatches(spec) {
     info.detailsControls = info.controls.filter((c) => c.tag === "button" || c.tag === "summary" || /detail|evidence|source/i.test(c.text ?? ""));
     const q = row.querySelector('[data-field="opening-question"]') ?? pc.findEls(pc.QUESTION_RE, { root: row, visibleOnly: false })[0] ?? null;
     info.openingQuestion = pc.desc(q, q ? { question: (pc.norm(q.textContent).match(pc.QUESTION_RE) ?? [])[1] ?? null } : {});
-    info.unconfirmed = [...row.querySelectorAll('[role="group"][aria-label="Unconfirmed"] > *')].map((el) => pc.norm(el.textContent));
+    info.unconfirmed = pc.unconfirmed(row);
     info.identityQuestion = pc.desc(row.querySelector('[data-field="verify-question"], [data-field="identity-question"]') ?? null);
     info.reviewReason = pc.desc([...row.querySelectorAll('[data-field="review-reason"]')][0] ?? null);
     const routeOrPhone = info.routeType.found === "visible" ? info.routeType : info.phone;
@@ -630,8 +647,8 @@ function measureFacility(spec) {
   const qs = [...new Set([...qEls, ...pc.findEls(pc.QUESTION_RE, { root: main, visibleOnly: false })])].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
   out.questions = qs.slice(0, 12).map((el) => ({ ...list([el], 1)[0], question: (pc.norm(el.textContent).match(pc.QUESTION_RE) ?? [])[1] ?? null }));
   out.opener = out.questions.find((q) => q.found === "visible") ?? out.questions[0] ?? { found: "absent" };
-  // Short "Manual case packing?" chips: what the record marks as unconfirmed.
-  out.unconfirmedChips = [...new Set([...main.querySelectorAll('[role="group"][aria-label="Unconfirmed"] > *')].map((el) => pc.norm(el.textContent)))];
+  // What the record marks as unconfirmed: the items of its amber "Not confirmed: …" lines (match and inferred tags).
+  out.unconfirmedChips = pc.unconfirmed(main);
   const next = pc.labelEls(/^next (action|step)$/i, { root: main })[0] ?? null;
   out.nextActionLabel = pc.desc(next);
   if (next) {

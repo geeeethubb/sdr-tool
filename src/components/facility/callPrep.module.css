@@ -108,19 +108,43 @@
   font-size: var(--fs-meta);
 }
 
+/* Scripts: a disclosure like the page's others (facility "Evidence for this match", brief sections): a chevron that
+   turns when open, never a bare label that reads as an empty section (B12: chevrons only on disclosures). The chevron
+   is drawn in CSS, as for the global .disclosure, so the summary holds only its label. */
 .scripts {
   margin-top: var(--space-xs);
 }
 .scripts > summary {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
   min-height: 44px;
-  font-size: var(--fs-meta);
+  font-size: 0.9375rem;
   font-weight: 600;
+  color: var(--text);
   cursor: pointer;
 }
+.scripts > summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.12s;
+}
+.scripts[open] > summary::before {
+  transform: rotate(45deg);
+}
 .scriptsBody {
-  padding: 0 0 var(--space-sm);
+  padding: 0 0 var(--space-sm) 22px;
+}
+@media (max-width: 720px) {
+  .scriptsBody {
+    padding-left: 0;
+  }
 }
 .scriptLabel {
   font-size: var(--fs-meta);

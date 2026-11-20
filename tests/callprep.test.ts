@@ -116,6 +116,12 @@ describe("who to ask for, and the site", () => {
 
   it("asks for a named contact, else the role", () => {
     expect(askForPhrase({ contactName: "Dana Reyes", contactTitle: "Plant Manager" })).toEqual({ text: "Dana Reyes, Plant Manager", kind: "contact" });
+    // A contact's title drops a research note too (pilot review finding 14); the stored name is kept as is.
+    expect(askForPhrase({ contactName: "Shaun", contactTitle: "Wholesale tours and cuppings contact (first name only on site)" })).toEqual({
+      text: "Shaun, Wholesale tours and cuppings contact",
+      kind: "contact",
+    });
+    expect(askForPhrase({ contactName: "Dana Ruiz (Fixture)", contactTitle: "Production manager" })).toEqual({ text: "Dana Ruiz (Fixture), Production manager", kind: "contact" });
     expect(askForPhrase({ role: "Production / packing manager" })).toEqual({ text: "the production or packing manager", kind: "role" });
     expect(askForPhrase({})).toEqual({ text: "whoever oversees packing", kind: "role" });
   });

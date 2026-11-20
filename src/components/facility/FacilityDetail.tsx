@@ -52,6 +52,7 @@ import { CallPrepBlock } from "./CallPrepBlock";
 import { ContactsRoutes } from "./ContactsRoutes";
 import { EnrichPanel } from "./EnrichPanel";
 import { CrmBlock, DncControl, FollowUps, FormicRefs, HistoryTimeline, MatchReasons } from "./FacilityParts";
+import { NotConfirmedLine } from "./NotConfirmedLine";
 import { ReviewBanner } from "./ReviewBanner";
 import { dncOrgId, routeLabelToShow } from "./contactModel";
 import {
@@ -74,6 +75,7 @@ import {
   routeBasis,
   routeClock,
   routeDatesText,
+  splitFacilityTags,
 } from "./facilityModel";
 import f from "./facility.module.css";
 
@@ -207,6 +209,7 @@ export function FacilityBody({ detail: d, from, back, onReload, onReplace, now }
   const owner = d.crm.owner ?? fac.accountOwner;
   const identity = identityLine({ facilityName: fac.name, city: fac.city, state: fac.state, territoryStatus: fac.territoryStatus, zone, isReference: false });
   const type = facilityTypeText(fac);
+  const tags = splitFacilityTags(d.tags);
 
   // The fit: one supported reason with its year, shown once, at the top (decision 9). From call prep, else from the
   // leading match (the search the rep came from, else the first eligible one).
@@ -395,7 +398,8 @@ export function FacilityBody({ detail: d, from, back, onReload, onReplace, now }
                     <h3 className={f.rowLabel}>Site</h3>
                     <div className={f.rowValue}>
                       <p>{addressNode}</p>
-                      <p className={f.siteMeta}>{typeNode}</p>
+                      {/* A bare "Type unconfirmed" the call prep's caveats already state at the number is not repeated. */}
+                      {type.unconfirmed && prep.caveats.some((x) => x.trim() === type.text) ? null : <p className={f.siteMeta}>{typeNode}</p>}
                     </div>
                   </div>
                 </CallPrepBlock>
@@ -560,28 +564,26 @@ export function FacilityBody({ detail: d, from, back, onReload, onReplace, now }
               </dl>
             </Disc>
 
-            {d.tags.length ? (
-              <Disc id="tags-h" title="Products and work steps" count={d.tags.length}>
-                <ul className={f.tags} aria-label="Tags">
-                  {d.tags.map((t) => (
-                    <li key={`${t.kind}:${t.value}`} className={`${f.tag} ${t.status === "hypothesis" ? f.tagQ : ""}`}>
-                      <span className={f.tagKind}>{t.kind.replace(/_/g, " ")}</span>
-                      {t.value}
-                      {t.status === "hypothesis" ? (
-                        <>
-                          <span aria-hidden="true">?</span>
-                          <span className="sr-only"> (unverified)</span>
-                        </>
-                      ) : null}
-                      {/* A verified tag whose evidence the review does not accept is not confirmation (decision 6). */}
-                      {t.status !== "hypothesis" && (t.acceptance === "weak" || t.acceptance === "rejected") ? (
-                        <span className={f.tagNote} data-acceptance={t.acceptance}>
-                          · {t.acceptance === "weak" ? "weak evidence" : "not used as support"}
-                        </span>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
+            {tags.supported.length + tags.unconfirmed.length ? (
+              <Disc id="tags-h" title="Products and work steps" count={tags.supported.length + tags.unconfirmed.length}>
+                {tags.supported.length ? (
+                  <ul className={f.tags} aria-label="Tags">
+                    {tags.supported.map((t) => (
+                      <li key={`${t.kind}:${t.value}`} className={f.tag}>
+                        <span className={f.tagKind}>{t.kind.replace(/_/g, " ")}</span>
+                        {t.value}
+                        {/* A verified tag whose evidence the review does not accept is not confirmation (decision 6). */}
+                        {t.acceptance === "weak" || t.acceptance === "rejected" ? (
+                          <span className={f.tagNote} data-acceptance={t.acceptance}>
+                            · {t.acceptance === "weak" ? "weak evidence" : "not used as support"}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {/* Inferred tags: one amber line with its words (decision 10, V10), never grey dashed "Bagging ?" pills. */}
+                <NotConfirmedLine items={tags.unconfirmed} className={f.unconfirmedLine} field="unconfirmed-tags" />
               </Disc>
             ) : null}
 

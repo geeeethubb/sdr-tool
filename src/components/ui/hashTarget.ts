@@ -2,7 +2,8 @@
 /**
  * Hash targets (docs/pilot/IMPLEMENTATION_PLAN.md B10, B12): "#needs-review", "#edit-search", "#ex-<evidenceId>", …
  * open the closed <details> around the target, scroll it below the sticky header and move focus there, so a link
- * from another screen lands on the exact section or excerpt with the keyboard as well as the eye.
+ * from another screen lands on the exact section or excerpt with the keyboard as well as the eye. Form sections
+ * ("#find-similar", "#research-company") land on their first field instead (focusFirstField).
  */
 import { useEffect } from "react";
 
@@ -53,6 +54,25 @@ export function openHashTarget(id: string, opts: { focus?: boolean; block?: Scro
     focusEl.focus({ preventScroll: true });
     focusEl.addEventListener("blur", clear);
   }
+  return true;
+}
+
+/** The first field a keyboard user types into inside a form section. */
+const FIRST_FIELD = "input:not([type=hidden]):not([disabled]), select, textarea";
+
+/**
+ * Land on a form (B10: /research#find-similar, the Edit this search form): scroll the section (an element or its id)
+ * below the sticky header and focus its first field. False when the section is not on the page.
+ */
+export function focusFirstField(target: string | HTMLElement | null | undefined): boolean {
+  if (typeof document === "undefined" || !target) return false;
+  const el = typeof target === "string" ? document.getElementById(target.replace(/^#/, "")) : target;
+  if (!el) return false;
+  el.scrollIntoView({ block: "start", behavior: "auto" });
+  const top = el.getBoundingClientRect().top;
+  const offset = headerOffset() + 8;
+  if (top < offset) window.scrollBy({ top: top - offset, behavior: "auto" });
+  el.querySelector<HTMLElement>(FIRST_FIELD)?.focus({ preventScroll: true });
   return true;
 }
 

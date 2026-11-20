@@ -9,6 +9,7 @@
  */
 import type { EvidenceView, SourceView } from "../api-types";
 import type { EvidenceAcceptance, EvidenceScope, Provenance } from "../types";
+import { normalizeOrgName } from "../util/text";
 import { EXCERPT_KIND_LABEL, UNDATED, fmtDateWithYear } from "./vocabulary";
 
 export type ExcerptKind = "plain" | "list_link" | "email_link" | "page_meta" | "page_description" | "heading" | "image" | "markdown";
@@ -185,31 +186,235 @@ function hostOf(url: string): string | null {
   }
 }
 
+/** Spaced separators between a page name and a site name: "Page — Site", "Page | Site", "Page – Site", "Page - Site". */
+const TITLE_SEPARATOR = /\s+[—|–]\s+|\s+-\s+/;
+/** The separators B6 reads by position (" — ", " | ", " – "); a positional publisher never contains one. */
+const B6_SEPARATOR = /\s[—|–]\s/;
+/** Trailing parentheticals of a title segment: "File #2022-0001 (… loan)", "board packet (tax abatement)". */
+const TRAILING_PARENS = /(?:\s*\([^()]*\))+\s*$/;
+/** "City of Springfield", "The Harbor": the name the host carries follows the prefix. */
+const ORG_PREFIX = /^(?:the|(?:city|county|town|village|state|port|district)\s+of)\s+/i;
+/** The same prefix run into a host label: "cityofspringfield" also names "springfield". */
+const HOST_ORG_PREFIX = /^(?:city|county|town|village|state|port|district)of(?=[a-z0-9]{3})/;
+/** Second-level suffixes of two-letter country domains ("example.co.uk"). */
+const SECOND_LEVEL = new Set(["co", "com", "org", "net", "gov", "ac", "edu", "ltd", "plc"]);
+/** Host labels that never name a site. */
+const GENERIC_HOST_LABELS = new Set(["www", "www2", "shop", "store", "blog", "news", "app", "web", "info", "home", "pages", "online", "site", "portal", "secure", "mail"]);
 /**
- * Readable publisher: source.publisher ?? the title segment before " — " (≤ 40 chars) ?? the segment after the last
- * " | " or " – " (≤ 40 chars) ?? the domain without www.
+ * Subdomains that name a section of a site, never its publisher: "investors.acme.com", "support.acme.com". (A city
+ * or agency subdomain such as "springfield.legistar.com" or "econdev.ts.gov" does name the publisher and is kept.)
+ */
+const SECTION_HOST_LABELS = new Set([
+  "investors", "investor", "support", "help", "helpdesk", "press", "newsroom", "media", "docs", "doc", "data", "developer",
+  "developers", "dev", "api", "cdn", "static", "assets", "files", "images", "img", "mobile", "careers", "jobs", "about",
+  "corporate", "corp", "global", "account", "accounts", "login", "community", "forum", "forums", "events", "status",
+  "learn", "library", "kb", "knowledge", "apps", "admin", "ecommerce", "checkout", "cart", "go", "get", "my",
+]);
+const MAX_PUBLISHER = 40;
+
+function foldName(s: string): string {
+  return s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+}
+function compactName(s: string): string {
+  return foldName(s).replace(/[^a-z0-9]/g, "");
+}
+function isGenericTitle(s: string): boolean {
+  return GENERIC_TITLES.has(s.trim().toLowerCase());
+}
+
+/**
+ * The labels of a host that name its site: "acme.com" → ["acme"], "springfield.legistar.com" → ["springfield",
+ * "legistar"], "springfield-il.gov" → ["springfieldil", "springfield"] (the first word of a hyphenated label too),
+ * "cityofspringfield.gov" → ["cityofspringfield", "springfield"]. Section subdomains ("investors.", "support.") are
+ * left out.
+ */
+function siteLabels(host: string | null): string[] {
+  if (!host) return [];
+  const parts = host.toLowerCase().replace(/^www\./, "").split(".").filter(Boolean);
+  if (parts.length > 1) {
+    const tld = parts.pop() ?? "";
+    if (tld.length === 2 && parts.length > 1 && SECOND_LEVEL.has(parts[parts.length - 1])) parts.pop();
+  }
+  const out = new Set<string>();
+  parts.forEach((part, i) => {
+    const whole = compactName(part);
+    if (i < parts.length - 1 && SECTION_HOST_LABELS.has(whole)) return;
+    const first = compactName(part.split("-")[0] ?? "");
+    for (const label of [whole, first, whole.replace(HOST_ORG_PREFIX, "")]) {
+      if (label.length >= 3 && !/^\d+$/.test(label) && !GENERIC_HOST_LABELS.has(label)) out.add(label);
+    }
+  });
+  return [...out];
+}
+
+/**
+ * The whole label of a host that is one organization's own domain: "acme.com", "www.acme.com", "investors.acme.com",
+ * "acme.co.uk" → "acme". Null when a subdomain names a site of its own on it ("springfield.legistar.com",
+ * "econdev.ts.gov") and for a government domain (".gov", ".mil", "gov.uk"), which is never a company's own.
+ */
+function ownSiteLabel(host: string | null): string | null {
+  if (!host) return null;
+  const parts = host.toLowerCase().replace(/^www\./, "").split(".").filter(Boolean);
+  if (parts.length < 2) return null;
+  const tld = parts.pop() ?? "";
+  let second: string | null = null;
+  if (tld.length === 2 && parts.length > 1 && SECOND_LEVEL.has(parts[parts.length - 1])) second = parts.pop() ?? null;
+  if (tld === "gov" || tld === "mil" || second === "gov") return null;
+  const own = compactName(parts.pop() ?? "");
+  const subdomainSite = parts.some((p) => {
+    const c = compactName(p);
+    return !GENERIC_HOST_LABELS.has(c) && !SECTION_HOST_LABELS.has(c);
+  });
+  return !subdomainSite && own.length >= 3 && !/^\d+$/.test(own) ? own : null;
+}
+
+/**
+ * true when `label` is spelled by leading parts of `words`, starting with the first word and in order, other words
+ * skipped: "harborbread" ← Harbor (Artisan) Bread·s, "ncgazette" ← N·orth C·ounty Gazette.
+ */
+function spellsLabel(label: string, words: readonly string[]): boolean {
+  const failed = new Set<string>();
+  const go = (li: number, wi: number): boolean => {
+    if (li === label.length) return true;
+    const key = `${li}:${wi}`;
+    if (failed.has(key)) return false;
+    for (let w = wi; w < words.length; w++) {
+      const word = words[w];
+      for (let k = Math.min(word.length, label.length - li); k >= 1; k--) {
+        if (label.startsWith(word.slice(0, k), li) && go(li + k, w + 1)) return true;
+      }
+      if (li === 0) break; // anchored at the first word
+    }
+    failed.add(key);
+    return false;
+  };
+  return words.length > 0 && go(0, 0);
+}
+
+/**
+ * How plainly a title segment names the page's host: 3 it is the host's name ("Harbor Beer Co." on harborbeer.com,
+ * "Acme Foods" on acmefoods.com, "City of Springfield" on springfield.legistar.com or cityofspringfield.gov), 2 it
+ * starts with or spells it ("Acme Chocolate" on acme.com, "Springfield Planning Commission" on springfield-il.gov),
+ * 1 one of its words is a host label ("State ECONDEV board packet" on econdev.ts.gov), 0 it does not.
+ * Corporate suffixes (Inc., LLC, Co.) are ignored, as in normalizeOrgName.
+ */
+function hostScore(name: string, labels: readonly string[]): number {
+  if (!labels.length) return 0;
+  const full = compactName(name);
+  const org = normalizeOrgName(name.replace(ORG_PREFIX, ""));
+  const bare = org.replace(/ /g, "");
+  const bareWords = org.split(" ").filter(Boolean);
+  const words = foldName(name).split(/[^a-z0-9]+/).filter(Boolean);
+  let best = 0;
+  for (const label of labels) {
+    if (full === label || (bare && (bare === label || (bare.length >= 3 && label.startsWith(bare))))) return 3;
+    if ((bare && bare.startsWith(label)) || spellsLabel(label, bareWords)) best = Math.max(best, 2);
+    else if (words.includes(label)) best = Math.max(best, 1);
+  }
+  return best;
+}
+
+/** A title's segments between spaced separators (TITLE_SEPARATOR), each with its offset in the title. */
+function titleParts(title: string): { text: string; at: number }[] {
+  const out: { text: string; at: number }[] = [];
+  const sep = new RegExp(TITLE_SEPARATOR.source, "g");
+  let from = 0;
+  for (let m = sep.exec(title); m; m = sep.exec(title)) {
+    out.push({ text: title.slice(from, m.index).trim(), at: from });
+    from = m.index + m[0].length;
+  }
+  out.push({ text: title.slice(from).trim(), at: from });
+  return out.filter((p) => !!p.text);
+}
+
+/**
+ * The title segment that names the page's host most plainly (with its hostScore and offset): "Our Factory — Acme
+ * Chocolate" on acmechocolate.com → "Acme Chocolate", "… Agreement — City of Springfield / Harbor Breads (Exhibit 1)"
+ * on springfield.legistar.com → "City of Springfield". Page labels ("Contact", "Our Factory") never count. Equal
+ * scores give the later segment, the site of a "Page — Site" title (any separator). Null when none names it.
+ */
+function siteSegment(title: string, labels: readonly string[]): { text: string; score: number; at: number } | null {
+  if (!labels.length) return null;
+  const parts = titleParts(title);
+  if (parts.length < 2) return null;
+  const found: { text: string; score: number; at: number }[] = [];
+  for (const part of parts) {
+    const base = part.text.replace(TRAILING_PARENS, "").trim();
+    // "City of Springfield / Harbor Breads": each party is a candidate too.
+    const names = base.includes(" / ") ? [base, ...base.split(" / ").map((x) => x.trim())] : [base];
+    for (const text of names) {
+      if (!text || text.length > MAX_PUBLISHER || isGenericTitle(text)) continue;
+      const score = hostScore(text, labels);
+      if (score > 0) found.push({ text, score, at: part.at });
+    }
+  }
+  found.sort((a, b) => b.score - a.score || b.at - a.at || a.text.length - b.text.length);
+  return found[0] ?? null;
+}
+
+/**
+ * The B6 publisher, read by position (with its offset in the title): the segment before the first " — " ("Example
+ * State board packet — Company"), else the segment after the last " | " or " – " ("Our story | Harbor Roasters"); each
+ * ≤ 40 characters. A page label is never the publisher: "Contact — Harbor Bakery" gives the other side, "Harbor
+ * Roasters | Our story" the side before it.
+ */
+function positionalPublisher(title: string): { text: string; at: number } | null {
+  const fits = (x: string) => !!x && x.length <= MAX_PUBLISHER && !isGenericTitle(x) && !B6_SEPARATOR.test(x);
+  const dash = title.indexOf(" — ");
+  if (dash > 0) {
+    const head = title.slice(0, dash).trim();
+    const tail = title.slice(dash + 3).trim();
+    if (fits(head)) return { text: head, at: 0 };
+    if (isGenericTitle(head) && fits(tail)) return { text: tail, at: dash + 3 };
+  }
+  const cut = Math.max(title.lastIndexOf(" | "), title.lastIndexOf(" – "));
+  if (cut >= 0) {
+    const head = title.slice(0, cut).trim();
+    const tail = title.slice(cut + 3).trim();
+    if (fits(tail)) return { text: tail, at: cut + 3 };
+    if (isGenericTitle(tail) && fits(head)) return { text: head, at: 0 };
+  }
+  return null;
+}
+
+/**
+ * Readable publisher (decision 9, B6), the site part of a title and never its page part:
+ * 1. source.publisher;
+ * 2. the B6 segment (positionalPublisher): before " — ", else after the last " | " or " – ", never a page label —
+ *    unless another segment names the page's host more plainly: it is the host's name while the B6 segment is not
+ *    ("Taproom Tours — Harbor Beer Co." on harborbeer.com → "Harbor Beer Co."), or it starts with or spells the host
+ *    while the B6 segment does not name the host at all. So "X board packet — Company" stays "X board packet" whether
+ *    or not X shares a word with the host (only a copy hosted on the company's own site names the company), and a
+ *    subject whose name merely starts with a host word never displaces it;
+ * 3. a tie on the company's own domain (ownSiteLabel): when a later segment names the host exactly as plainly as the
+ *    B6 segment does, both at least start with or spell it, and the later one names the domain itself, the later one
+ *    is the site of a "Page — Site" title ("Acme Factory Tours — Acme Chocolate" on acme.com → "Acme Chocolate",
+ *    "Acme — Acme Foods" on acmefoods.com → "Acme Foods"). A tie on one shared word, or on an agency's or a
+ *    platform's host ("State board packet — State Snacks Inc" on econdev.state.gov), keeps the B6 segment, so a
+ *    board packet stays the packet;
+ * 4. with no B6 segment (a " - " title, a long head, a page label alone), the segment that names the host
+ *    ("Our Story - Harbor Coffee" on harborcoffee.com → "Harbor Coffee");
+ * 5. else the domain without www.
  */
 export function publisherOf(s: { publisher?: string | null; title: string | null; domain: string | null; url: string }): string {
   const given = s.publisher?.trim();
   if (given) return given;
+  const host = s.domain?.trim().toLowerCase().replace(/^www\./, "") || hostOf(s.url);
   const title = s.title?.trim() ?? "";
   if (title) {
-    const dash = title.indexOf(" — ");
-    if (dash > 0) {
-      const head = title.slice(0, dash).trim();
-      // A generic page title before the dash ("Contact — Harbor Bakery") names the page, not the publisher.
-      const tail = title.slice(dash + 3).trim();
-      if (GENERIC_TITLES.has(head.toLowerCase()) && tail && tail.length <= 40 && !tail.includes(" — ")) return tail;
-      if (head && head.length <= 40 && !GENERIC_TITLES.has(head.toLowerCase())) return head;
+    const labels = siteLabels(host);
+    const pick = positionalPublisher(title);
+    const named = siteSegment(title, labels);
+    if (named && named.text !== pick?.text) {
+      if (pick === null) return named.text;
+      const pickScore = hostScore(pick.text, labels);
+      if ((named.score === 3 && pickScore < 3) || (named.score === 2 && pickScore === 0)) return named.text;
+      const own = ownSiteLabel(host);
+      if (named.score >= 2 && named.score === pickScore && named.at > pick.at && own && hostScore(named.text, [own]) >= 2) return named.text;
     }
-    const cut = Math.max(title.lastIndexOf(" | "), title.lastIndexOf(" – "));
-    if (cut >= 0) {
-      const tail = title.slice(cut + 3).trim();
-      if (tail && tail.length <= 40) return tail;
-    }
+    if (pick) return pick.text;
   }
-  const domain = s.domain?.trim().toLowerCase().replace(/^www\./, "");
-  return domain || hostOf(s.url) || s.url;
+  return host || s.url;
 }
 
 /** Year of a document (publication) date; null when missing or unreadable. */
@@ -271,6 +476,7 @@ export interface SourceIndex {
   anchorOf: Map<string, string>;
 }
 
+/** Page labels: they name a page, never a publisher ("Our Factory — Acme Chocolate"). */
 const GENERIC_TITLES = new Set([
   "contact",
   "contact us",
@@ -279,12 +485,22 @@ const GENERIC_TITLES = new Set([
   "home",
   "homepage",
   "home page",
+  "welcome",
   "about",
   "about us",
+  "location",
   "locations",
+  "visit",
+  "visit us",
   "our story",
+  "our factory",
+  "our company",
+  "our team",
+  "our product",
+  "our products",
   "careers",
   "jobs",
+  "product",
   "products",
   "shop",
   "news",
@@ -416,7 +632,7 @@ export function sourceIndex(evidence: readonly EvidenceView[], opts: { frontPage
 }
 
 /**
- * "Nevada board packet · 2025" | "… · undated" for the first of `evidenceIds` that has an excerpt in the index. `title`
+ * "Example State board packet · 2025" | "… · undated" for the first of `evidenceIds` that has an excerpt in the index. `title`
  * carries both date kinds ("Published Sep 20, 2022 · Retrieved Nov 18, 2026"); `anchor` is the excerpt to focus (the
  * first row of its excerpt group). Null when no id is in the index.
  */

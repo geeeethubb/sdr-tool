@@ -16,13 +16,14 @@
  *   excerpt. `collapsedSources` closes each source into one summary row (brief, facility).
  * - A claim attribution ("Publisher · year", the document year) links to the exact excerpt: it opens the source and
  *   the Evidence disclosure, focuses the excerpt, and the excerpt offers "Back to <claim>". Both moves go through
- *   location.hash, so browser Back returns as well.
+ *   location.hash, so browser Back returns as well. Which claim the rep came from is remembered per page (in its
+ *   SourceIndexProvider), so it never follows the rep to another page.
  */
-import { Fragment, createContext, useContext, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { Fragment, createContext, useContext, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import type { CitedText, EvidenceAcceptance, EvidenceScope, EvidenceStatus, Provenance } from "@/lib/types";
 import type { EvidenceView, SourceView } from "@/lib/api-types";
-import { EvidenceBadge, ProvenanceBadge } from "@/components/ui";
+import { EvidenceBadge, ProvenanceBadge, Uncertain } from "@/components/ui";
 import { ICON } from "@/components/ui/icons";
 import { openHashTarget } from "@/components/ui/hashTarget";
 import {
@@ -34,6 +35,7 @@ import {
   RESEARCH_NOTES,
   RETRIEVED,
   SHOWN_WITHOUT_FORMATTING,
+  UNVERIFIED,
   backToClaimLabel,
   claimAttributionName,
   excerptCountLabel,
@@ -67,31 +69,63 @@ export type DateStyle = "short" | "kind";
 /** The source index of the page's evidence, so a claim attribution can find its excerpt. Pages provide it. */
 const SourceIndexContext = createContext<SourceIndex | null>(null);
 
-/** Provides the page's source index to the claim attributions inside it. */
-export function SourceIndexProvider({ index, children }: { index: SourceIndex; children: ReactNode }) {
-  return <SourceIndexContext.Provider value={index}>{children}</SourceIndexContext.Provider>;
-}
-
-/** The claim the rep came from, while its excerpt is focused (one per page). */
-interface ClaimFocus {
+/** The claim the rep came from, while its excerpt is focused. */
+export interface ClaimFocus {
   anchor: string;
   claimId: number;
   label: string;
 }
-let claimFocus: ClaimFocus | null = null;
-const focusListeners = new Set<() => void>();
-function setClaimFocus(next: ClaimFocus | null) {
-  claimFocus = next;
-  for (const l of focusListeners) l();
+
+/**
+ * The claim → excerpt focus memory of ONE page (a brief, a facility record). It lives in that page's
+ * SourceIndexProvider, never in module state: claim numbers (#claim-<n>) and excerpt anchors (#ex-<evidence id>) are
+ * per page and the same evidence row can sit on a brief and on its facility record, so a focus set on one page must
+ * not offer "Back to <claim>" on the next one after a client-side navigation.
+ */
+export interface ClaimFocusStore {
+  get(): ClaimFocus | null;
+  set(next: ClaimFocus | null): void;
+  subscribe(listener: () => void): () => void;
 }
-function subscribeFocus(l: () => void) {
-  focusListeners.add(l);
-  return () => {
-    focusListeners.delete(l);
+
+export function createClaimFocusStore(): ClaimFocusStore {
+  let current: ClaimFocus | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set(next) {
+      current = next;
+      for (const l of listeners) l();
+    },
+    subscribe(l) {
+      listeners.add(l);
+      return () => {
+        listeners.delete(l);
+      };
+    },
   };
 }
+
+const ClaimFocusContext = createContext<ClaimFocusStore | null>(null);
+const NO_CLAIM_FOCUS: ClaimFocusStore = { get: () => null, set: () => {}, subscribe: () => () => {} };
+
+/**
+ * Provides the page's source index to the claim attributions inside it, and the page's own claim-focus memory (created
+ * with the provider and gone with it). `claimFocus` hands in a store instead (tests; a page that must keep one).
+ */
+export function SourceIndexProvider({ index, children, claimFocus }: { index: SourceIndex; children: ReactNode; claimFocus?: ClaimFocusStore }) {
+  const [own] = useState(createClaimFocusStore);
+  return (
+    <SourceIndexContext.Provider value={index}>
+      <ClaimFocusContext.Provider value={claimFocus ?? own}>{children}</ClaimFocusContext.Provider>
+    </SourceIndexContext.Provider>
+  );
+}
+
 function useClaimFocus(): ClaimFocus | null {
-  return useSyncExternalStore(subscribeFocus, () => claimFocus, () => null);
+  const store = useContext(ClaimFocusContext) ?? NO_CLAIM_FOCUS;
+  // The store belongs to this page's provider, so the server snapshot is the same per-page value (empty on first render).
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
 /** Move to an in-page target through location.hash (so browser Back returns) and focus it now. */
@@ -107,6 +141,7 @@ function goToHash(e: MouseEvent<HTMLAnchorElement>, id: string) {
  * excerpt. The title and the accessible name carry both date kinds. No icon: the underline is the one cue.
  */
 function AttributionLink({ attr, claimId, claimLabel }: { attr: { text: string; title: string; anchor: string }; claimId?: number; claimLabel?: string | null }) {
+  const focus = useContext(ClaimFocusContext);
   return (
     <a
       id={claimId != null ? claimAnchorId(claimId) : undefined}
@@ -116,7 +151,7 @@ function AttributionLink({ attr, claimId, claimLabel }: { attr: { text: string; 
       title={attr.title}
       aria-label={claimAttributionName(attr.text, attr.title)}
       onClick={(e) => {
-        if (claimId != null) setClaimFocus({ anchor: attr.anchor, claimId, label: claimLabel ?? "" });
+        if (claimId != null) focus?.set({ anchor: attr.anchor, claimId, label: claimLabel ?? "" });
         goToHash(e, attr.anchor);
       }}
     >
@@ -203,14 +238,13 @@ export function ClaimSource({
   );
 }
 
-/** "?" for an unverified value: visible mark, announced as text. */
+/**
+ * After a real value no source supports: the shared amber words (UNVERIFIED, decision 10, V10), the same as a
+ * hypothesis's EvidenceBadge on the brief, the facility record and Calls. Never a grey "?" after a value; the visible
+ * "?" is kept for a blank value inside a fact table.
+ */
 export function UnverifiedMark() {
-  return (
-    <>
-      <span aria-hidden="true"> ?</span>
-      <span className="sr-only"> (unverified)</span>
-    </>
-  );
+  return <Uncertain>{UNVERIFIED}</Uncertain>;
 }
 
 /** What the evidence supports, in words: "This site", "Company-wide", "Historical (2022)", "Unverified". */
@@ -237,7 +271,7 @@ export function AcceptanceNote({ acceptance, reason, showReason }: { acceptance:
   );
 }
 
-/** A factual line with its source beside it; without a source it is marked unverified. */
+/** A factual line with its source beside it; without a source the value stays plain and amber "Unverified" follows it. */
 export function ClaimLine({
   claim,
   className,
@@ -254,10 +288,13 @@ export function ClaimLine({
 }) {
   return (
     <div className={`${s.claim} ${className ?? ""}`}>
-      <span className={s.claimText}>
-        {claim.text}
-        {!claim.verified ? <UnverifiedMark /> : null}
-      </span>
+      <span className={s.claimText}>{claim.text}</span>
+      {!claim.verified ? (
+        <>
+          {" "}
+          <UnverifiedMark />
+        </>
+      ) : null}
       {scope && claim.verified ? <ScopeChip scope={scope.scope} year={scope.year} /> : null}
       {claim.source ? <ClaimSource source={claim.source} quote={claim.quote} retrievedAt={claim.retrievedAt} dates={dates} now={now} /> : null}
     </div>
@@ -266,7 +303,7 @@ export function ClaimLine({
 
 /**
  * One cited sentence with its status and the sources behind it (domain + date, clickable). Hypotheses carry the
- * unconfirmed badge, so the "?" stays visible once. A verified line also shows its scope; a line supported only by
+ * amber "Unverified" badge once, after the sentence. A verified line also shows its scope; a line supported only by
  * weak evidence says so. Rejected rows never appear as its sources. `attribution="short"` (inside a
  * SourceIndexProvider) shows one "Publisher · year" attribution that focuses the exact excerpt instead.
  */
@@ -514,7 +551,10 @@ function ExcerptText({ ex }: { ex: SourceExcerpt }) {
         {SHOWN_WITHOUT_FORMATTING}
       </p>
       <details className={s.exact}>
-        <summary>{EXACT_SOURCE_TEXT}</summary>
+        <summary>
+          <ChevronRight size={ICON} aria-hidden className={s.chevron} />
+          {EXACT_SOURCE_TEXT}
+        </summary>
         <pre className={`quote ${s.exactText}`}>{r.original}</pre>
       </details>
     </>
@@ -689,7 +729,10 @@ export function GroupedEvidence({
         </div>
       ) : null}
       <details className={s.allRows}>
-        <summary>Every evidence row ({evidence.length})</summary>
+        <summary>
+          <ChevronRight size={ICON} aria-hidden className={s.chevron} />
+          Every evidence row ({evidence.length})
+        </summary>
         <EvidenceList evidence={evidence} now={now} />
       </details>
     </div>

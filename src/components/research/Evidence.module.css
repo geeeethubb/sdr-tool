@@ -249,13 +249,24 @@ a.claimSource:hover {
   border-top: 1px solid var(--divider);
   padding-top: 8px;
 }
+/* "Every evidence row" and "Exact source text" are disclosures: a chevron that turns when open, not bare text or an
+   underlined link (B12: chevrons only on disclosures; the underline only on links). */
 .allRows > summary {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   min-height: 44px;
   font-size: 0.9375rem;
   font-weight: 600;
   cursor: pointer;
+}
+.allRows > summary .chevron,
+.exact > summary .chevron {
+  margin-top: 0;
+}
+.allRows[open] > summary .chevron,
+.exact[open] > summary .chevron {
+  transform: rotate(90deg);
 }
 
 /* ---------- Claim attribution (UB6): "Publisher · year", the underline is the one cue ---------- */
@@ -371,12 +382,20 @@ a.claimSource:hover {
 .exact > summary {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   min-height: 32px;
   font-size: var(--fs-meta);
-  color: var(--link);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  font-weight: 600;
+  color: var(--text-2);
   cursor: pointer;
+}
+.exact > summary:hover {
+  color: var(--text);
+}
+@media (max-width: 720px) {
+  .exact > summary {
+    min-height: 44px;
+  }
 }
 .exactText {
   margin: 4px 0 0;

@@ -1004,6 +1004,39 @@ details > summary::-webkit-details-marker {
   padding: 0 0 var(--space-panel) 22px;
   min-width: 0;
 }
+/*
+ * The shared disclosure chevron (<DisclosureChevron>, src/components/ui): the first child of a <summary>, turned a
+ * quarter when its own <details> opens. Chevrons only on disclosures (B12).
+ */
+.disclosure-chevron {
+  flex: none;
+  transition: transform 0.12s;
+}
+details[open] > summary > .disclosure-chevron {
+  transform: rotate(90deg);
+}
+/*
+ * Compact disclosure inside a row or a cell (<InlineDisclosure>: "Why", "Query", "Sample rows"): the same chevron cue
+ * as every other disclosure, and a summary that reads as a control (pointer, hover, a 32px target, 44px on phones;
+ * the global :focus-visible ring), not a bare grey label.
+ */
+.disclosure-sm > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.disclosure-sm > summary:hover {
+  color: var(--text);
+}
+@media (max-width: 720px) {
+  .disclosure-sm > summary {
+    min-height: 44px;
+  }
+}
 
 /* Label / value pairs aligned for comparison (summaries, call prep, handoff). Stacks on phones. */
 .facts {

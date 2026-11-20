@@ -62,7 +62,7 @@ function claim(c: CitedClaimIn | null | undefined, evidence?: readonly EvidenceV
 
 /**
  * The facility's street address with the source that states it. Without address evidence the card's city/state (or
- * street) is shown unverified ("?"), never as a sourced fact.
+ * street) is shown with the amber "Unverified" after it (ClaimLine), never as a sourced fact.
  */
 export function addressField(r: Pick<SearchResultView, "addressClaim" | "facility"> & Partial<Pick<SearchResultView, "evidence">>): ClaimView | null {
   const sourced = claim(r.addressClaim, r.evidence);

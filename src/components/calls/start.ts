@@ -113,6 +113,25 @@ export function primaryEligibleSource(sources: readonly CallsStartSource[]): Cal
 }
 
 /**
+ * The eligible lists in the order Calls start shows them: the primary first, then the other lists in server (B1) order.
+ * The primary need not be the server's first list (that list may be all in a campaign already), and the server counts
+ * overlap in its own ranking, so each list's overlapCount is recounted here from facilityIds against the lists shown
+ * above it: "M also in the list above" always refers to what is on screen and a facility is never counted twice (K3,
+ * C12). When the primary is the server's first list the recount equals the server's counts.
+ */
+export function shownEligibleSources(sources: readonly CallsStartSource[]): CallsStartSource[] {
+  const primary = primaryEligibleSource(sources);
+  if (!primary) return [];
+  const ordered = [primary, ...sources.filter((s) => s.searchId !== primary.searchId && s.eligibleCount > 0)];
+  const above = new Set<string>();
+  return ordered.map((s) => {
+    const overlapCount = s.facilityIds.filter((id) => above.has(id)).length;
+    for (const id of s.facilityIds) above.add(id);
+    return overlapCount === s.overlapCount ? s : { ...s, overlapCount };
+  });
+}
+
+/**
  * What empty Calls (or empty Campaigns) offers. Returns null when nothing applies (the queue has pending calls in
  * view, or the data it needs has not loaded).
  */
@@ -199,10 +218,10 @@ export function callsStartModel(input: CallsStartInput): CallsStartModel | null 
             ? BUILD_FIRST_CALL_LIST
             : QUEUE_CLEAR;
 
-  // 4. Eligible saved research.
-  const primarySource = primaryEligibleSource(sources);
+  // 4. Eligible saved research: the primary list, then up to 3 others, each overlap counted against the lists above.
+  const [primarySource, ...rest] = shownEligibleSources(sources);
   if (primarySource) {
-    const others = sources.filter((s) => s.searchId !== primarySource.searchId && s.eligibleCount > 0).slice(0, SOURCE_LIMIT);
+    const others = rest.slice(0, SOURCE_LIMIT);
     return {
       ...base,
       state: "eligible_research",

@@ -3,15 +3,13 @@
  * shared geometry, and the React component's accessibility contract.
  */
 import { describe, expect, it } from "vitest";
-import fs from "node:fs";
-import path from "node:path";
 import { FAVICON_PATH, FAVICON_VIEWBOX, MARK_CHARCOAL, MARK_ORANGE, MARK_PATH, MARK_VIEWBOX } from "@/components/brand/mark";
 
+import { readText } from "./helpers/sourceText";
 import { tsxRenderer } from "./workflow-render-tsx";
 
-const ROOT = path.resolve(__dirname, "..");
 const renderLogo = (props: { size?: number; title?: string }) => tsxRenderer("src/components/brand/Logo.tsx")("Logo", props);
-const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+const read = (rel: string) => readText(rel);
 
 const FORBIDDEN = /<(linearGradient|radialGradient|pattern|image|filter|mask|clipPath|foreignObject|script)\b|url\(|href=/i;
 

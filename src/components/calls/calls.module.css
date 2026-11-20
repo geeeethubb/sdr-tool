@@ -463,6 +463,22 @@
   color: var(--text-2);
   margin-left: 6px;
 }
+/*
+ * The number and, when the line has a clock of its own, that clock right beside it ("Local time 6:36 AM ET"), styled
+ * like the shared call-prep clock (facility/callPrep.module.css .numberGroup / .clock).
+ */
+.numberGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xs) var(--space-md);
+  min-width: 0;
+}
+.numberClock {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  white-space: nowrap;
+}
 .dialBtns {
   display: flex;
   flex-wrap: wrap;
@@ -944,7 +960,12 @@
 .start {
   min-width: 0;
 }
-.start :global(.empty-page) {
+/*
+ * On the page (empty Calls, empty Campaigns) the start keeps the shared .empty-page offset under the h1
+ * (margin-top: var(--space-task), globals.css), the same as Handoffs and Metrics (decision 12, B12). Only inside the
+ * phone queue panel does it sit closer to the panel's top edge.
+ */
+.qempty .start :global(.empty-page) {
   margin-top: var(--space-md);
 }
 /* The start actions carry stored names (up to CAMPAIGN_NAME_MAX characters): they wrap instead of pushing the page

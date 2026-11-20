@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { readText } from "./helpers/sourceText";
 
 const ROOT = path.resolve(__dirname, "..");
 const SERVER = path.join(ROOT, "scripts", "lib", "server.mjs");
@@ -84,7 +85,7 @@ describe("verify:live keeps the real key on the real API", () => {
   });
 
   it("live-batch.mjs starts its server with liveServerEnv (no null base URL)", () => {
-    const src = fs.readFileSync(path.join(ROOT, "scripts", "live-batch.mjs"), "utf8");
+    const src = readText(path.join(ROOT, "scripts", "live-batch.mjs"));
     expect(src).toMatch(/env:\s*liveServerEnv\(\{ key: KEY, model: MODEL_OVERRIDE \}\)/);
     expect(src).not.toMatch(/ANTHROPIC_BASE_URL:\s*null/);
   });
