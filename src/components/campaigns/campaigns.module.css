@@ -1,0 +1,337 @@
+/* Campaigns: list, members view and the Add to campaign dialog. Tokens come from src/app/globals.css. */
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+}
+.titleRow h1 {
+  overflow-wrap: anywhere;
+}
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  align-self: flex-start;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-2);
+  text-decoration: none;
+}
+.back:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+/* Create form directly under the title */
+.create {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  max-width: 560px;
+}
+.create input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+/* No campaigns yet: one next action, creating an empty campaign behind a disclosure. */
+.emptyBlock {
+  max-width: 640px;
+}
+
+/* Calls / Members toggle */
+.viewToggle {
+  display: inline-flex;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.viewToggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: var(--surface);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.viewToggle button + button {
+  border-left: 1px solid var(--border-control);
+}
+.viewToggle button:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+/* Pressed: charcoal fill + white lettering (15.7:1); aria-pressed carries the state. */
+.viewToggle button[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--surface);
+}
+/* overflow: hidden (for the rounded ends) clips the global outside ring, so draw it inside the button. */
+.viewToggle button:focus-visible {
+  outline-offset: -4px;
+}
+/* On the charcoal fill the inset ring is white (--focus-on-fill, 15.7:1). */
+.viewToggle button[aria-pressed="true"]:focus-visible {
+  outline-color: var(--focus-on-fill);
+}
+.viewToggle .count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 450;
+}
+
+/* Campaign list table */
+.ctable td.num,
+.ctable th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ctable td {
+  vertical-align: middle;
+}
+.cname {
+  font-weight: 650;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.cdesc {
+  display: block;
+  font-size: 14px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.fresh td {
+  background: var(--surface-2);
+}
+@media (max-width: 640px) {
+  .ctable thead {
+    display: none;
+  }
+  .ctable,
+  .ctable tbody {
+    display: block;
+  }
+  .ctable tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px 10px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--divider);
+  }
+  .ctable td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  .ctable td.num {
+    text-align: left;
+  }
+  .ctable td:first-child,
+  .ctable td:last-child {
+    grid-column: 1 / -1;
+  }
+  .ctable td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-2);
+  }
+  .ctable tr:hover td {
+    background: transparent;
+  }
+}
+
+/* Members */
+.mlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--divider);
+}
+.mrow {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 12px 8px 12px 4px;
+  border-bottom: 1px solid var(--divider);
+}
+.mrow:hover {
+  background: var(--surface-2);
+}
+.mpos {
+  padding-top: 2px;
+  text-align: right;
+  font-size: 13px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.mmain {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.mname {
+  font-weight: 650;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.msub {
+  font-size: 14px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.mstatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 14px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.mstatus > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.mreason {
+  flex: 1 1 100%;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.mactions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 2px;
+}
+.confirm {
+  display: inline-flex;
+  gap: 4px;
+}
+.danger {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+.danger:hover {
+  background: var(--bad-bg);
+  border-color: var(--bad);
+}
+@media (max-width: 520px) {
+  .mrow {
+    grid-template-columns: 18px minmax(0, 1fr);
+  }
+  .mactions {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}
+
+/* Add to campaign dialog */
+.pop {
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+  text-align: left;
+}
+.pop:focus {
+  outline: none;
+}
+.popTitle {
+  padding: 10px 12px 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+.popPad {
+  padding: 8px 12px;
+}
+.choices {
+  list-style: none;
+  margin: 0;
+  padding: 0 4px 4px;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.choice:hover,
+.choice:focus-visible {
+  background: var(--surface-2);
+}
+.choice:focus-visible {
+  outline-offset: -2px;
+}
+/* Disabled while an add is in flight: progress cursor; the labels keep their contrast. */
+.choice:disabled {
+  cursor: progress;
+  color: var(--disabled-text);
+}
+.choiceName {
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.newForm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--divider);
+}
+.newRow {
+  display: flex;
+  gap: 6px;
+}
+.newRow input {
+  flex: 1;
+  min-width: 0;
+}
+/* Why Add to campaign is unavailable here (a held or linked site), in words beside the disabled button. */
+.blocked {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-2);
+  max-width: 60ch;
+}

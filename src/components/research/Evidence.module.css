@@ -1,0 +1,259 @@
+/* Evidence chips, cited lines and evidence lists (brief, match rows, facility). Links are underlined (link vs body
+   text is 2.2:1, so the underline carries the cue); statuses and scopes are words, never color alone. */
+
+/* A factual line with its clickable source beside it (wraps under the text on narrow screens). */
+.claim {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.claimText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.claimSource {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 3px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+a.claimSource {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+a.claimSource:hover {
+  color: var(--link-hover);
+  text-decoration-thickness: 2px;
+}
+.claimSource svg {
+  flex: none;
+  align-self: center;
+}
+.claimDomain {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* "Page date unknown · Retrieved Nov 18, 2026" may wrap on a phone; the short form stays on one line. */
+.dateKind {
+  white-space: normal;
+}
+
+.cited {
+  font-size: 16px;
+  line-height: 1.5;
+  max-width: 70ch;
+}
+.cited + .cited {
+  margin-top: 8px;
+}
+.citedSource {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: baseline;
+}
+
+/* Scope and acceptance: outline chips with words (never color alone). */
+.scope {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-2);
+  background: var(--surface);
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+.scopeUnverified {
+  border-style: dashed;
+}
+.scopeHistorical {
+  color: #5c4a1e;
+  background: #f4eedf;
+  border-color: #b5a477;
+}
+.acceptance {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px dashed var(--warn);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--warn);
+  background: var(--warn-bg);
+  white-space: nowrap;
+}
+.acceptanceRejected {
+  border-color: var(--text-2);
+  color: var(--text-2);
+  background: var(--surface-2);
+}
+
+/* ---------- Evidence lists ---------- */
+.evidenceList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.evidenceItem {
+  padding: 12px 0;
+  border-top: 1px solid var(--divider);
+}
+.evidenceItem:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+.evidenceHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+  align-items: flex-start;
+}
+.evidenceClaim {
+  font-size: 15px;
+  font-weight: 550;
+  min-width: 0;
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+}
+.evidenceQuote {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+  max-width: 75ch;
+}
+.evidenceMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 6px;
+  min-width: 0;
+  color: var(--text-2);
+}
+.sourceRef {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sourceLink {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sourceLink:hover {
+  color: var(--link-hover);
+  text-decoration-thickness: 2px;
+}
+.sourceLink svg {
+  margin-left: 3px;
+  vertical-align: -1px;
+}
+.sourceTitle {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Grouped evidence: source → excerpts ---------- */
+.sourceList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sourceGroup {
+  padding: 14px 0;
+  border-top: 1px solid var(--divider);
+  min-width: 0;
+}
+.sourceGroup:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+.sourceHead {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.sourceHead .sourceTitle {
+  font-size: 16px;
+}
+.sourceDomain,
+.excerptCount {
+  font-weight: 500;
+}
+.groupList {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0 0 0 14px;
+  border-left: 2px solid var(--divider);
+}
+.group {
+  padding: 8px 0;
+}
+.group + .group {
+  border-top: 1px dashed var(--divider);
+}
+.group:first-child {
+  padding-top: 2px;
+}
+@media (max-width: 720px) {
+  .groupList {
+    padding-left: 10px;
+  }
+}
+.supports {
+  margin-top: 8px;
+  display: grid;
+  gap: 4px;
+}
+.supportsLabel {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+.claimList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.claimItem {
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.usedIn {
+  margin-top: 4px;
+  color: var(--text-2);
+}
+.allRows {
+  margin-top: 12px;
+  border-top: 1px solid var(--divider);
+  padding-top: 8px;
+}
+.allRows > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}

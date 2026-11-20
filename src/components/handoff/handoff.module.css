@@ -1,0 +1,146 @@
+/* Handoffs: list and the editable Salesforce-ready summary. Tokens come from src/app/globals.css. */
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.titleRow h1 {
+  overflow-wrap: anywhere;
+}
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  align-self: flex-start;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-2);
+  text-decoration: none;
+}
+.back:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.htable td {
+  vertical-align: middle;
+}
+.hname {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.sub {
+  display: block;
+  font-size: 14px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .htable thead {
+    display: none;
+  }
+  .htable,
+  .htable tbody {
+    display: block;
+  }
+  .htable tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--divider);
+  }
+  .htable td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  .htable td:first-child {
+    grid-column: 1 / -1;
+  }
+  .htable td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-2);
+  }
+  .htable tr:hover td {
+    background: transparent;
+  }
+}
+
+/* Summary first: next commitment, contact, meeting, owner (white surface, aligned label column). */
+.summary {
+  max-width: 920px;
+  margin-bottom: var(--space-task);
+  padding: var(--space-panel);
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+}
+.summary dd {
+  font-size: 16px;
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 920px;
+}
+.group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.group > legend {
+  padding: 0;
+  margin-bottom: 10px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+.wide {
+  grid-column: 1 / -1;
+}
+.dirty {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--warn);
+}
+.copyPreview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  margin-top: 8px;
+}
+.preview > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-weight: 600;
+  font-size: 15px;
+}
+.preview[open] > summary .chev {
+  transform: rotate(90deg);
+}

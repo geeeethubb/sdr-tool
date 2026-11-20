@@ -1,0 +1,15 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+# Local single-user data and private inputs (CRM workbook, Salesforce extracts, talk track) stay out of version control
+data/
+private/
+*.xlsx
+*.pdf
+*.csv
+*.tsv
+!tests/fixtures/**/*.csv
+.env*
+!.env.example
+test-results/

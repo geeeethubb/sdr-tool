@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="140" height="24" viewBox="0 0 140 24" role="img" aria-label="SDR Workbench">
+  <title>SDR Workbench</title>
+  <path fill="#202623" d="M16 3H8A5 5 0 0 0 3 8V10A5 5 0 0 0 8 15H12L18 21H21V8A5 5 0 0 0 16 3Z"/>
+  <text x="32" y="17.5" textLength="107" lengthAdjust="spacingAndGlyphs" fill="#202623" font-family="Inter, 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700">SDR Workbench</text>
+</svg>

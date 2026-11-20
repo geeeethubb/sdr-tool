@@ -1,0 +1,1168 @@
+/*
+ * Formic SDR Workbench — visual system (see DESIGN.md and docs/audit/analysis/U2-ui.md §1).
+ * Warm off-white page, white work surfaces, pale orange for the reference list and call prep, charcoal text.
+ * Dark burnt orange is reserved for the one primary action per view (white lettering) and for actionable links,
+ * which are always underlined. Status is never color-only: pills pair an icon + short label.
+ */
+:root {
+  /* Palette (docs/audit): warm page, white work surfaces, pale orange reference/call-prep tint,
+     charcoal text, dark burnt orange for the one primary action and actionable links (white lettering).
+     Contrast pairs are documented in docs/audit/analysis/U2-ui.md §1.4. */
+  --bg: #f8f7f4; /* page */
+  --surface: #ffffff; /* work surfaces: panels, rows, inputs, header */
+  --surface-2: #f1eee9; /* hover / quiet fill on white */
+  --surface-3: #e9e5df; /* pressed quiet fill */
+  --ref-bg: #fff3e8; /* Reference companies section, brief call-prep panel */
+  --ref-border: #e8d5c5; /* border of tinted sections (decorative) */
+  --ref-hover: #fbe8d8; /* row hover inside the tint */
+  --select-bg: #f3ece4; /* selected result row; paired with a 3px --accent left bar + checked box */
+  --text: #242321; /* charcoal, 15.7:1 on white */
+  --text-2: #58534f; /* secondary / metadata, 7.6:1 on white */
+  --text-3: #6e6862; /* restricted: placeholder, disabled text, "?" marks; never on fills darker than #ece8e3 */
+  --divider: #e4dfd8; /* row separators (decorative) */
+  --border-control: #8a827b; /* input / select / checkbox / chip / secondary-button boundary, >=3:1 */
+  --divider-strong: var(--border-control); /* legacy alias */
+  --accent: #963c0d; /* primary action fill + actionable links, 7.1:1 on white */
+  --accent-hover: #7c310a;
+  --accent-press: #652808;
+  --accent-ink: #ffffff; /* lettering on primary */
+  --accent-soft: var(--ref-bg);
+  --link: #963c0d; /* always underlined inside text (link vs body text is 2.2:1) */
+  --link-hover: #7c310a;
+  --focus: #242321; /* 2px outline, 2px offset */
+  --focus-on-fill: #ffffff; /* inset rings on filled controls */
+  --disabled-bg: #ece8e3;
+  --disabled-text: #6e6862; /* 4.5:1 on --disabled-bg */
+  --disabled-border: #b5ada5;
+
+  --ok: #17663f;
+  --ok-bg: #e8f4ed;
+  --warn: #7a4f00;
+  --warn-bg: #fff4d6;
+  --bad: #a3231a;
+  --bad-bg: #fdecea;
+  --info: #22507a;
+  --info-bg: #e9f0f7;
+  --neutral-bg: #f0efeb;
+
+  --space-task: 32px; /* between tasks/sections (24px at <=720) */
+  --space-panel: 16px; /* inside panels (20px at >=1100) */
+  --space-row: 12px;
+
+  --radius: 6px;
+  --radius-sm: 4px;
+  --shadow-pop: 0 6px 24px rgba(36, 35, 33, 0.14);
+  --header-h: 56px;
+  --font: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+/* Responsive spacing tiers: wide >=1100 (panel 20px), side panel 721-1099, phone <=720 (task gap 24px). */
+@media (min-width: 1100px) {
+  :root {
+    --space-panel: 20px;
+  }
+}
+@media (max-width: 720px) {
+  :root {
+    --space-task: 24px;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Type scale: 16px body / 1.5, 14px metadata (.small), 20px section titles (h2), 24px page titles (h1). */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  min-height: 100dvh;
+  overflow-x: hidden;
+}
+
+/*
+ * Links: dark burnt orange and always underlined in text (orange vs charcoal body text is only 2.2:1, so the
+ * underline carries the distinction). :where() keeps specificity at zero, so any component class (buttons, tabs,
+ * rows that set color: inherit) still wins.
+ */
+:where(a) {
+  color: var(--link);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: currentColor;
+  text-underline-offset: 2px;
+}
+:where(a:hover) {
+  color: var(--link-hover);
+  text-decoration-thickness: 2px;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+h1 {
+  font-size: 24px;
+}
+h2 {
+  font-size: 20px;
+}
+h3 {
+  font-size: 18px;
+}
+h4 {
+  font-size: 16px;
+}
+p {
+  margin: 0;
+}
+
+/* Focus: 2px charcoal outline, 2px offset (sits on the page or surface: >=13:1). */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+/* Filled controls also get a white inner ring, so focus reads on the fill itself (white on #963C0D is 7.1:1). */
+.btn-primary:focus-visible,
+.btn-dark:focus-visible,
+.chip[aria-pressed="true"]:focus-visible,
+.seg button[aria-pressed="true"]:focus-visible {
+  outline-color: var(--focus);
+  box-shadow: inset 0 0 0 2px var(--focus-on-fill);
+}
+
+.tnum,
+time,
+.phone {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+/* "Skip to content": hidden until keyboard focus lands on it (the first Tab stop on every page). */
+.skip-link:focus {
+  position: fixed !important;
+  top: 8px;
+  left: 8px;
+  z-index: 100;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 8px 12px;
+  overflow: visible;
+  clip: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 2px solid var(--focus);
+  border-radius: var(--radius);
+}
+
+.muted {
+  color: var(--text-2);
+}
+/* Restricted tertiary text (5.5:1 on white): "?" marks, placeholders, quiet counts. Never on fills darker than #ECE8E3. */
+.faint {
+  color: var(--text-3);
+}
+/* Metadata */
+.small {
+  font-size: 14px;
+}
+/* Pills and tiny counters only */
+.xsmall {
+  font-size: 12px;
+}
+.strong {
+  font-weight: 600;
+}
+.mono {
+  font-family: var(--mono);
+}
+.nowrap {
+  white-space: nowrap;
+}
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+/* Narrative text (facts, unknowns, openers, guide steps): 65-75 characters per line. */
+.prose {
+  max-width: 70ch;
+}
+/* One line of metadata under a title: 14px secondary text, items wrap. */
+.meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  font-size: 14px;
+  color: var(--text-2);
+  min-width: 0;
+}
+/* A link that reads as charcoal text (names in rows) but keeps its underline. */
+.link-plain {
+  color: var(--text);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--border-control);
+  text-underline-offset: 2px;
+}
+.link-plain:hover {
+  color: var(--text);
+  text-decoration-color: currentColor;
+  text-decoration-thickness: 2px;
+}
+/* A button that looks like an inline link (for actions that do not navigate). */
+.btn-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--link);
+  text-decoration: underline 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.btn-link:hover {
+  color: var(--link-hover);
+  text-decoration-thickness: 2px;
+}
+
+/* ------------------------------------------------------------------ */
+/* App shell                                                           */
+/* Tiers: wide >=1100 (utilities as text links), side panel 721-1099  */
+/* (utilities in a labeled "More" menu), phone <=720 (text-only tabs). */
+/* ------------------------------------------------------------------ */
+
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  height: var(--header-h);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--divider);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  white-space: nowrap;
+  color: var(--text);
+}
+.brand:hover {
+  color: var(--text);
+}
+.tabs {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  gap: 4px;
+  margin-left: 8px;
+  min-width: 0;
+}
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  font-weight: 550;
+  font-size: 15px;
+  color: var(--text-2);
+  text-decoration: none;
+  white-space: nowrap;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+}
+.tab:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+/* Current page: charcoal text, weight and a 3px charcoal underline (not color alone). */
+.tab[aria-current="page"] {
+  color: var(--text);
+  font-weight: 650;
+  border-bottom-color: var(--text);
+}
+.tab:focus-visible {
+  outline-offset: -2px;
+}
+.header-utils {
+  margin-left: auto;
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  gap: 2px;
+}
+.util-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-2);
+  text-decoration: none;
+  white-space: nowrap;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+}
+.util-link:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.util-link[aria-current="page"] {
+  color: var(--text);
+  font-weight: 650;
+  border-bottom-color: var(--text);
+}
+.util-link:focus-visible {
+  outline-offset: -2px;
+}
+.app-main {
+  padding: 20px;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+.app-main.flush {
+  padding: 0;
+  max-width: none;
+}
+
+/* "More" menu holding the utility links below 1100px (visible word "More" + chevron, never icon-only). */
+.header-more {
+  display: none;
+  position: relative;
+  margin-left: auto;
+}
+.header-more > summary {
+  list-style: none;
+}
+.header-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-bottom-width: 3px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.header-more-btn:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.header-more-btn[data-current="true"] {
+  color: var(--text);
+  font-weight: 650;
+  border-bottom-color: var(--text);
+}
+.header-more-btn svg {
+  transition: transform 0.12s;
+}
+.header-more[open] > .header-more-btn svg {
+  transform: rotate(180deg);
+}
+.header-more-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+}
+.header-more-menu a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 15px;
+  font-weight: 550;
+  color: var(--text);
+  text-decoration: none;
+}
+.header-more-menu a:hover {
+  background: var(--surface-2);
+}
+.header-more-menu a[aria-current="page"] {
+  background: var(--surface-2);
+  font-weight: 650;
+  box-shadow: inset 3px 0 0 var(--text);
+}
+.header-more-menu a:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (min-width: 1100px) {
+  .app-main {
+    padding: 24px;
+  }
+}
+@media (max-width: 1099px) {
+  .header-utils {
+    display: none;
+  }
+  .header-more {
+    display: block;
+  }
+}
+@media (max-width: 720px) {
+  .app-header {
+    padding: 0 8px 0 12px;
+    gap: 6px;
+  }
+  .brand .brand-text {
+    display: none;
+  }
+  .tabs {
+    margin-left: 0;
+    gap: 0;
+    flex: 1;
+    justify-content: space-between;
+  }
+  .tab {
+    padding: 0 6px;
+    font-size: 14px;
+  }
+  .tab .tab-icon {
+    display: none;
+  }
+  .header-more {
+    margin-left: 0;
+  }
+  .header-more-btn {
+    padding: 0 6px;
+  }
+  .app-main {
+    padding: 16px;
+  }
+}
+/* Phone: the brand link duplicates the Calls tab; hide it so the four tabs and More fit at 390px. */
+@media (max-width: 480px) {
+  .app-header > .brand {
+    display: none;
+  }
+}
+
+/* Page title + controls directly under it (no explanatory subtitles on daily-use tabs). */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: var(--space-panel);
+}
+.page-head h1 {
+  margin-right: auto;
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Buttons                                                             */
+/* ------------------------------------------------------------------ */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-control);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.2;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+.btn:hover {
+  background: var(--surface-2);
+  border-color: var(--text-2);
+}
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--accent-ink);
+}
+.btn-primary:active {
+  background: var(--accent-press);
+  border-color: var(--accent-press);
+}
+.btn-dark {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--surface);
+}
+.btn-dark:hover {
+  background: color-mix(in srgb, var(--text) 86%, var(--surface));
+  border-color: color-mix(in srgb, var(--text) 86%, var(--surface));
+  color: var(--surface);
+}
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+.btn-ghost:hover {
+  background: var(--surface-2);
+  border-color: transparent;
+}
+.btn-sm {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 14px;
+}
+.btn-lg {
+  min-height: 44px;
+  padding: 0 18px;
+  font-size: 16px;
+}
+.btn-icon {
+  width: 38px;
+  padding: 0;
+}
+.btn-icon.btn-sm {
+  width: 32px;
+}
+.btn-block {
+  width: 100%;
+}
+/*
+ * Disabled: explicit tokens, never opacity (opacity .5 dropped the primary label to 2.4:1). The label stays
+ * readable (4.5:1 on the disabled fill); pair a disabled action with a visible reason where one helps.
+ */
+.btn:disabled,
+.btn[aria-disabled="true"],
+.btn:disabled:hover,
+.btn[aria-disabled="true"]:hover {
+  background: var(--disabled-bg);
+  border-color: var(--disabled-border);
+  color: var(--disabled-text);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.btn-ghost:disabled,
+.btn-ghost[aria-disabled="true"],
+.btn-ghost:disabled:hover,
+.btn-ghost[aria-disabled="true"]:hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--disabled-text);
+}
+
+/* ------------------------------------------------------------------ */
+/* Status pills: icon + short label, never color alone                 */
+/* ------------------------------------------------------------------ */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  background: var(--neutral-bg);
+  color: var(--text-2);
+}
+.pill svg {
+  flex: none;
+}
+.pill-ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.pill-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.pill-bad {
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.pill-info {
+  background: var(--info-bg);
+  color: var(--info);
+}
+.pill-accent {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: var(--ref-border);
+}
+.pill-outline {
+  background: transparent;
+  border-color: var(--border-control);
+  color: var(--text-2);
+}
+
+/* ------------------------------------------------------------------ */
+/* Surfaces, rows, lists                                               */
+/* ------------------------------------------------------------------ */
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+}
+.panel-pad {
+  padding: var(--space-panel);
+}
+.panel-2 {
+  background: var(--surface-2);
+  border-radius: var(--radius);
+}
+/* Pale orange section: Reference companies, the brief's call-prep panel. */
+.panel-ref {
+  background: var(--ref-bg);
+  border: 1px solid var(--ref-border);
+  border-radius: var(--radius);
+}
+/* Sentence-case sub-section title (formerly 12px uppercase). */
+.section-title {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--text);
+  margin: 0 0 8px;
+}
+.divider {
+  height: 1px;
+  background: var(--divider);
+  border: 0;
+  margin: 12px 0;
+}
+/* Vertical rhythm: 24-32px between different tasks, 16-20px inside a panel. */
+.stack-task {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-task);
+}
+.stack-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-panel);
+}
+
+/* YC-directory style rows: same field, same position, thin dividers. */
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--divider);
+}
+.row {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+}
+.row:hover {
+  background: var(--surface-2);
+}
+.row[aria-selected="true"],
+.row[aria-current="true"] {
+  background: var(--select-bg);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* Data tables. Wrap wide ones in .table-wrap so only the table scrolls sideways. */
+.table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+.table th {
+  text-align: left;
+  font-size: 13px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--divider);
+  white-space: nowrap;
+}
+.table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--divider);
+  vertical-align: top;
+}
+.table tr:hover td {
+  background: var(--surface-2);
+}
+
+/* Filter chips (named after real attributes) */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-control);
+  background: var(--surface);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.chip:hover {
+  border-color: var(--text-2);
+  color: var(--text);
+}
+.chip[aria-pressed="true"] {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--surface);
+}
+.chip .count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 450;
+}
+.chip:disabled {
+  background: var(--disabled-bg);
+  border-color: var(--disabled-border);
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+
+/* ------------------------------------------------------------------ */
+/* Forms                                                               */
+/* ------------------------------------------------------------------ */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.field > label,
+.label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.input,
+.select,
+.textarea {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+.input::placeholder,
+.textarea::placeholder {
+  color: var(--text-3);
+}
+.textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+.input:focus-visible,
+.select:focus-visible,
+.textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-color: var(--focus);
+}
+.input:disabled,
+.select:disabled,
+.textarea:disabled {
+  background: var(--disabled-bg);
+  border-color: var(--disabled-border);
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+.input[aria-invalid="true"],
+.select[aria-invalid="true"],
+.textarea[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--text);
+}
+.check input:disabled {
+  cursor: not-allowed;
+}
+.check:has(input:disabled) {
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+.error-text {
+  color: var(--bad);
+  font-size: 14px;
+  font-weight: 550;
+}
+
+/* Segmented option group (e.g. outcomes) */
+.seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.seg button {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-control);
+  background: var(--surface);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text);
+  cursor: pointer;
+}
+.seg button:hover {
+  background: var(--surface-2);
+}
+.seg button[aria-pressed="true"] {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--surface);
+}
+.seg button:disabled {
+  background: var(--disabled-bg);
+  border-color: var(--disabled-border);
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+
+/* ------------------------------------------------------------------ */
+/* Disclosures                                                         */
+/* ------------------------------------------------------------------ */
+
+details > summary {
+  cursor: pointer;
+  list-style: none;
+}
+details > summary::-webkit-details-marker {
+  display: none;
+}
+/*
+ * Standard disclosure row: <details class="disclosure"><summary>Label (N)</summary><div class="disclosure-body">…
+ * The summary carries the full label; the chevron is drawn in CSS and turns when open. Native <details> exposes the
+ * expanded state to assistive tech.
+ */
+.disclosure {
+  border-bottom: 1px solid var(--divider);
+}
+.disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+.disclosure > summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.12s;
+}
+.disclosure[open] > summary::before {
+  transform: rotate(45deg);
+}
+.disclosure > summary:hover {
+  background: var(--surface-2);
+}
+.disclosure-body {
+  padding: 0 0 var(--space-panel) 22px;
+  min-width: 0;
+}
+
+/* Label / value pairs aligned for comparison (summaries, call prep, handoff). Stacks on phones. */
+.facts {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
+  gap: 10px 16px;
+  margin: 0;
+}
+.facts > dt {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+  padding-top: 1px;
+}
+.facts > dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .facts > dd + dt {
+    margin-top: 10px;
+  }
+}
+/* "Not recorded" / "Unknown" values: honest, readable, quieter than real values. */
+.missing {
+  color: var(--text-2);
+  font-style: italic;
+}
+
+/* ------------------------------------------------------------------ */
+/* Misc                                                                */
+/* ------------------------------------------------------------------ */
+
+.empty {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 16px;
+}
+.empty .empty-title {
+  color: var(--text);
+  font-weight: 600;
+}
+.notice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 15px;
+}
+.notice-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.notice-bad {
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.notice-info {
+  background: var(--info-bg);
+  color: var(--info);
+}
+/* Persistent confirmation (StatusNote in src/components/ui): stays until dismissed. */
+.status-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--divider);
+  border-left: 3px solid var(--text);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px;
+  min-width: 0;
+}
+.status-note-ok {
+  border-left-color: var(--ok);
+}
+.status-note-warn {
+  border-left-color: var(--warn);
+  background: var(--warn-bg);
+}
+.status-note-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.status-note-text ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.status-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.quote {
+  border-left: 3px solid var(--border-control);
+  padding: 2px 0 2px 10px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  font-size: 14px;
+}
+.kv dt {
+  color: var(--text-2);
+}
+.kv dd {
+  margin: 0;
+  min-width: 0;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.spread {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 60;
+  background: var(--text);
+  color: var(--surface);
+  padding: 10px 16px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+  font-size: 15px;
+  font-weight: 550;
+  /* Without an explicit width, left: 50% caps shrink-to-fit at half the viewport and short toasts wrap. */
+  width: max-content;
+  max-width: calc(100vw - 32px);
+}
+.toast a {
+  color: var(--surface);
+}
+/* A StatusNote placed in a flex row (beside a button) takes its own line. */
+.inline > .status-note,
+.toolbar > .status-note {
+  flex: 1 1 100%;
+}

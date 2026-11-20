@@ -1,0 +1,153 @@
+/* Pilot metrics: plain counts with denominators, tabular numerals, no charts. */
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: var(--space-panel);
+}
+
+/* Lead figures: completed attempts, reached a person, opened a next step. */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.figure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-panel);
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+.figure dt {
+  font-size: 16px;
+  font-weight: 600;
+}
+.figure dd {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+.figureNum {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.figureSub {
+  font-size: 14px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 720px) {
+  .figures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .figure {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 12px;
+  }
+  .figureNum {
+    font-size: 26px;
+  }
+}
+.dials {
+  margin-top: 12px;
+  font-size: 15px;
+  color: var(--text-2);
+  max-width: 70ch;
+}
+.emptyRange {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: var(--space-panel);
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+}
+.emptyRange p {
+  flex: 1 1 320px;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+@media (max-width: 1099px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.table th[scope="row"] {
+  font-size: 15px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+  white-space: normal;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--divider);
+  vertical-align: top;
+}
+.table td {
+  padding: 10px 12px;
+}
+.num {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sub {
+  display: block;
+  font-size: 14px;
+  font-weight: 450;
+  color: var(--text-2);
+}
+.samples {
+  margin-top: 12px;
+}
+.samples > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.samples[open] > summary .chev {
+  transform: rotate(90deg);
+}
+.sampleList {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 15px;
+}
+.sampleList li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--divider);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .table th,
+  .table td,
+  .table th[scope="row"] {
+    padding: 8px 6px;
+  }
+}

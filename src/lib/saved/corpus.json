@@ -1,0 +1,414 @@
+{
+  "label": "Saved public research — README leads checked against their cited pages (retrieved 2026-11-18). Every fact quotes its source; README leads that no source confirmed are kept as open questions.",
+  "retrievedAt": "2026-11-18",
+  "sources": [
+    { "key": "nv_goed", "url": "https://goed.nv.gov/wp-content/uploads/2025/08/6-B.-Marys-Gone-Crackers-Inc.-Board-Packet.pdf", "title": "Nevada GOED board packet — Mary's Gone Crackers, Inc. (tax abatement, expansion)", "publishedAt": "2025-08-07", "retrievedAt": "2026-11-18", "note": "PDF board packet cited in README" },
+    { "key": "wp_fulfillment", "url": "https://www.worldpantry.com/fulfillment.html", "title": "3PL Ecommerce Fulfillment Services for CPG Brands | World Pantry", "publishedAt": null, "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "teapigs_faq", "url": "https://teapigs.com/pages/wholesale-ordering-and-shipping-faqs", "title": "Wholesale Ordering and Shipping FAQs – teapigs.com", "publishedAt": null, "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "mariani_guarantee", "url": "https://mariani.com/pages/satisfaction-guarantee", "title": "Satisfaction Guarantee – Mariani", "publishedAt": null, "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "linkedin_vero", "url": "https://www.linkedin.com/company/verofoods", "title": "Vero Foods - True Story, Fork in the Road, Courage Production, Heritage Foods | LinkedIn", "publishedAt": null, "retrievedAt": "2026-11-18", "note": "Cited in README (public logged-out page)" },
+    { "key": "courage_production", "url": "https://courageproduction.com/production/", "title": "Production Capabilities - Courage Production, LLC", "publishedAt": "2026-10-05", "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "courage_contact", "url": "https://courageproduction.com/contact-us/", "title": "Contact Courage - Courage Production, LLC", "publishedAt": "2019-03-07", "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "peerless_story", "url": "https://www.peerlesscoffee.com/our-story/", "title": "Our Story - Peerless Coffee", "publishedAt": "2024-06-06", "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "peerless_contact", "url": "https://www.peerlesscoffee.com/contact/", "title": "Contact - Peerless Coffee", "publishedAt": "2024-02-27", "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "mclaughlin_contact", "url": "https://www.mclaughlincoffee.com/pages/contact-us", "title": "Contact Us – McLaughlin Coffee Roasting Company", "publishedAt": null, "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "firebrand_contact", "url": "https://www.firebrandbread.com/contact", "title": "Firebrand Artisan Breads — contact", "publishedAt": null, "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "alameda_legistar", "url": "https://alameda.legistar.com/LegislationDetail.aspx?ID=5818200&GUID=A1CC2338-3F24-44FE-A8B7-A908AB50C676", "title": "City of Alameda — File #2022-2314 (Firebrand Artisan Breads loan)", "publishedAt": "2022-09-20", "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "alameda_agreement", "url": "https://alameda.legistar.com/View.ashx?M=F&ID=11215384&GUID=E49BE15C-1E2E-42E3-B0B0-F8B558267F02", "title": "Business Development Financial Assistance Agreement — City of Alameda / Firebrand Artisan Breads (Exhibit 1)", "publishedAt": "2022-09-20", "retrievedAt": "2026-11-18", "note": "Attachment of the README-cited Legistar file" },
+    { "key": "almanac_alameda", "url": "https://www.almanacbeer.com/alameda", "title": "Alameda Adventureland — Almanac Beer Co.", "publishedAt": null, "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "kqed_almanac", "url": "https://www.kqed.org/science/2000483/bay-area-brewery-pulls-co2-from-the-air-to-keep-beer-flowing", "title": "Bay Area Brewery Pulls CO2 From the Air to Keep Beer Flowing | KQED", "publishedAt": "2026-03-26", "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "tcho_factory", "url": "https://tcho.com/pages/our-factory", "title": "Our Factory — TCHO Chocolate", "publishedAt": "2021-09-30", "retrievedAt": "2026-11-18", "note": "Cited in README" },
+    { "key": "formic_landofrost", "url": "https://formic.co/resources/customer-stories/land-o-frost-enhances-its-production-with-automation", "title": "Land O’Frost Enhances Production with 5 Robotic Gantry Palletizers | Formic", "publishedAt": "2025-01-10", "retrievedAt": "2026-11-18", "note": "Public deployment story cited in README" }
+  ],
+  "organizations": [
+    { "key": "marys", "name": "Mary's Gone Crackers", "aliases": ["Mary's Gone Crackers, Inc.", "Marys Gone Crackers"], "kind": "brand" },
+    { "key": "rosseau", "name": "Rosseau Inc.", "kind": "operator" },
+    { "key": "dare", "name": "Dare Foods", "aliases": ["Dare Foods Limited"], "domain": "darefoods.com", "website": "https://www.darefoods.com/", "kind": "parent" },
+    { "key": "worldpantry", "name": "World Pantry", "aliases": ["WorldPantry.com", "WorldPantry.com LLC", "WorldPantry", "WP Logistics"], "domain": "worldpantry.com", "website": "https://www.worldpantry.com/", "kind": "operator" },
+    { "key": "mariani", "name": "Mariani", "aliases": ["Mariani Co."], "domain": "mariani.com", "website": "https://mariani.com/", "kind": "company" },
+    { "key": "teapigs", "name": "teapigs", "domain": "teapigs.com", "website": "https://teapigs.com/", "kind": "brand" },
+    { "key": "truestory", "name": "True Story Foods", "aliases": ["True Story"], "domain": "truestoryfoods.com", "website": "https://www.truestoryfoods.com/", "kind": "brand" },
+    { "key": "vero", "name": "Vero Foods", "domain": "verofoods.com", "kind": "parent" },
+    { "key": "courage", "name": "Courage Production", "aliases": ["Courage Production, LLC", "Courage"], "domain": "courageproduction.com", "website": "https://courageproduction.com/", "kind": "operator" },
+    { "key": "peerless", "name": "Peerless Coffee & Tea", "aliases": ["Peerless Coffee"], "domain": "peerlesscoffee.com", "website": "https://www.peerlesscoffee.com/", "kind": "company" },
+    { "key": "firebrand", "name": "Firebrand Artisan Breads", "aliases": ["Firebrand Bread", "Firebrand"], "domain": "firebrandbread.com", "website": "https://www.firebrandbread.com/", "kind": "company" },
+    { "key": "almanac", "name": "Almanac Beer Co.", "aliases": ["Almanac Brewing", "Almanac Brewery", "Almanac"], "domain": "almanacbeer.com", "website": "https://www.almanacbeer.com/", "kind": "company" },
+    { "key": "mclaughlin", "name": "McLaughlin Coffee Roasting Company", "aliases": ["McLaughlin Coffee", "McLaughlin Coffee Roasting Co."], "domain": "mclaughlincoffee.com", "website": "https://www.mclaughlincoffee.com/", "kind": "company" },
+    { "key": "tcho", "name": "TCHO Chocolate", "aliases": ["TCHO"], "domain": "tcho.com", "website": "https://tcho.com/", "kind": "company" },
+    { "key": "landofrost", "name": "Land O'Frost", "aliases": ["Land O’Frost"], "kind": "company" }
+  ],
+  "relationships": [
+    { "from": "marys", "to": "rosseau", "relation": "operated_by", "claim": "Rosseau Inc., a subsidiary of Dare Foods, has acquired the Mary's Gone Crackers operations.", "status": "published", "sourceKey": "nv_goed", "quote": "Rosseau Inc., a subsidiary of Dare Foods, has since acquired these operations, and will be investing approximately $5,904,407 in capital equipment and plans to hire 11 new employees at an average wage of $36.15 per hour within the next 2 years." },
+    { "from": "rosseau", "to": "dare", "relation": "subsidiary_of", "claim": "Rosseau Inc. is a subsidiary of Dare Foods.", "status": "published", "sourceKey": "nv_goed", "quote": "On behalf of Rosseau Inc., a subsidiary of Dare Foods, I respectfully submit this letter to request consideration for state economic development incentives" },
+    { "from": "marys", "to": "dare", "relation": "subsidiary_of", "claim": "The filing's confidentiality letter calls Mary's Gone Crackers a subsidiary of Dare Foods.", "status": "published", "sourceKey": "nv_goed", "quote": "On June 2nd, 2025, Mary’s Gone Crackers, a subsidiary of Dare Foods, submitted an application" },
+    { "from": "truestory", "to": "vero", "relation": "brand_of", "claim": "LinkedIn lists True Story Foods among the Vero Foods companies.", "status": "published", "sourceKey": "linkedin_vero", "quote": "Vero Foods Companies - True Story Foods, Fork in the Road, Courage Production, Heritage Foods" },
+    { "from": "courage", "to": "vero", "relation": "related", "claim": "LinkedIn lists Courage Production among the Vero Foods companies (ownership structure not stated).", "status": "published", "sourceKey": "linkedin_vero", "quote": "Vero Foods Companies - True Story Foods, Fork in the Road, Courage Production, Heritage Foods" },
+    { "from": "mariani", "to": "worldpantry", "relation": "related", "claim": "Mariani's webstore has teamed up with WorldPantry.com; purchases on the Mariani site carry the WorldPantry.com Satisfaction Guarantee.", "status": "published", "sourceKey": "mariani_guarantee", "quote": "We've teamed up with WorldPantry.com®, a company dedicated to using the Internet to bring the best foods of the world to your table, and every product purchased from the Mariani website is backed by the WorldPantry.com® Satisfaction Guarantee:" },
+    { "from": "teapigs", "to": "worldpantry", "relation": "related", "claim": "teapigs wholesale accounts in the US are WorldPantry wholesale accounts.", "status": "published", "sourceKey": "teapigs_faq", "quote": "How to Create a WorldPantry Wholesale Account on the Teapigs Wholesale site" }
+  ],
+  "facilities": [
+    {
+      "key": "marys_reno",
+      "name": "Mary's Gone Crackers — Reno plant",
+      "group": "named_company",
+      "isDemo": false,
+      "brand": "marys",
+      "operator": "rosseau",
+      "parent": "dare",
+      "addressLine": "9480 N Virginia St.",
+      "city": "Reno",
+      "state": "NV",
+      "zip": "89506",
+      "facilityType": "production_plant",
+      "facilityTypeStatus": "published",
+      "question": "Who owns the handoff from packaged crackers to shipping cases?",
+      "tags": [
+        { "kind": "product", "value": "crackers", "status": "published", "sourceKey": "nv_goed", "quote": "Established in 2004, Mary's Gone Crackers specializes in producing organic, gluten-free, and non-GMO crackers." },
+        { "kind": "process", "value": "baking", "status": "published", "sourceKey": "nv_goed", "quote": "DESCRIPTION OF COMPANY'S NEVADA OPERATIONS Cookie and Cracker Manufacturing" },
+        { "kind": "pack_format", "value": "shipping cases", "status": "hypothesis" },
+        { "kind": "work_step", "value": "case packing", "status": "hypothesis" }
+      ],
+      "facts": [
+        { "field": "address", "claim": "Reno facility address in the Nevada expansion filing: 9480 N Virginia St., Reno, NV 89506.", "value": "9480 N Virginia St., Reno, NV 89506", "status": "published", "sourceKey": "nv_goed", "quote": "PROPOSED / ACTUAL NEVADA FACILITY ADDRESS CITY / TOWN COUNTY ZIP 9480 N Virginia St. Reno Washoe County 89506" },
+        { "field": "facility_type", "claim": "Reno is the company's headquarters and primary manufacturing facility.", "value": "production_plant", "status": "published", "sourceKey": "nv_goed", "quote": "Mary's Gone Crackers is headquartered, and operates its primary manufacturing facility, in Reno." },
+        { "field": "capability", "claim": "Roughly 420,000 sq ft facility in Reno's North Valleys Commerce Center combining manufacturing, R&D and administration (since 2016).", "status": "published", "sourceKey": "nv_goed", "quote": "In 2016, the company consolidated its operations by moving into a 420,000-square-foot facility in Reno's North Valleys Commerce Center, bringing together manufacturing, research and development, and administrative functions under one roof." },
+        { "field": "operator", "claim": "Rosseau Inc. (Dare Foods subsidiary) plans to take full operational control of the Reno facility and stabilize production.", "value": "Rosseau Inc.", "status": "published", "sourceKey": "nv_goed", "quote": "We plan to assume full operational control of the Reno facility (400,000 square feet) and immediately stabilize production." },
+        { "field": "capability", "claim": "Expansion plan: about $5.9M of new capital equipment (not replacement) and 11 new jobs within 2 years.", "status": "published", "sourceKey": "nv_goed", "quote": "Building Purchase (if buying): $0 Building Costs (if building / making improvements): $0 Land: $0 Equipment Cost: $5,904,407 Total: $5,904,407" },
+        { "field": "other", "claim": "Headcount in the filing: 99 FTE before expansion, 11 new, 110 after.", "status": "published", "sourceKey": "nv_goed", "quote": "How many full-time equivalent (FTE*) employees will be created by the end of the first eighth quarter of expanded operations?: 11 Average hourly wage of these new employees: $36.15 How many FTE employees prior to expansion?: 99 Average hourly wage of these existing employees: $31.37 Total number of employees after expansion: 110" },
+        { "field": "other", "claim": "Planned new roles include a plant manager and maintenance manager (no current plant contacts are named).", "status": "published", "sourceKey": "nv_goed", "quote": "These positions will include a plant manager, a maintenance manager, maintenance electricians, a sanitation supervisor and skilled sanitation team among others." },
+        { "field": "other", "claim": "The filing mentions packaging only as reducing food and packaging waste; it does not describe packaging lines or automation.", "status": "published", "sourceKey": "nv_goed", "quote": "we will uphold high environmental standards, including reducing food and packaging waste, improving energy efficiency, and ensuring full compliance with all applicable environmental regulations." }
+      ],
+      "contacts": [
+        { "fullName": "Dan Robinson", "title": "Director, Engineering and Supply Network Optimization, Dare Foods Limited", "targetRole": "Engineering contact named in the expansion filing", "roleCategory": "engineering", "status": "published", "sourceKey": "nv_goed", "quote": "Dan Robinson, Director, Engineering and Supply Network Optimization" },
+        { "targetRole": "Plant manager (planned hire per filing)", "roleCategory": "plant_ops", "status": "hypothesis", "sourceKey": "nv_goed", "quote": "These positions will include a plant manager, a maintenance manager, maintenance electricians, a sanitation supervisor and skilled sanitation team among others." }
+      ],
+      "phones": [
+        { "number": "289-925-8633", "kind": "direct", "routeType": "direct_line", "label": "Preferred phone in the filing (signature block: Cambridge, ON — Eastern time)", "contactIndex": 0, "sourceKey": "nv_goed", "quote": "Please do not hesitate to contact me at 289-925-8633 or drobinson@darefoods.com should you need additional information or documentation in support of our request." }
+      ],
+      "emails": [
+        { "email": "drobinson@darefoods.com", "label": "Email in the filing", "contactIndex": 0, "sourceKey": "nv_goed", "quote": "Please do not hesitate to contact me at 289-925-8633 or drobinson@darefoods.com should you need additional information or documentation in support of our request." }
+      ],
+      "strongestEvidence": "Nevada GOED board packet (Aug 7, 2025): Rosseau Inc., a Dare Foods subsidiary, acquired the Reno cracker plant at 9480 N Virginia St. and plans about $5.9M in new capital equipment.",
+      "keyUnknown": "The filing names no packaging line, equipment or on-site plant contact (the equipment schedule is redacted), so who owns the step from packaged crackers to shipping cases in Reno is unknown."
+    },
+    {
+      "key": "worldpantry_newark",
+      "name": "World Pantry — Newark, CA operation",
+      "group": "named_company",
+      "isDemo": false,
+      "operator": "worldpantry",
+      "city": "Newark",
+      "state": "CA",
+      "facilityType": "unconfirmed",
+      "facilityTypeStatus": "hypothesis",
+      "question": "Who oversees packing when the same assortment runs for several customers?",
+      "tags": [
+        { "kind": "work_step", "value": "kitting", "status": "hypothesis", "sourceKey": "wp_fulfillment", "quote": "Flexibility - Support kitting for variety packs, custom kits and gifting" },
+        { "kind": "pack_format", "value": "variety packs", "status": "hypothesis", "sourceKey": "wp_fulfillment", "quote": "Flexibility - Support kitting for variety packs, custom kits and gifting" },
+        { "kind": "work_step", "value": "order fulfillment", "status": "hypothesis", "sourceKey": "wp_fulfillment", "quote": "Ecommerce Fulfillment Services for CPG Brands" },
+        { "kind": "work_step", "value": "open-case picking", "status": "hypothesis", "sourceKey": "wp_fulfillment", "quote": "Our warehouses are open-case operations where we can easily pick individual items to create custom products" },
+        { "kind": "pack_format", "value": "shipping cases", "status": "hypothesis", "sourceKey": "teapigs_faq", "quote": "Mixed or split cases are not allowed." }
+      ],
+      "facts": [
+        { "field": "location", "claim": "Newark, CA is one of three F.O.B. ship points for teapigs wholesale orders (WorldPantry wholesale accounts); the page does not name who operates it.", "value": "Newark, CA", "status": "published", "sourceKey": "teapigs_faq", "quote": "Freight and handling are F.O.B. Newark, CA, Kansas City, MO, or Camp Hill, PA." },
+        { "field": "work_step", "claim": "World Pantry says its warehouses support kitting for variety packs, custom kits and gifting — stated network-wide, not for a specific site.", "value": "kitting", "status": "published", "sourceKey": "wp_fulfillment", "quote": "Flexibility - Support kitting for variety packs, custom kits and gifting" },
+        { "field": "work_step", "claim": "World Pantry warehouses are open-case operations that pick individual items to build custom products (network-wide).", "value": "open-case picking", "status": "published", "sourceKey": "wp_fulfillment", "quote": "Our warehouses are open-case operations where we can easily pick individual items to create custom products" },
+        { "field": "capability", "claim": "Warehouses are staffed with World Pantry's own employees (network-wide).", "status": "published", "sourceKey": "wp_fulfillment", "quote": "Staffed with our own highly trained employees to ensure quality and efficiency standards" },
+        { "field": "address", "claim": "A California returns address for WorldPantry.com/Mariani orders is 2917 Whipple Road, Union City, CA 94587 (next to Newark); whether it is the Newark ship point is not stated.", "value": "2917 Whipple Road, Union City, CA 94587", "status": "published", "sourceKey": "mariani_guarantee", "quote": "WorldPantry.com®/Mariani Returns 2917 Whipple Road Union City, CA 94587" },
+        { "field": "operator", "claim": "The fulfillment business is WorldPantry.com LLC. “WP Logistics” does not appear on any of the cited pages.", "value": "WorldPantry.com LLC", "status": "published", "sourceKey": "wp_fulfillment", "quote": "©2026 WorldPantry.com® LLC All Rights Reserved" }
+      ],
+      "contacts": [
+        { "targetRole": "Fulfillment / kitting operations lead (Newark)", "roleCategory": "fulfillment", "status": "hypothesis", "sourceKey": "wp_fulfillment" }
+      ],
+      "phones": [
+        { "number": "(516)518-4781", "kind": "corporate", "routeType": "corporate_office", "label": "WorldPantry Wholesale Department (corporate line, Mon–Fri 9–5 PT)", "sourceKey": "teapigs_faq", "quote": "Or if you prefer to sign up by phone, please call the WorldPantry Wholesale Department at: (516)518-4781" }
+      ],
+      "strongestEvidence": "World Pantry states its warehouses support kitting for variety packs, custom kits and gifting, and Newark, CA is a published ship point for its wholesale orders.",
+      "keyUnknown": "No source confirms which programs run in Newark, who operates the Newark ship point, or how “WP Logistics” relates to WorldPantry.com LLC."
+    },
+    {
+      "key": "worldpantry_unioncity",
+      "name": "WorldPantry.com returns center — Union City, CA",
+      "group": "named_company",
+      "isDemo": false,
+      "operator": "worldpantry",
+      "addressLine": "2917 Whipple Road",
+      "city": "Union City",
+      "state": "CA",
+      "zip": "94587",
+      "facilityType": "distribution_center",
+      "facilityTypeStatus": "hypothesis",
+      "tags": [],
+      "facts": [
+        { "field": "address", "claim": "WorldPantry.com/Mariani returns are sent to 2917 Whipple Road, Union City, CA 94587 (one of three return addresses).", "value": "2917 Whipple Road, Union City, CA 94587", "status": "published", "sourceKey": "mariani_guarantee", "quote": "WorldPantry.com®/Mariani Returns 2917 Whipple Road Union City, CA 94587" },
+        { "field": "facility_type", "claim": "The page calls this a returns center; fulfillment work at this address is not stated.", "value": "returns center", "status": "published", "sourceKey": "mariani_guarantee", "quote": "Our returns center cannot process exchanges." }
+      ],
+      "contacts": [],
+      "phones": [],
+      "keyUnknown": "Whether the Union City returns address is the same operation as the Newark ship point."
+    },
+    {
+      "key": "courage_fairfield",
+      "name": "Courage Production — Fairfield plant",
+      "group": "named_company",
+      "isDemo": false,
+      "operator": "courage",
+      "brand": "truestory",
+      "parent": "vero",
+      "addressLine": "2475 Courage Drive",
+      "city": "Fairfield",
+      "state": "CA",
+      "zip": "94533",
+      "website": "https://courageproduction.com/",
+      "facilityType": "production_plant",
+      "facilityTypeStatus": "published",
+      "question": "Which sealed deli products are packed in Fairfield, and who owns getting them into cases?",
+      "tags": [
+        { "kind": "product", "value": "deli meats", "status": "published", "sourceKey": "courage_production", "quote": "Courage produces fine sausages, hot dogs, and deli meats for some of the most recognized brands in the nation." },
+        { "kind": "product", "value": "sausages", "status": "published", "sourceKey": "courage_production", "quote": "Courage produces fine sausages, hot dogs, and deli meats for some of the most recognized brands in the nation." },
+        { "kind": "product", "value": "hot dogs", "status": "published", "sourceKey": "courage_production", "quote": "Courage produces fine sausages, hot dogs, and deli meats for some of the most recognized brands in the nation." },
+        { "kind": "work_step", "value": "slicing", "status": "published", "sourceKey": "linkedin_vero", "quote": "Courage Production - An artisan facility creating bulk and sliced deli meats, hot dogs, and sausages. Find us at www.courageproduction.com" },
+        { "kind": "pack_format", "value": "sealed retail packs", "status": "hypothesis" },
+        { "kind": "work_step", "value": "case packing", "status": "hypothesis" }
+      ],
+      "facts": [
+        { "field": "address", "claim": "Courage Production, LLC is at 2475 Courage Drive, Fairfield, CA 94533.", "value": "2475 Courage Drive, Fairfield, CA 94533", "status": "published", "sourceKey": "courage_contact", "quote": "Contact Us Courage Production 2475 Courage Drive Fairfield, CA 94533 800-400-6454 USDA Establishment 6024 and P6024" },
+        { "field": "capability", "claim": "USDA-inspected 50,000 sq ft facility with organic certification, Level 2 SQF and full HACCP programs.", "status": "published", "sourceKey": "courage_production", "quote": "Our USDA-inspected facility is 50,000 square feet with organic certification, Level 2 SQF certification, and full HACCP programs in place." },
+        { "field": "product", "claim": "Courage produces sausages, hot dogs and deli meats for nationally recognized brands.", "status": "published", "sourceKey": "courage_production", "quote": "Courage produces fine sausages, hot dogs, and deli meats for some of the most recognized brands in the nation." },
+        { "field": "facility_type", "claim": "LinkedIn describes Courage Production as an artisan facility creating bulk and sliced deli meats, hot dogs and sausages.", "value": "production_plant", "status": "published", "sourceKey": "linkedin_vero", "quote": "Courage Production - An artisan facility creating bulk and sliced deli meats, hot dogs, and sausages. Find us at www.courageproduction.com" },
+        { "field": "brand", "claim": "True Story Foods is a brand of organic bulk and sliced deli meats, hot dogs, sausages and fresh pork (a Vero Foods company).", "value": "True Story Foods", "status": "published", "sourceKey": "linkedin_vero", "quote": "True Story Foods - A brand of delicious, organic bulk and sliced deli meats, hot dogs, sausages, and fresh pork, available at Costco and grocery retailers nationally. Find us at www.truestoryfoods.com" },
+        { "field": "capability", "claim": "USDA establishment numbers 6024 and P6024.", "status": "published", "sourceKey": "courage_contact", "quote": "USDA Establishment 6024 and P6024" }
+      ],
+      "contacts": [
+        { "targetRole": "Plant manager / packaging lead (Fairfield)", "roleCategory": "plant_ops", "status": "hypothesis", "sourceKey": "courage_contact" }
+      ],
+      "phones": [
+        { "number": "800-400-6454", "kind": "toll_free", "routeType": "company_line", "label": "Courage Production main number (toll-free, on contact page)", "sourceKey": "courage_contact", "quote": "Contact Us Courage Production 2475 Courage Drive Fairfield, CA 94533 800-400-6454 USDA Establishment 6024 and P6024" }
+      ],
+      "strongestEvidence": "Courage Production's own site lists its USDA-inspected 50,000 sq ft plant at 2475 Courage Drive, Fairfield, producing sausages, hot dogs and deli meats for national brands.",
+      "keyUnknown": "No source says True Story products are packed at Courage's Fairfield plant (the link is only that both are Vero Foods companies), and no packaging format or plant contact is published."
+    },
+    {
+      "key": "peerless_oakland",
+      "name": "Peerless Coffee & Tea — Oakland roasting plant",
+      "group": "east_bay_record",
+      "isDemo": true,
+      "operator": "peerless",
+      "addressLine": "260 Oak Street",
+      "city": "Oakland",
+      "state": "CA",
+      "zip": "94607",
+      "website": "https://www.peerlesscoffee.com/",
+      "facilityType": "production_plant",
+      "facilityTypeStatus": "published",
+      "question": "Who runs packing for wholesale coffee orders?",
+      "tags": [
+        { "kind": "product", "value": "coffee", "status": "published", "sourceKey": "peerless_story", "quote": "We are one of the original coffee & tea purveyors in the San Francisco Bay Area and the first specialty bean shop in the western United States." },
+        { "kind": "process", "value": "roasting", "status": "published", "sourceKey": "peerless_story", "quote": "a roasting plant where beans are roasted every day starting at 5AM" },
+        { "kind": "work_step", "value": "bagging", "status": "hypothesis" }
+      ],
+      "facts": [
+        { "field": "facility_type", "claim": "Peerless's Oakland headquarters contain a roasting plant where beans are roasted daily from 5 AM.", "value": "production_plant", "status": "published", "sourceKey": "peerless_story", "quote": "Our Oakland headquarters contain a roasting plant where beans are roasted every day starting at 5AM" },
+        { "field": "address", "claim": "The contact page lists Peerless Coffee & Tea at 260 Oak Street, Oakland, CA 94607 (the only address shown).", "value": "260 Oak Street, Oakland, CA 94607", "status": "published", "sourceKey": "peerless_contact", "quote": "Oakland, CA 94607" },
+        { "field": "capability", "claim": "Peerless supplies coffee and tea to local restaurants and hotels (wholesale) since 1924.", "status": "published", "sourceKey": "peerless_story", "quote": "we’ve offered premium coffee and tea to local restaurants and hotels since our beginning in 1924." }
+      ],
+      "contacts": [
+        { "fullName": "George Vukasin", "title": "President and CEO", "roleCategory": "executive", "status": "published", "sourceKey": "peerless_story", "quote": "our current President and CEO, George Vukasin" },
+        { "targetRole": "Wholesale packing / production lead", "roleCategory": "packaging", "status": "hypothesis", "sourceKey": "peerless_contact" }
+      ],
+      "phones": [
+        { "number": "510.763.1763", "kind": "switchboard", "routeType": "facility_switchboard", "label": "Office phone", "sourceKey": "peerless_contact", "quote": "Office Phone: 510.763.1763" },
+        { "number": "800.235.3237", "kind": "toll_free", "routeType": "company_line", "label": "Wholesale customer service", "sourceKey": "peerless_contact", "quote": "Wholesale Customer Service: 800.235.3237" }
+      ],
+      "emails": [
+        { "email": "cs@peerlesscoffee.com", "label": "Wholesale customer service email", "sourceKey": "peerless_contact", "quote": "Wholesale Customer Service: 800.235.3237 email: cs@peerlesscoffee.com" }
+      ],
+      "strongestEvidence": "Peerless's Oakland headquarters contain a roasting plant that roasts daily, and it supplies restaurants and hotels wholesale.",
+      "keyUnknown": "No bag formats or packing steps are published, and no packing or plant contact is named."
+    },
+    {
+      "key": "firebrand_alameda",
+      "name": "Firebrand Artisan Breads — Alameda Point bakery",
+      "group": "east_bay_record",
+      "isDemo": true,
+      "operator": "firebrand",
+      "addressLine": "707 W. Tower Avenue, Suite A",
+      "city": "Alameda",
+      "state": "CA",
+      "zip": "94501",
+      "website": "https://www.firebrandbread.com/",
+      "facilityType": "production_plant",
+      "facilityTypeStatus": "published",
+      "question": "How are bagged loaves grouped into wholesale orders?",
+      "tags": [
+        { "kind": "product", "value": "bread", "status": "published", "sourceKey": "alameda_legistar", "quote": "The Alameda facility produces most of Firebrand’s breads and pastries and employs the vast majority of Firebrand’s employees." },
+        { "kind": "product", "value": "baked goods", "status": "published", "sourceKey": "alameda_legistar", "quote": "Today, Firebrand employs nearly a hundred employees and bakes bread and pastries for retail partners across the Bay Area." },
+        { "kind": "process", "value": "baking", "status": "published", "sourceKey": "alameda_legistar", "quote": "Today, Firebrand employs nearly a hundred employees and bakes bread and pastries for retail partners across the Bay Area." },
+        { "kind": "work_step", "value": "flow wrapping", "status": "published", "sourceKey": "alameda_agreement", "quote": "Flow wrapper ILAPAK Carrera 2000 PC 99 075 1 $56,000" },
+        { "kind": "work_step", "value": "slicing", "status": "published", "sourceKey": "alameda_agreement", "quote": "Bread Slicer Berkel MB7/16STD Bread Slicer 7/16\" slice 1 $8,900" },
+        { "kind": "process", "value": "mixing", "status": "published", "sourceKey": "alameda_agreement", "quote": "Esmach Mixer TSPI 200 -- Impast. Autosollevante 9300000000103710 1 $32,000" },
+        { "kind": "work_step", "value": "bagging", "status": "hypothesis" },
+        { "kind": "work_step", "value": "case packing", "status": "hypothesis" }
+      ],
+      "facts": [
+        { "field": "address", "claim": "Firebrand's existing production facility is at 707 W. Tower Avenue, Suite A, Alameda, CA 94501.", "value": "707 W. Tower Avenue, Suite A, Alameda, CA 94501", "status": "published", "sourceKey": "alameda_agreement", "quote": "WHEREAS, Borrower wishes to obtain financial assistance to construct a retail cafe in Borrower's existing production facility located at 707 W. Tower Avenue, Suite A, Alameda, CA 94501 (\"Property\");" },
+        { "field": "territory", "claim": "In 2021 Firebrand moved into a roughly 40,000 sq ft facility on W. Tower Road at Alameda Point.", "value": "Alameda Point", "status": "published", "sourceKey": "alameda_legistar", "quote": "In 2021, Firebrand moved into an approximately 40,000-square-foot Alameda facility located on W. Tower Road at Alameda Point." },
+        { "field": "facility_type", "claim": "The Alameda facility produces most of Firebrand's breads and pastries.", "value": "production_plant", "status": "published", "sourceKey": "alameda_legistar", "quote": "The Alameda facility produces most of Firebrand’s breads and pastries and employs the vast majority of Firebrand’s employees." },
+        { "field": "capability", "claim": "Firebrand bakes bread and pastries for retail partners across the Bay Area (nearly 100 employees as of 2022).", "status": "published", "sourceKey": "alameda_legistar", "quote": "Today, Firebrand employs nearly a hundred employees and bakes bread and pastries for retail partners across the Bay Area." },
+        { "field": "work_step", "claim": "The 2022 equipment inventory lists a flow wrapper (ILAPAK Carrera 2000 PC) and a bread slicer; current use is not stated.", "value": "flow wrapping", "status": "published", "sourceKey": "alameda_agreement", "quote": "Flow wrapper ILAPAK Carrera 2000 PC 99 075 1 $56,000" }
+      ],
+      "contacts": [
+        { "fullName": "Matt Kreutz", "title": "CEO (as of the 2022 loan agreement)", "roleCategory": "executive", "status": "published", "sourceKey": "alameda_agreement", "quote": "Matt Kreutz. CEO" },
+        { "targetRole": "Production / packing manager", "roleCategory": "plant_ops", "status": "hypothesis", "sourceKey": "firebrand_contact" }
+      ],
+      "phones": [
+        { "number": "(510) 868-0142", "kind": "switchboard", "routeType": "company_line", "label": "Company number (site footer)", "sourceKey": "firebrand_contact", "quote": "(510) 868-0142" }
+      ],
+      "emails": [
+        { "email": "order@firebrandbread.com", "label": "Wholesale email", "sourceKey": "firebrand_contact", "quote": "order@firebrandbread.com" }
+      ],
+      "strongestEvidence": "City of Alameda records (2022) place Firebrand's ~40,000 sq ft production bakery at 707 W. Tower Ave, Alameda Point, with a flow wrapper and bread slicer in its equipment list.",
+      "keyUnknown": "Whether loaves are bagged and cased by hand for wholesale orders today, and who runs packing."
+    },
+    {
+      "key": "almanac_alameda",
+      "name": "Almanac Beer Co. — Alameda brewery",
+      "group": "east_bay_record",
+      "isDemo": true,
+      "operator": "almanac",
+      "addressLine": "651 W. Tower Ave.",
+      "city": "Alameda",
+      "state": "CA",
+      "zip": "94501",
+      "website": "https://www.almanacbeer.com/alameda",
+      "facilityType": "production_plant",
+      "facilityTypeStatus": "published",
+      "question": "Who owns case handling after a canning run?",
+      "tags": [
+        { "kind": "product", "value": "beer", "status": "published", "sourceKey": "almanac_alameda", "quote": "While we offer 25+ rotating house-made craft beers on tap at any given time" },
+        { "kind": "process", "value": "brewing", "status": "published", "sourceKey": "kqed_almanac", "quote": "This year, the brewery expects to use around 120,000 pounds to brew 15 thousand barrels of beer — and that number is rising." },
+        { "kind": "process", "value": "canning", "status": "published", "sourceKey": "kqed_almanac", "quote": "Almanac shut down operations for two days last fall when shipments of CO2 didn’t arrive from their suppliers. They couldn’t can beer, so they couldn’t sell it." },
+        { "kind": "pack_format", "value": "cans", "status": "published", "sourceKey": "kqed_almanac", "quote": "Cans of Almanac Brewing's Flow beer produced using carbon dioxide captured by the Aircapture system at Almanac Adventureland and Brewery in Alameda on March 20, 2026." },
+        { "kind": "work_step", "value": "case packing", "status": "hypothesis" }
+      ],
+      "facts": [
+        { "field": "address", "claim": "Almanac's Alameda brewery and taproom is at 651 W. Tower Ave. (footer: 651B W Tower Ave, Alameda, CA 94501).", "value": "651 W. Tower Ave., Alameda, CA 94501", "status": "published", "sourceKey": "almanac_alameda", "quote": "alamedataproom@almanacbeer.com • 415.992.3438 • 651B W Tower Ave • Alameda, CA 94501" },
+        { "field": "work_step", "claim": "Almanac cans beer at the Alameda brewery; a CO2 outage halted canning for two days.", "value": "canning", "status": "published", "sourceKey": "kqed_almanac", "quote": "Almanac shut down operations for two days last fall when shipments of CO2 didn’t arrive from their suppliers. They couldn’t can beer, so they couldn’t sell it." },
+        { "field": "capability", "claim": "The brewery expects to brew about 15,000 barrels in 2026.", "status": "published", "sourceKey": "kqed_almanac", "quote": "This year, the brewery expects to use around 120,000 pounds to brew 15 thousand barrels of beer — and that number is rising." },
+        { "field": "other", "claim": "To catch up after the outage they added a third shift.", "status": "published", "sourceKey": "kqed_almanac", "quote": "To catch up, they had to add a third shift and staff worked till midnight." }
+      ],
+      "contacts": [
+        { "fullName": "Damian Fagan", "title": "CEO", "roleCategory": "executive", "status": "published", "sourceKey": "kqed_almanac", "quote": "“Fundamentally, this was a business decision,” said Damian Fagan, CEO of Almanac." },
+        { "targetRole": "Brewery operations / packaging lead", "roleCategory": "plant_ops", "status": "hypothesis", "sourceKey": "almanac_alameda" }
+      ],
+      "phones": [
+        { "number": "415.992.3438", "kind": "switchboard", "routeType": "facility_switchboard", "label": "Taproom line (not an operations line — ask for brewery operations)", "sourceKey": "almanac_alameda", "quote": "alamedataproom@almanacbeer.com • 415.992.3438 • 651B W Tower Ave • Alameda, CA 94501" }
+      ],
+      "strongestEvidence": "KQED (Mar 2026): Almanac cans beer at its Alameda brewery, expects ~15,000 barrels this year, and added a third shift after a CO2 outage halted canning.",
+      "keyUnknown": "No operations contact is published; the only number is the taproom line. Verify an operations contact before relying on it."
+    },
+    {
+      "key": "mclaughlin_emeryville",
+      "name": "McLaughlin Coffee — Emeryville roastery",
+      "group": "east_bay_record",
+      "isDemo": true,
+      "operator": "mclaughlin",
+      "addressLine": "6355 Hollis St",
+      "city": "Emeryville",
+      "state": "CA",
+      "zip": "94608",
+      "website": "https://www.mclaughlincoffee.com/",
+      "facilityType": "production_plant",
+      "facilityTypeStatus": "published",
+      "question": "Which bag sizes repeat most often across wholesale orders?",
+      "tags": [
+        { "kind": "product", "value": "coffee", "status": "published", "sourceKey": "mclaughlin_contact", "quote": "Since 1983, we've roasted craft coffee following our founding principle: Never compromise on quality." },
+        { "kind": "process", "value": "roasting", "status": "published", "sourceKey": "mclaughlin_contact", "quote": "We are a second-generation, family-owned and operated coffee roastery based in the San Francisco Bay Area" },
+        { "kind": "work_step", "value": "bagging", "status": "hypothesis" }
+      ],
+      "facts": [
+        { "field": "address", "claim": "McLaughlin's roastery is at 6355 Hollis St, Emeryville, CA 94608.", "value": "6355 Hollis St, Emeryville, CA 94608", "status": "published", "sourceKey": "mclaughlin_contact", "quote": "Emeryville, CA 94608" },
+        { "field": "facility_type", "claim": "The Emeryville site is a roastery with no café or storefront.", "value": "production_plant", "status": "published", "sourceKey": "mclaughlin_contact", "quote": "Our roastery does not have a cafe or storefront." },
+        { "field": "capability", "claim": "Wholesale tours and cuppings are by appointment through Shaun.", "status": "published", "sourceKey": "mclaughlin_contact", "quote": "Wholesale tours and cuppings are by appointment only, please contact Shaun to schedule an appointment." }
+      ],
+      "contacts": [
+        { "fullName": "Shaun", "title": "Wholesale tours and cuppings contact (first name only on site)", "roleCategory": "other", "status": "published", "sourceKey": "mclaughlin_contact", "quote": "Wholesale tours and cuppings are by appointment only, please contact Shaun to schedule an appointment." }
+      ],
+      "phones": [
+        { "number": "(510) 428-2951", "kind": "switchboard", "routeType": "company_line", "label": "Company line (“Call us!”)", "sourceKey": "mclaughlin_contact", "quote": "(510) 428-2951" }
+      ],
+      "strongestEvidence": "McLaughlin's contact page places its roastery (no storefront) at 6355 Hollis St, Emeryville, with a published company line.",
+      "keyUnknown": "No bag sizes, packing steps or production contact are published."
+    },
+    {
+      "key": "tcho_berkeley",
+      "name": "TCHO Chocolate — Berkeley factory",
+      "group": "east_bay_record",
+      "isDemo": true,
+      "operator": "tcho",
+      "addressLine": "3100 San Pablo Avenue, Suite 170",
+      "city": "Berkeley",
+      "state": "CA",
+      "zip": "94702",
+      "website": "https://tcho.com/",
+      "facilityType": "production_plant",
+      "facilityTypeStatus": "published",
+      "question": "Who handles the step from wrapped bars to retail cases?",
+      "tags": [
+        { "kind": "product", "value": "chocolate", "status": "published", "sourceKey": "tcho_factory", "quote": "We craft all of our chocolate at our state-of-the-art chocolate factory in Berkeley, California." },
+        { "kind": "product", "value": "confectionery", "status": "published", "sourceKey": "tcho_factory", "quote": "Each batch of chocolate can take up to 48 hours to complete and produces roughly 40,000 chocolate bars." },
+        { "kind": "work_step", "value": "wrapping", "status": "published", "sourceKey": "tcho_factory", "quote": "And that's a wrap, as our wrapping machine completely seals TCHO" },
+        { "kind": "process", "value": "molding", "status": "published", "sourceKey": "tcho_factory", "quote": "Our TCHO molds waiting for chocolate to get deposited into them." },
+        { "kind": "work_step", "value": "case packing", "status": "hypothesis" }
+      ],
+      "facts": [
+        { "field": "facility_type", "claim": "TCHO makes all of its chocolate at its factory in Berkeley.", "value": "production_plant", "status": "published", "sourceKey": "tcho_factory", "quote": "We craft all of our chocolate at our state-of-the-art chocolate factory in Berkeley, California." },
+        { "field": "address", "claim": "TCHO's organization address in its site markup is 3100 San Pablo Avenue, Suite 170, Berkeley, CA 94702 (the page does not say this is the factory).", "value": "3100 San Pablo Avenue, Suite 170, Berkeley, CA 94702", "status": "published", "sourceKey": "tcho_factory", "quote": "\"streetAddress\": \"3100 San Pablo Avenue, Suite 170\"" },
+        { "field": "capability", "claim": "Each batch takes up to 48 hours and yields roughly 40,000 bars.", "status": "published", "sourceKey": "tcho_factory", "quote": "Each batch of chocolate can take up to 48 hours to complete and produces roughly 40,000 chocolate bars." },
+        { "field": "work_step", "claim": "A wrapping machine seals the bars.", "value": "wrapping", "status": "published", "sourceKey": "tcho_factory", "quote": "And that's a wrap, as our wrapping machine completely seals TCHO" }
+      ],
+      "contacts": [
+        { "fullName": "Brad Kintzer", "title": "Chief Chocolate Maker", "roleCategory": "plant_ops", "status": "published", "sourceKey": "tcho_factory", "quote": "The bridge from our founding to the present day is the one and only Brad Kintzer, our Chief Chocolate Maker." },
+        { "targetRole": "Packaging lead (name not published)", "roleCategory": "packaging", "status": "hypothesis", "sourceKey": "tcho_factory" }
+      ],
+      "phones": [
+        { "number": "(844) 877-8246", "kind": "toll_free", "routeType": "company_line", "label": "Company number (toll-free, from site markup)", "sourceKey": "tcho_factory", "quote": "\"telephone\": \"(844) 877-8246\"," }
+      ],
+      "emails": [
+        { "email": "info@tcho.com", "label": "General email", "sourceKey": "tcho_factory", "quote": "Please reach out to us at info@tcho.com in advance so we can ensure the best visit possible!" }
+      ],
+      "strongestEvidence": "TCHO makes all its chocolate in Berkeley (~40,000 bars per batch) and seals bars on a wrapping machine.",
+      "keyUnknown": "The step from wrapped bars to retail cases, and the packaging lead, are not published."
+    }
+  ],
+  "formicReferences": [
+    {
+      "key": "landofrost_palletizing",
+      "kind": "public_deployment",
+      "title": "Land O’Frost — 5 gantry palletizers (Lansing, IL)",
+      "url": "https://formic.co/resources/customer-stories/land-o-frost-enhances-its-production-with-automation",
+      "task": "End-of-line palletizing of cased deli meats and hot dogs: Formic designed, deployed and maintains 5 gantry palletizers (up to 12 picks/min each).",
+      "limits": "Palletizing only — workers still pack cases by hand. No case weights, line count or refrigeration details are given.",
+      "basis": "public_story",
+      "internalOnly": false,
+      "orgKey": "landofrost",
+      "sourceKey": "formic_landofrost",
+      "appliesTo": ["truestory", "courage"],
+      "relevance": "Same product family (deli meats, hot dogs) packed into cases and stacked on pallets."
+    },
+    {
+      "key": "mariani_intro",
+      "kind": "possible_introduction",
+      "title": "Mariani — documented WorldPantry.com webstore partner",
+      "url": "https://mariani.com/pages/satisfaction-guarantee",
+      "task": "Mariani's webstore is documented as teamed up with WorldPantry.com (guarantee and returns). Its variety packs and bundles are listed, but who assembles them is not stated.",
+      "limits": "Formic's relationship with Mariani is unknown (CRM status unknown). Confirm with the territory rep before mentioning it.",
+      "basis": "to_investigate",
+      "internalOnly": false,
+      "orgKey": "mariani",
+      "sourceKey": "mariani_guarantee",
+      "appliesTo": ["worldpantry"],
+      "relevance": "Documented connection between Mariani and World Pantry; usable only if a rep confirms a Formic relationship with Mariani."
+    }
+  ]
+}

@@ -1,0 +1,1174 @@
+/* Research tab and East Bay Matches (the brief uses brief.module.css). Tokens come from globals.css :root.
+   Type: 24px page title, 20px section titles, 16px body, 14px metadata. Tiers: wide >=1100, side panel 721–1099,
+   phone <=720. Orange (--accent / --link) only on the one primary action and actionable links. */
+
+/* ---------- Page head + batch action ---------- */
+.head {
+  font-size: 24px;
+  margin-bottom: 4px;
+}
+.actionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 12px 0 16px;
+  min-height: 44px;
+}
+.barSpacer {
+  height: 12px;
+}
+.setupLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.setupLink svg {
+  flex: none;
+}
+.setupLink:hover {
+  text-decoration-thickness: 2px;
+}
+.progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* Section titles (sentence case, 20px). */
+.sectionTitle {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.25;
+  margin: 0;
+}
+
+/* ---------- Reference companies (tinted starting point) ---------- */
+.refSection {
+  background: var(--ref-bg);
+  border: 1px solid var(--ref-border);
+  border-radius: var(--radius);
+  padding: 20px 16px 8px;
+}
+.refNote {
+  margin: 6px 0 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+  max-width: 70ch;
+}
+
+/* ---------- Batch rows (table on desktop, stacked on phone) ---------- */
+.batch {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.batch th {
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ref-border);
+}
+.batch td,
+.batch .rowHead {
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--ref-border);
+  vertical-align: top;
+  text-align: left;
+}
+.batch tbody tr:last-child td,
+.batch tbody tr:last-child .rowHead {
+  border-bottom: 0;
+}
+.batch .rowHead {
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--text);
+}
+.batch thead th:first-child {
+  width: 34%;
+}
+.batch tbody tr:hover td,
+.batch tbody tr:hover .rowHead {
+  background: var(--ref-hover);
+}
+.stateLabel {
+  min-width: 0;
+}
+.companyName {
+  display: block;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.companyPlace {
+  display: block;
+  font-size: 14px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+.cellLabel {
+  display: none;
+}
+.cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 10px;
+  margin: -6px -10px;
+  border-radius: var(--radius);
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text);
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+a.state:hover {
+  background: var(--ref-hover);
+}
+a.state:hover .stateLabel {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* A finished result: the action ("Open brief", "View 4 matches") reads as an actionable link. */
+a.stateAction {
+  color: var(--link);
+}
+a.stateAction .stateLabel {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+a.stateAction:hover {
+  color: var(--link-hover);
+}
+a.stateAction:hover .stateLabel {
+  text-decoration-thickness: 2px;
+}
+.stateText {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+  min-width: 0;
+}
+.stateDetail {
+  font-weight: 500;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.cellMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.35;
+}
+.cellCounts {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.retryGhost {
+  margin-left: -10px;
+}
+.stateIcon {
+  flex: none;
+}
+.chev {
+  color: var(--text-2);
+  flex: none;
+}
+.tone_ok {
+  color: var(--ok);
+}
+.tone_warn {
+  color: var(--warn);
+}
+.tone_bad {
+  color: var(--bad);
+}
+.tone_info {
+  color: var(--info);
+}
+.tone_accent {
+  color: var(--accent);
+}
+.tone_neutral,
+.tone_outline {
+  color: var(--text-2);
+}
+.savedLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-2);
+}
+.reason {
+  font-size: 14px;
+  color: var(--text-2);
+  max-width: 44ch;
+}
+.why > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+  min-height: 24px;
+}
+.why[open] > summary {
+  margin-bottom: 4px;
+}
+
+@media (max-width: 720px) {
+  .refSection {
+    padding: 16px 12px 4px;
+  }
+  .batch,
+  .batch tbody,
+  .batch tr,
+  .batch td,
+  .batch .rowHead {
+    display: block;
+    width: 100% !important;
+  }
+  .batch thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+  .batch tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px 12px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--ref-border);
+  }
+  .batch tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .batch tbody tr:hover td,
+  .batch tbody tr:hover .rowHead {
+    background: transparent;
+  }
+  .batch td,
+  .batch .rowHead {
+    padding: 0;
+    border: 0;
+  }
+  .batch .rowHead {
+    grid-column: 1 / -1;
+  }
+  .cellLabel {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-2);
+    margin-bottom: 6px;
+  }
+  .state {
+    margin: 0;
+    padding: 6px 0;
+  }
+  a.stateAction .chev {
+    display: none;
+  }
+}
+
+/* ---------- Research tools (white) ---------- */
+.secondary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: var(--space-task, 32px);
+}
+@media (max-width: 1099px) {
+  .secondary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.tool {
+  padding: 16px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+  background: var(--surface);
+  min-width: 0;
+  scroll-margin-top: calc(var(--header-h, 56px) + 12px);
+}
+.tool h2 {
+  font-size: 18px;
+  margin-bottom: 10px;
+}
+.toolForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+.toolForm .grow {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.toolStatus {
+  margin-top: 10px;
+  font-size: 14px;
+}
+
+/* ---------- Research history (quiet, expandable) ---------- */
+.history {
+  margin-top: var(--space-task, 32px);
+}
+.history .sectionTitle {
+  margin-bottom: 8px;
+}
+.historyGroup {
+  border-top: 1px solid var(--divider);
+}
+.historyGroup:last-child {
+  border-bottom: 1px solid var(--divider);
+}
+.historyGroup > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 0;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.historyGroup > summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--text-2);
+  border-bottom: 2px solid var(--text-2);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+  flex: none;
+  margin: 0 4px 0 2px;
+}
+.historyGroup[open] > summary::before {
+  transform: rotate(45deg);
+}
+.historyTitle {
+  min-width: 0;
+}
+.historyBody {
+  padding: 0 0 12px;
+}
+.historyNote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 8px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.count {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Directory-style list rows: same fields in the same positions. */
+.listRows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--divider);
+  background: var(--surface);
+}
+.listRow {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--divider);
+  color: inherit;
+  text-decoration: none;
+}
+.listRow:hover {
+  background: var(--surface-2);
+}
+.listRow:hover .rowTitle {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.rowTitle {
+  font-weight: 600;
+  display: block;
+}
+.rowSub {
+  display: block;
+  font-size: 14px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rowCount {
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 720px) {
+  .listRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    padding: 12px 0;
+  }
+  .listRow > :first-child {
+    grid-column: 1 / -1;
+  }
+  .history,
+  .secondary {
+    margin-top: 24px;
+  }
+}
+
+/* ---------- Back link, meta rows, key/value lists (matches page) ---------- */
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-2);
+  text-decoration: none;
+  margin-bottom: 8px;
+}
+.back:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 10px;
+  font-size: 13.5px;
+}
+.metaRow a {
+  font-weight: 600;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  font-size: 14px;
+  margin: 0;
+}
+.kv dt {
+  color: var(--text-3);
+}
+.kv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plainList {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+}
+.plainList li + li {
+  margin-top: 4px;
+}
+
+/* ---------- East Bay Matches ---------- */
+.matchesMain {
+  min-width: 0;
+}
+/* Rows lay out by the width they actually get (container query), so the 855px side panel and phones each get a
+   reading order of facility → why it fits → route and next step. The container wraps only the lists (never the
+   selection bar, whose Add to campaign dialog is position: fixed). */
+.results {
+  container-type: inline-size;
+  container-name: results;
+}
+.searchHead {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--divider);
+  margin-bottom: 12px;
+}
+.searchHead h1 {
+  font-size: 24px;
+  line-height: 1.25;
+}
+.searchHead .metaRow {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.bigCount {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.metaLink,
+.searchHead .metaRow a.metaLink {
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-underline-offset: 2px;
+}
+.metaLink:hover {
+  color: var(--link-hover);
+  text-decoration-thickness: 2px;
+}
+.criteria {
+  margin-top: 6px;
+}
+.criteria > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+  list-style: none;
+}
+.criteria > summary::-webkit-details-marker {
+  display: none;
+}
+.criteriaChevron {
+  flex: none;
+  transition: transform 0.15s;
+}
+.criteria[open] > summary .criteriaChevron,
+.removed[open] > summary .criteriaChevron,
+.processFilter[open] > summary .criteriaChevron {
+  transform: rotate(90deg);
+}
+.criteriaBody {
+  display: grid;
+  gap: 8px;
+  padding: 4px 0 8px 19px;
+  font-size: 14px;
+}
+.criteriaBody .plainList {
+  font-size: 14px;
+}
+.queryText {
+  font-size: 14px;
+  color: var(--text-2);
+  max-width: 70ch;
+}
+.notice {
+  margin-bottom: 12px;
+}
+.emptyBlock {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 16px;
+  padding: 16px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.emptyTitle {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+/* Filters */
+.filterBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 4px 0 8px;
+}
+.filterGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.searchInput {
+  max-width: 260px;
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 16px;
+}
+.processFilter {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.processFilter > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.processFilter > summary::-webkit-details-marker {
+  display: none;
+}
+/* Match kinds explained once, beside the filter (open on wide screens, folded on phones). */
+.kindHelpBox {
+  margin: 0 0 12px;
+}
+.kindHelpBox > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+  list-style: none;
+}
+.kindHelpBox > summary::-webkit-details-marker {
+  display: none;
+}
+.kindHelpBox[open] > summary .criteriaChevron {
+  transform: rotate(90deg);
+}
+.kindHelp {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-2);
+  max-width: 100ch;
+}
+.kindHelp > div {
+  display: block;
+}
+.kindHelp dt {
+  display: inline;
+  font-weight: 650;
+  color: var(--text);
+}
+.kindHelp dt::after {
+  content: ": ";
+}
+.kindHelp dd {
+  display: inline;
+  margin: 0;
+}
+
+/* Results */
+.resultList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--divider);
+}
+.resultsHead,
+.rowLine {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: start;
+}
+.resultsHead {
+  padding: 6px 8px 6px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  align-items: center;
+}
+.resultsHead .colLabel {
+  display: none;
+}
+.resultRow {
+  border-bottom: 1px solid var(--divider);
+  padding: 10px 8px 10px 0;
+  scroll-margin-top: calc(var(--header-h, 56px) + 12px);
+  scroll-margin-bottom: calc(var(--selbar-h, 0px) + 16px);
+}
+.resultRow:hover {
+  background: var(--surface-2);
+}
+.resultRow[data-last="true"] {
+  box-shadow: inset 3px 0 0 var(--text);
+}
+.resultRow[data-selected="true"] {
+  background: var(--select-bg);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+/* Phone / narrow: three short lines (facility · why · route), with Details closing the route line — the same order
+   as the DOM and the keyboard (checkbox → name → any source link → Details), and as the wide columns. */
+.rowLine > [data-field="facility"] {
+  grid-column: 2 / -1;
+  grid-row: 1;
+}
+.rowLine > .detailsBtn {
+  grid-column: 3;
+  grid-row: 3;
+}
+.rowLine > [data-field="why"],
+.rowLine > [data-field="review-reason"] {
+  grid-column: 2 / -1;
+  grid-row: 2;
+}
+.rowLine > [data-field="route"] {
+  grid-column: 2;
+  grid-row: 3;
+}
+.rowLine > .checkCell {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+}
+.rowCell {
+  min-width: 0;
+}
+/* Aligned columns once the list is wide enough to compare rows side by side. */
+@container results (min-width: 760px) {
+  .resultsHead,
+  .rowLine {
+    grid-template-columns: 40px minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, 1.15fr) auto;
+    gap: 4px 16px;
+  }
+  .resultsHead .colLabel {
+    display: block;
+  }
+  .rowLine > [data-field="facility"],
+  .rowLine > [data-field="why"],
+  .rowLine > [data-field="review-reason"],
+  .rowLine > [data-field="route"],
+  .rowLine > .detailsBtn,
+  .rowLine > .checkCell {
+    grid-row: 1;
+    grid-column: auto;
+  }
+}
+/* A <label>: the whole cell (not just the 18px box) toggles selection, so a near-miss tap never opens the facility.
+   It stretches to the row's height; the box stays on the first line, next to the facility name. */
+.checkCell {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  align-self: stretch;
+  min-height: 24px;
+  min-width: 40px;
+  cursor: pointer;
+}
+.checkCell input {
+  width: 18px;
+  height: 18px;
+  margin: 3px 0;
+  accent-color: var(--text);
+  cursor: pointer;
+}
+.facName {
+  font-weight: 650;
+  font-size: 16px;
+  line-height: 1.35;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.facName:hover {
+  text-decoration-color: currentColor;
+  text-decoration-thickness: 2px;
+}
+.facPlace {
+  font-size: 14px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+.facNote {
+  font-size: 14px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+.why {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.workflow {
+  font-weight: 700;
+}
+.whyMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
+.kindTag,
+.scopeTag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border-control);
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--surface);
+}
+.reviewTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 0 7px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--warn);
+  background: var(--warn-bg);
+  margin-bottom: 4px;
+}
+.routeMain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.routeType {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.phone {
+  font-size: 16px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.routeNote {
+  font-size: 14px;
+  color: var(--text-2);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.askFor {
+  font-size: 14px;
+  font-weight: 600;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.askLabel {
+  color: var(--text-2);
+  font-weight: 600;
+}
+/* A held row's identity question ("Ask first: “Who operates the site at …?”"), right under its reason. */
+.heldQuestion {
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.reasonList {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.reasonList li + li {
+  margin-top: 2px;
+}
+.detailsBtn {
+  align-self: start;
+  white-space: nowrap;
+}
+.detailsChevron {
+  transition: transform 0.15s;
+}
+.detailsBtn[aria-expanded="true"] .detailsChevron {
+  transform: rotate(180deg);
+}
+.rowDetails {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px 24px;
+  margin: 10px 0 4px 40px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--divider);
+}
+.rowDetails[hidden] {
+  display: none;
+}
+@container results (min-width: 760px) {
+  .rowDetails {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.detailBlock {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+/* Spans both Details columns (the grouped evidence list needs the width). */
+.detailWide {
+  grid-column: 1 / -1;
+}
+.matchEvidence {
+  min-width: 0;
+}
+.matchEvidence > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-2);
+  cursor: pointer;
+  list-style: none;
+}
+.matchEvidence > summary::-webkit-details-marker {
+  display: none;
+}
+.matchEvidence[open] > summary .criteriaChevron {
+  transform: rotate(90deg);
+}
+.detailLabel {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-2);
+  margin: 0;
+}
+.detailValue,
+.detailText {
+  font-size: 14px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.detailMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 14px;
+}
+.detailMeta :global(.pill) {
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.2;
+}
+.linkedList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+}
+.happens {
+  font-weight: 600;
+  font-size: 14px;
+}
+.opening {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  max-width: 70ch;
+}
+.qChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.qChip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px dashed var(--border-control);
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* Needs review and removed groups */
+.group {
+  margin-top: var(--space-task, 32px);
+  scroll-margin-top: calc(var(--header-h, 56px) + 12px);
+}
+.groupTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 20px;
+  font-weight: 650;
+}
+.groupTitle svg {
+  color: var(--warn);
+  flex: none;
+}
+.groupNote {
+  margin: 4px 0 10px;
+  font-size: 14px;
+  color: var(--text-2);
+  max-width: 70ch;
+}
+.reviewRow {
+  background: var(--surface);
+}
+.removed {
+  margin-top: 24px;
+  border-top: 1px solid var(--divider);
+  border-bottom: 1px solid var(--divider);
+  scroll-margin-top: calc(var(--header-h, 56px) + 12px);
+}
+.removed > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.removed > summary::-webkit-details-marker {
+  display: none;
+}
+.removedList {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 12px;
+}
+.removedRow {
+  padding: 8px 0;
+  border-top: 1px solid var(--divider);
+}
+.removedRow .why {
+  font-size: 14px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+
+/* Sticky selection bar: after the lists in DOM (Tab flows rows → bar). Its height is published as --selbar-h and
+   as the page's scroll padding, so it never hides the last row or the focused control. */
+.selectionBar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  margin-top: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+}
+.selectionLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.hiddenNote {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--warn);
+}
+.barActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-left: auto;
+}
+.willAdd {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.selectionList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 40vh;
+  overflow: auto;
+  font-size: 14px;
+}
+.selectionList li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 0;
+  border-top: 1px solid var(--divider);
+}
+
+@media (max-width: 720px) {
+  .searchInput {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+  .checkCell {
+    min-height: 44px;
+    min-width: 40px;
+  }
+  .checkCell input {
+    margin-top: 2px;
+  }
+  .rowDetails {
+    margin-left: 0;
+  }
+  .barActions {
+    margin-left: 0;
+  }
+  .group {
+    margin-top: 24px;
+  }
+}

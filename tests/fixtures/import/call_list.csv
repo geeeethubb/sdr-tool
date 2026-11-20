@@ -1,0 +1,5 @@
+Company,Site,Address,City,State,Zip,Contact,Title,Phone,Phone Type,Email,Source URL,Notes
+Pier Seven Pickles,Pier Seven Pickles — Alameda plant,7 Pier Rd,Alameda,CA,94501,Dana Example,Packaging Lead,510-555-0177,Main,dana@pierseven.example,https://pierseven.example/team,"Fictional test row."
+Estuary Foods,,,Oakland,CA,,,Plant Manager,(510) 555-0142,Main,,https://estuaryfoods.example/contact,"Two-line note:
+ask for the plant manager"
+"Gamma Packaging, Inc.",,55 Sample St,Emeryville,CA,94608,,Warehouse Manager,510.555.0188,,,,

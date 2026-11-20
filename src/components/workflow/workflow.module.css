@@ -1,0 +1,830 @@
+/*
+ * Workflow tab: the Quick start (one column of steps; on wide screens each step puts its words beside its
+ * illustration, below 860px they stack), then the SDR operating guide (a contents list and eight disclosures).
+ * Illustrations reuse the global control classes and only add layout here. Secondary text uses --text-2 (7.6:1);
+ * --text-3 is kept for decorative icons only.
+ */
+
+/* ------------------------------------------------------------------ */
+/* Page                                                                */
+/* ------------------------------------------------------------------ */
+
+.pageNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: -4px 0 var(--space-panel);
+  font-size: 14px;
+}
+
+.backLine {
+  margin: 0 0 var(--space-panel);
+}
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.quickStart,
+.guide {
+  max-width: 1120px;
+  scroll-margin-top: calc(var(--header-h) + 12px);
+}
+.guide {
+  margin-top: var(--space-task);
+}
+
+.guideTitle {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.3;
+  margin: 0 0 4px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Quick start steps                                                   */
+/* ------------------------------------------------------------------ */
+
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-width: 1120px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.step {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 16px 40px;
+  align-items: start;
+  padding: 24px 0;
+  border-top: 1px solid var(--divider);
+  scroll-margin-top: calc(var(--header-h) + 12px);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.title {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.25;
+  margin: 0;
+}
+
+.num {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.instruction {
+  font-size: 16px;
+  line-height: 1.5;
+  max-width: 46ch;
+  color: var(--text);
+}
+.instruction strong {
+  font-weight: 650;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+@media (max-width: 860px) {
+  .step {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 20px 0 24px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Illustration frame                                                  */
+/* ------------------------------------------------------------------ */
+
+.frame {
+  min-width: 0;
+  padding: 10px 14px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+}
+
+.exampleTag {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.canvas {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+  pointer-events: none;
+  user-select: none;
+  overflow-wrap: break-word;
+}
+.canvas > * {
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .frame {
+    padding: 8px 10px 10px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared bits                                                         */
+/* ------------------------------------------------------------------ */
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.state svg {
+  flex: none;
+}
+.stateAction {
+  color: var(--link);
+}
+.actionText {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cellStack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cellMeta {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.toneOk {
+  color: var(--ok);
+}
+.toneNeutral {
+  color: var(--text-2);
+}
+.toneWarn {
+  color: var(--warn);
+}
+.chev {
+  color: var(--text-3);
+}
+/* Under a state that opens nothing (Research's BatchTable): "Why", then the small link to what was kept. */
+.whyTag,
+.keptLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.keptLink {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rows {
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface);
+}
+.rows > li:last-child {
+  border-bottom: 0;
+}
+
+.rowTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.rowName {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.facName {
+  font-size: 15px;
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-underline-offset: 3px;
+}
+.rowPlace {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.rowSub {
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+.fakeLink {
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+}
+.card > * {
+  max-width: 100%;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.fakeInput {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 14px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ------------------------------------------------------------------ */
+/* 1 · Reference companies                                             */
+/* ------------------------------------------------------------------ */
+
+.refBox {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 4px 4px;
+  background: var(--ref-bg);
+  border: 1px solid var(--ref-border);
+  border-radius: var(--radius);
+}
+.refTitle {
+  padding: 0 8px 4px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.progressLine {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.miniRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 10px 8px;
+}
+.miniRow + .miniRow {
+  border-top: 1px solid var(--ref-border);
+}
+.miniHead {
+  padding-top: 4px;
+  padding-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  align-items: end;
+}
+.company {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+@media (max-width: 480px) {
+  .miniRow {
+    gap: 8px;
+    padding: 8px 6px;
+  }
+  .state {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .state svg {
+    width: 15px;
+    height: 15px;
+  }
+  .state .chev {
+    display: none;
+  }
+  .company {
+    font-size: 13px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 2 · Check a match                                                   */
+/* ------------------------------------------------------------------ */
+
+.cellBox {
+  display: inline-flex;
+  flex-direction: column;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 8px 12px;
+  background: var(--ref-bg);
+  border: 1px solid var(--ref-border);
+  border-radius: var(--radius);
+}
+.cellLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.matchCard {
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+}
+.matchLine {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: start;
+  padding: 12px;
+}
+.matchCell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.detailsCell {
+  grid-column: 2 / -1;
+}
+.why {
+  font-size: 14px;
+  line-height: 1.4;
+}
+.workflow {
+  font-weight: 700;
+}
+.kindTag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border-control);
+  border-radius: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--surface);
+}
+.routeType {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.phoneSmall {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ask {
+  font-size: 13.5px;
+  color: var(--text);
+}
+.detailsBox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--divider);
+}
+.detailLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+@media (max-width: 720px) {
+  .matchLine {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .matchLine > .matchCell:nth-child(n + 3),
+  .detailsCell {
+    grid-column: 2 / -1;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 3 · Build a call list                                               */
+/* ------------------------------------------------------------------ */
+
+.checkRow {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+}
+.checkbox {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--text);
+}
+.checkText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.selectBar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+}
+.selectLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.selCount {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.addResult {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 8px 10px;
+  font-size: 13.5px;
+  background: var(--ok-bg);
+  border-radius: var(--radius-sm);
+}
+
+/* ------------------------------------------------------------------ */
+/* 4 · Make the call                                                   */
+/* ------------------------------------------------------------------ */
+
+.callField {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.callLabel {
+  min-width: 56px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.strongText {
+  font-size: 15px;
+  font-weight: 650;
+}
+.phoneLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.phone {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sayTabs {
+  display: inline-flex;
+  gap: 4px;
+}
+.sayTabs button {
+  min-height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+}
+.sayTabs button[aria-pressed="true"] {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--surface);
+}
+.opener {
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+/* ------------------------------------------------------------------ */
+/* 5 · Keep the next step                                              */
+/* ------------------------------------------------------------------ */
+
+.formTitle {
+  font-size: 15px;
+  font-weight: 650;
+}
+/* The real outcome group, a notch smaller so all nine options stay a small picture. */
+.canvas :global(.seg) {
+  gap: 5px;
+}
+.canvas :global(.seg) button {
+  min-height: 30px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+.sectionHead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.fields2,
+.fields3 {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+.fields2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.fields3 {
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+}
+.saveLine {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+
+/* ------------------------------------------------------------------ */
+/* 6 · Pick up the conversation                                        */
+/* ------------------------------------------------------------------ */
+
+.queueRow {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 4px;
+}
+.metaLine {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+.metaLine svg {
+  flex: none;
+  margin-top: 2px;
+}
+.metaLine strong {
+  color: var(--text);
+  font-weight: 650;
+}
+.banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--info-bg);
+  border-radius: var(--radius);
+}
+.bannerTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.priorNote {
+  font-size: 13.5px;
+}
+.handoffBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 8px;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+}
+.handoffRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 0 8px;
+}
+
+/* ------------------------------------------------------------------ */
+/* SDR operating guide                                                 */
+/* ------------------------------------------------------------------ */
+
+.toc {
+  margin: 8px 0 var(--space-panel);
+  padding-left: 1.6em;
+  columns: 2 18rem;
+  column-gap: 32px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.toc li {
+  break-inside: avoid;
+  padding: 2px 0;
+}
+
+.chapters {
+  border-top: 1px solid var(--divider);
+}
+
+.chapter {
+  border-bottom: 1px solid var(--divider);
+  scroll-margin-top: calc(var(--header-h) + 12px);
+}
+.chapterSummary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 10px 4px;
+  cursor: pointer;
+  list-style: none;
+}
+.chapterSummary::-webkit-details-marker {
+  display: none;
+}
+.chapterSummary::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px 0 2px;
+  border-right: 2px solid var(--text);
+  border-bottom: 2px solid var(--text);
+  transform: rotate(-45deg);
+  transition: transform 0.12s;
+}
+.chapter[open] > .chapterSummary::before {
+  transform: rotate(45deg);
+}
+.chapterSummary:hover {
+  background: var(--surface-2);
+}
+.chapterTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.chapterBody {
+  padding: 4px 4px var(--space-task) 28px;
+  max-width: calc(70ch + 32px);
+}
+
+.partTitle {
+  margin: 20px 0 6px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.chapterBody > .partTitle:first-child,
+.chapterBody > .backLine + .partTitle {
+  margin-top: 8px;
+}
+
+.guideText {
+  max-width: 70ch;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.guideSteps {
+  max-width: 70ch;
+  margin: 0;
+  padding-left: 1.6em;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.guideSteps > li {
+  padding-left: 4px;
+}
+.guideSteps > li + li {
+  margin-top: 10px;
+}
+.guideSteps > li::marker {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.control {
+  font-weight: 650;
+}
+.quote {
+  font-style: italic;
+}
+
+.example {
+  margin-top: 20px;
+  padding: 12px 16px 14px;
+  max-width: 70ch;
+  background: var(--ref-bg);
+  border: 1px solid var(--ref-border);
+  border-radius: var(--radius);
+}
+.exampleTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+.exampleBasis {
+  margin: 2px 0 8px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.subsection {
+  margin-top: var(--space-task);
+  padding-top: 16px;
+  border-top: 1px solid var(--divider);
+  scroll-margin-top: calc(var(--header-h) + 12px);
+}
+.subsectionTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+.subsection .partTitle {
+  font-size: 15px;
+}
+
+.chapterLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin-top: 20px;
+  font-size: 14px;
+}
+
+@media (max-width: 720px) {
+  .chapterBody {
+    padding-left: 8px;
+  }
+  .toc {
+    columns: 1;
+  }
+}
