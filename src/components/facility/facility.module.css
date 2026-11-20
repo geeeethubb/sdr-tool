@@ -472,10 +472,6 @@
   font-weight: 550;
   background: var(--surface);
 }
-.tagQ {
-  border-style: dashed;
-  color: var(--text-2);
-}
 .tagKind {
   font-size: var(--fs-tag);
   font-weight: 650;
@@ -606,15 +602,39 @@
   grid-column: 1 / -1;
   min-width: 0;
 }
+/* A disclosure, not a link (B12: chevrons only on disclosures, the underline only on links). The chevron is drawn in
+   CSS, as for the global .disclosure, so the summary holds only its label. */
 .routeDetails > summary {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   min-height: 32px;
   font-size: var(--fs-meta);
-  color: var(--link);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  font-weight: 600;
+  color: var(--text-2);
   cursor: pointer;
+}
+.routeDetails > summary::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.12s;
+}
+.routeDetails[open] > summary::before {
+  transform: rotate(45deg);
+}
+.routeDetails > summary:hover {
+  color: var(--text);
+}
+@media (max-width: 720px) {
+  .routeDetails > summary {
+    min-height: 44px;
+  }
 }
 .routeDetailsBody {
   display: grid;
@@ -699,22 +719,15 @@
   font-size: var(--fs-meta);
   color: var(--warn);
 }
-.qChips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+/* Work steps no source confirms: one amber line with its words (decision 10, V10), as on the match row. */
+.unconfirmedLine {
   margin-top: 4px;
+  font-size: var(--fs-meta);
+  max-width: var(--measure);
 }
-.qChip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 0 7px;
-  border: 1px dashed var(--border-control);
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-tag);
-  font-weight: 600;
-  color: var(--text-2);
+/* Under the supported tags in "Products and work steps": the inferred ones, set apart from the tag row. */
+.tags + .unconfirmedLine {
+  margin-top: 10px;
 }
 .otherMatch {
   padding: 12px 0;

@@ -25,6 +25,8 @@ import {
   fmtDateWithYear,
   isIdentityReason,
   NAME_SAVED_NOTE,
+  NOT_CONFIRMED,
+  TYPE_UNCONFIRMED,
   leadReviewReason,
   typeUnconfirmedText,
 } from "@/lib/client/vocabulary";
@@ -72,6 +74,56 @@ export function routeReclassifiedText(r: Pick<RouteView, "routeType" | "routeTyp
   if (!orig || orig === r.routeType) return null;
   const reason = r.routeTypeReason?.trim().replace(/\.$/, "");
   return `Was labeled ${ROUTE_TYPE_LABEL[orig]}; ${reason ? lowerFirst(reason) : `now ${ROUTE_TYPE_LABEL[r.routeType].toLowerCase()}`}`;
+}
+
+/**
+ * The "Route details" disclosure of one route (B20) and the confirmation inside it. The rep opens it natively; Retire
+ * (or a Restore that affects everyone) asks once more inside it. Every step that removes the focused button names
+ * where focus goes next, so it never falls to <body>:
+ * - Retire / Restore swaps the action buttons for the confirmation: focus moves into it (its first control: the "Why"
+ *   choice, or "Restore number");
+ * - Cancel closes only the confirmation: the disclosure stays open and focus returns to the button that asked;
+ * - a saved change closes the confirmation (the route's buttons change with it): focus goes to the summary;
+ * - a failed change keeps everything open: focus returns to the button that sent it (re-enabled once not busy).
+ */
+export interface RouteDetailsState {
+  open: boolean;
+  confirming: "retire" | "restore" | null;
+  /**
+   * Where focus goes next: "confirm" the confirmation's first control, "submit" its sending button, "action" the
+   * route's own action button (Retire / Restore), "summary" the disclosure's summary.
+   */
+  focus: "confirm" | "submit" | "action" | "summary" | null;
+}
+export type RouteDetailsEvent =
+  | { type: "toggle"; open: boolean }
+  | { type: "confirm"; kind: "retire" | "restore" }
+  | { type: "cancel" }
+  | { type: "saved" }
+  | { type: "failed" }
+  | { type: "focused" };
+
+export const ROUTE_DETAILS_CLOSED: RouteDetailsState = { open: false, confirming: null, focus: null };
+
+export function routeDetailsReducer(s: RouteDetailsState, e: RouteDetailsEvent): RouteDetailsState {
+  switch (e.type) {
+    case "toggle":
+      return s.open === e.open ? s : { ...s, open: e.open };
+    case "confirm":
+      // The pressed button leaves with the action row: focus into the confirmation that replaces it.
+      return { open: true, confirming: e.kind, focus: "confirm" };
+    case "cancel":
+      // Back to the button that asked (Retire / Restore), in the disclosure that stays open.
+      return { open: true, confirming: null, focus: "action" };
+    case "saved":
+      // The route changed (retired ↔ active) and its buttons with it; the summary is the control that stays.
+      return { open: true, confirming: null, focus: "summary" };
+    case "failed":
+      // Nothing changed: back to the button that sent it (it was disabled while busy), confirmation still open.
+      return { ...s, open: true, focus: s.confirming ? "submit" : "action" };
+    case "focused":
+      return s.focus ? { ...s, focus: null } : s;
+  }
 }
 
 /**
@@ -590,14 +642,72 @@ export function noEligibleMatch(reasons: readonly Pick<MatchReasonView, "reviewS
 }
 
 /**
- * The facility type as shown: the type and its status, or, when the read model says the type is not confirmed (only
- * weak evidence, or the identity is unresolved), "Type unconfirmed (listing says production plant · weak evidence)".
+ * The facility type as shown: the type and its status, or, when the read model says the type is not confirmed:
+ * - a stored type a published source lists (facilityTypeStatus "published"), resting on weak evidence or under an
+ *   unresolved identity: "Type unconfirmed (listing says production plant · weak evidence | identity unresolved)";
+ * - no type at all (the "unconfirmed" placeholder): "Type unconfirmed", plus "(identity unresolved)" under an identity
+ *   hold. Nothing was listed, so nothing is quoted;
+ * - any other type (the research only inferred it — status "hypothesis" — or its origin is not given):
+ *   "Type unconfirmed (possibly a distribution center)", plus " · identity unresolved" / " · weak evidence" when that
+ *   is why. No listing is claimed, with or without an identity hold: the wording follows where the type came from.
  */
-export function facilityTypeText(fac: Pick<FacilityDetail["facility"], "facilityType" | "typeConfirmed" | "typeBasis">): { text: string; unconfirmed: boolean } {
+export function facilityTypeText(
+  fac: Pick<FacilityDetail["facility"], "facilityType" | "typeConfirmed" | "typeBasis"> & Partial<Pick<FacilityDetail["facility"], "facilityTypeStatus">>,
+): { text: string; unconfirmed: boolean } {
   const label = FACILITY_TYPE_LABEL[fac.facilityType] ?? fac.facilityType;
   if (fac.typeConfirmed !== false) return { text: label, unconfirmed: false };
-  const strength = fac.typeBasis === "identity_unresolved" ? "identity unresolved" : fac.typeBasis === "weak_only" ? "weak evidence" : "not confirmed";
-  return { text: typeUnconfirmedText(lowerFirst(label), strength), unconfirmed: true };
+  const identity = fac.typeBasis === "identity_unresolved";
+  if (fac.facilityType === "unconfirmed") return { text: identity ? `${TYPE_UNCONFIRMED} (identity unresolved)` : TYPE_UNCONFIRMED, unconfirmed: true };
+  const noun = lowerFirst(label);
+  const strength = identity ? "identity unresolved" : fac.typeBasis === "weak_only" ? "weak evidence" : null;
+  if (strength && fac.facilityTypeStatus === "published") return { text: typeUnconfirmedText(noun, strength), unconfirmed: true };
+  const possibly = `possibly ${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun}`;
+  return { text: `${TYPE_UNCONFIRMED} (${strength ? `${possibly} · ${strength}` : possibly})`, unconfirmed: true };
+}
+
+/**
+ * The facility's product and work-step tags split for display: tags a source supports stay tags; tags the research
+ * only inferred (status "hypothesis") are named once on one amber "Not confirmed: Bagging (work step) · …" line
+ * (decision 10, V10), never as grey dashed "Bagging ?" pills.
+ */
+export function splitFacilityTags<T extends FacilityDetail["tags"][number]>(tags: readonly T[]): { supported: T[]; unconfirmed: string[] } {
+  const supported: T[] = [];
+  const seen = new Set<string>();
+  const unconfirmed: string[] = [];
+  for (const t of tags) {
+    if (t.status !== "hypothesis") {
+      supported.push(t);
+      continue;
+    }
+    const value = t.value.replace(/\s*\?+\s*$/, "").replace(/\s+/g, " ").trim();
+    const key = `${t.kind}:${value.toLowerCase()}`;
+    if (!value || seen.has(key)) continue;
+    seen.add(key);
+    unconfirmed.push(`${value} (${t.kind.replace(/_/g, " ")})`);
+  }
+  return { supported, unconfirmed };
+}
+
+/** A match's unconfirmed work steps for the amber "Not confirmed: …" line: the stored "?" mark dropped, each once. */
+export function unconfirmedSteps(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const v of values) {
+    const t = v.replace(/\s*\?+\s*$/, "").replace(/\s+/g, " ").trim();
+    if (!t || seen.has(t.toLowerCase())) continue;
+    seen.add(t.toLowerCase());
+    out.push(t);
+  }
+  return out;
+}
+
+/**
+ * The one amber uncertainty line every screen shows (decision 10, V10), for a match's steps or for the inferred tags
+ * splitFacilityTags names: "Not confirmed: Bagging · Case packing", each item once without its "?"; null when empty.
+ */
+export function notConfirmedText(items: readonly string[]): string | null {
+  const list = unconfirmedSteps(items);
+  return list.length ? `${NOT_CONFIRMED}: ${list.join(" · ")}` : null;
 }
 
 /** The search name the campaign picker suggests: the search the rep came from, else the facility name (decision 3). */

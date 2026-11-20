@@ -10,7 +10,7 @@ import type { DB } from "../db";
 import { parseJson } from "../db";
 import type { CallsStartSource, CallsStartView } from "../api-types";
 import type { Provenance, TerritoryConfig } from "../types";
-import { canonicalOf, facilityCards, searchFacilitySets } from "../read";
+import { canonicalOf, facilityCards, facilityDnc, searchFacilitySets } from "../read";
 import { getActiveTerritory } from "../research/territory";
 
 interface SearchRow {
@@ -39,21 +39,44 @@ function campaignSites(db: DB): Set<string> {
 }
 
 /**
- * Open callbacks due now for active members of active campaigns, canonical-mapped, by campaign. A callback at a site in
- * two campaigns counts once in the total (for the campaign it first joined) so the split always sums to the total.
+ * Would the queue surface a due callback at this (canonical) site? computeQueue (queue.ts) drops a site whose account
+ * (operator, brand or parent) is do-not-contact before it looks at follow-ups, so that callback is never a queue item in
+ * any scope. Every other due callback is surfaced: closed, customer and held-for-review sites still list it, and a site
+ * with no callable route lists it as a held "find a working number" line. The DNC test is read.facilityDnc, the same
+ * MAX(operator, brand, parent dnc) rule the queue applies to the canonical site.
+ */
+function queueSurfacesDueCallback(db: DB, siteId: string, memo: Map<string, boolean>): boolean {
+  let ok = memo.get(siteId);
+  if (ok === undefined) {
+    ok = !facilityDnc(db, siteId);
+    memo.set(siteId, ok);
+  }
+  return ok;
+}
+
+/**
+ * Open callbacks due now for active members of active campaigns, canonical-mapped, by campaign. Only callbacks the queue
+ * can surface count (a do-not-contact site's never does, so a "Resume" or "callback due" link always leads to one). A
+ * callback at a site in two campaigns counts once in the total (for the campaign it joined first) so the split always
+ * sums to the total.
  */
 export function dueCallbacksByCampaign(db: DB, now: Date): { total: number; byCampaign: { id: string; name: string; count: number }[]; perCampaign: Map<string, number> } {
   const members = db
     .prepare(
       `SELECT m.facility_id, c.id AS campaign_id, c.name, c.created_at FROM campaign_members m JOIN campaigns c ON c.id = m.campaign_id
-       WHERE m.status = 'active' AND c.status = 'active' ORDER BY c.created_at, c.id, m.position`,
+       WHERE m.status = 'active' AND c.status = 'active' ORDER BY m.added_at, c.created_at, c.id, m.position`,
     )
     .all() as { facility_id: string; campaign_id: string; name: string; created_at: string }[];
+  // The queue's due rule: an open callback, due now, at a facility that exists (followUpViews joins facilities).
   const due = db
-    .prepare(`SELECT id, facility_id FROM follow_ups WHERE status = 'open' AND kind = 'callback' AND due_at <= ? ORDER BY due_at, id`)
+    .prepare(
+      `SELECT fu.id, fu.facility_id FROM follow_ups fu JOIN facilities f ON f.id = fu.facility_id
+       WHERE fu.status = 'open' AND fu.kind = 'callback' AND fu.due_at <= ? ORDER BY fu.due_at, fu.id`,
+    )
     .all(now.toISOString()) as { id: string; facility_id: string }[];
   const canon = canonicalOf(db, [...members.map((m) => m.facility_id), ...due.map((d) => d.facility_id)]);
   const site = (id: string) => canon.get(id) ?? id;
+  const surfaces = new Map<string, boolean>();
   // Every active campaign a site is in (first-joined first), and each campaign's name.
   const campaignsOf = new Map<string, string[]>();
   const names = new Map<string, string>();
@@ -69,6 +92,7 @@ export function dueCallbacksByCampaign(db: DB, now: Date): { total: number; byCa
   for (const d of due) {
     const list = campaignsOf.get(site(d.facility_id));
     if (!list?.length) continue;
+    if (!queueSurfacesDueCallback(db, site(d.facility_id), surfaces)) continue;
     total++;
     attributed.set(list[0], (attributed.get(list[0]) ?? 0) + 1);
     for (const cid of list) perCampaign.set(cid, (perCampaign.get(cid) ?? 0) + 1);
@@ -146,7 +170,9 @@ export function getCallsStart(db: DB, now: Date): CallsStartView {
   zero.sort(newer);
   const sources = [...eligible, ...held, ...zero];
 
-  // Overlap: eligible facilities a higher-ranked source already counted. The union is what the rep can call.
+  // Overlap: eligible facilities a higher-ranked source (B1 order) already counted. The union is what the rep can call.
+  // Calls start may lead with a lower-ranked list (its primary is the first list with a facility not yet in a campaign),
+  // so it recounts overlap from facilityIds in the order it shows them (components/calls/start.ts shownEligibleSources).
   const seen = new Set<string>();
   for (const s of sources) {
     s.overlapCount = s.facilityIds.filter((id) => seen.has(id)).length;

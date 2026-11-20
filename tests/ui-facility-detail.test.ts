@@ -313,7 +313,10 @@ describe("FacilityBody: header, call prep and match context", () => {
     expect(t.indexOf("Wrapped product into retail cases")).toBeLessThan(t.indexOf("Also matched in 1 other search"));
     expect(t).toContain("Company peer In East Bay snack & bakery plants Reference: Ridge Crackers (Fixture) brief");
     expect(t.indexOf("Saved East Bay public records")).toBeGreaterThan(t.indexOf("Also matched in 1 other search"));
-    expect(match).toContain('role="group" aria-label="Unconfirmed"');
+    // Unconfirmed work steps: one amber line with its words (decision 10, V10), never grey "Case packing ?" chips.
+    expect(match).toMatch(/data-field="unconfirmed"><span class="uncertain">/);
+    expect(t).toContain("Not confirmed: Case packing");
+    expect(t).not.toMatch(/Case packing \?/);
     expect(t).toContain("Evidence for this match (2)");
     // Without ?from the saved order holds.
     const plain = text(slice(render(facilityDetail()), 'aria-labelledby="match-h"', 'aria-labelledby="contacts-h"'));
@@ -662,7 +665,7 @@ describe("FacilityBody with call prep: plant, city, one fact first; the shared c
   });
 
   it("only weak type evidence: Type unconfirmed (listing says … · weak evidence)", () => {
-    expect(facilityTypeText({ facilityType: "production_plant", typeConfirmed: false, typeBasis: "weak_only" })).toEqual({ text: "Type unconfirmed (listing says production plant · weak evidence)", unconfirmed: true });
+    expect(facilityTypeText({ facilityType: "production_plant", facilityTypeStatus: "published", typeConfirmed: false, typeBasis: "weak_only" })).toEqual({ text: "Type unconfirmed (listing says production plant · weak evidence)", unconfirmed: true });
     expect(facilityTypeText({ facilityType: "production_plant" })).toEqual({ text: "Production plant", unconfirmed: false });
     expect(facilityTypeText({ facilityType: "production_plant", typeConfirmed: true, typeBasis: "accepted" }).unconfirmed).toBe(false);
   });

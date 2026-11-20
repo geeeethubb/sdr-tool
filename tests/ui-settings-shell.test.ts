@@ -5,12 +5,10 @@
  * hard-coded colors outside :root; the token pairs used for text, focus and disabled states meet WCAG contrast.
  */
 import { describe, expect, it } from "vitest";
-import fs from "node:fs";
-import path from "node:path";
+import { readText } from "./helpers/sourceText";
 import { tsxRenderer } from "./workflow-render-tsx";
 
-const ROOT = path.resolve(__dirname, "..");
-const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+const read = (rel: string) => readText(rel);
 const CSS = read("src/app/globals.css");
 const ROOT_BLOCK = CSS.slice(CSS.indexOf(":root {"), CSS.indexOf("}", CSS.indexOf(":root {")) + 1);
 const AFTER_ROOT = CSS.slice(CSS.indexOf(ROOT_BLOCK) + ROOT_BLOCK.length);

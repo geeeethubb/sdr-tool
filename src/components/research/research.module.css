@@ -273,15 +273,7 @@ a.stateLink:hover .stateLabel {
   color: var(--text-2);
   max-width: 44ch;
 }
-.why > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--fs-meta);
-  font-weight: 600;
-  color: var(--text-2);
-  min-height: 24px;
-}
+/* "Why" is an <InlineDisclosure>: its summary, chevron and target come from the shared .disclosure-sm (globals.css). */
 .why[open] > summary {
   margin-bottom: 4px;
 }
@@ -527,17 +519,9 @@ a.stateLink:hover .stateLabel {
 .rowState {
   min-width: 0;
 }
+/* "Query" is an <InlineDisclosure>: its summary, chevron and target come from the shared .disclosure-sm (globals.css). */
 .queryDisclosure {
   margin-top: var(--space-xs);
-}
-.queryDisclosure > summary {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  font-size: var(--fs-meta);
-  font-weight: 600;
-  color: var(--text-2);
-  cursor: pointer;
 }
 @media (max-width: 720px) {
   .historyItem {
@@ -553,9 +537,6 @@ a.stateLink:hover .stateLabel {
   .history,
   .secondary {
     margin-top: var(--space-task, 28px);
-  }
-  .queryDisclosure > summary {
-    min-height: 44px;
   }
 }
 
@@ -1160,14 +1141,11 @@ a.stateLink:hover .stateLabel {
   overflow-wrap: anywhere;
   max-width: var(--measure);
 }
-/* Unconfirmed items in amber with their words (V10), never a color-only chip. */
+/* Unconfirmed items: one amber "Not confirmed: …" line with its words (V10), never a color-only chip. */
 .unconfirmed {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  margin-top: 4px;
+  margin: 4px 0 0;
   font-size: var(--fs-meta);
+  max-width: var(--measure);
 }
 
 /* Needs review, blocked and removed groups */

@@ -39,6 +39,7 @@ import {
   MATCH_KIND_LABEL,
   NONE_ELIGIBLE_YET,
   OPEN_SEARCH,
+  OPERATOR_UNCONFIRMED,
   PROVENANCE_LABEL,
   ROUTE_BASIS_LABEL,
   ROUTE_TYPE_HELP,
@@ -83,7 +84,9 @@ import {
   routeClock,
   routeDatesText,
   siteRestriction,
+  splitFacilityTags,
 } from "@/components/facility/facilityModel";
+import { NotConfirmedLine } from "@/components/facility/NotConfirmedLine";
 import { guideHref } from "@/components/workflow/guideNav";
 import { isRunActive, searchHref } from "./batchRows";
 import { CitedLine, ClaimSource, GroupedEvidence, SourceIndexProvider } from "./Evidence";
@@ -122,12 +125,39 @@ function Unknown() {
   );
 }
 
-/** "?" after a value nobody has confirmed: visible, and announced as words. */
+/**
+ * "?" after a BLANK fact-table value ("Street address not found ?", "No site record yet ?"): visible, and announced as
+ * words. Never after a real value: an unconfirmed name or claim keeps its text and gets amber words (Uncertain, V10).
+ */
 function UnverifiedTag() {
   return (
     <>
       <span aria-hidden="true">?</span>
       <span className="sr-only"> (unverified)</span>
+    </>
+  );
+}
+
+/**
+ * The brief's product, pack format and work step tags, as the facility page shows them (decision 10, V10): tags a
+ * source supports stay plain tags; the ones the research only inferred or that rest on weak evidence alone (status
+ * "hypothesis") are named once on the shared amber "Not confirmed: …" line, never as grey dashed "Bagging ?" pills.
+ */
+function BriefTags({ tags }: { tags: BriefContent["worthDiscussing"]["tags"] }) {
+  const { supported, unconfirmed } = splitFacilityTags(tags);
+  return (
+    <>
+      {supported.length ? (
+        <ul className={b.tagList} aria-label="Product, pack format and work step tags">
+          {supported.map((t) => (
+            <li key={`${t.kind}:${t.value}`} className={b.tag}>
+              <span className={b.tagKind}>{t.kind.replace(/_/g, " ")}</span>
+              {t.value}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <NotConfirmedLine items={unconfirmed} className={b.unconfirmedLine} field="unconfirmed-tags" />
     </>
   );
 }
@@ -942,10 +972,12 @@ export function BriefBody({
                     siteVerified ? (
                       c.companies.operator.name
                     ) : (
-                      // The site is unconfirmed: the operator is the company researched, not a verified operator of this site.
+                      // The site is unconfirmed: the operator is the company researched, not a verified operator of this
+                      // site. The name stays plain; the uncertainty follows it in amber words (V10), never a grey "?".
                       <>
-                        {c.companies.operator.name} <UnverifiedTag />
-                        <span className="small muted"> · company researched; operator of this site unconfirmed</span>
+                        {c.companies.operator.name}
+                        <span className="sr-only">, the company researched;</span>{" "}
+                        <Uncertain>{OPERATOR_UNCONFIRMED}</Uncertain>
                       </>
                     )
                   ) : (
@@ -965,20 +997,7 @@ export function BriefBody({
             </Disclosure>
 
             <Disclosure id="sec-discuss" title="Work steps and open questions" count={c.worthDiscussing.workSteps.length + c.worthDiscussing.openQuestions.length}>
-              {c.worthDiscussing.tags.length ? (
-                <ul className={b.tagList} aria-label="Product, pack format and work step tags">
-                  {c.worthDiscussing.tags.map((t) => {
-                    const unconfirmed = t.status === "hypothesis";
-                    return (
-                      <li key={`${t.kind}:${t.value}`} className={`${b.tag} ${unconfirmed ? b.tagUnconfirmed : ""}`}>
-                        <span className={b.tagKind}>{t.kind.replace(/_/g, " ")}</span>
-                        {t.value}
-                        {unconfirmed ? <UnverifiedTag /> : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
+              <BriefTags tags={c.worthDiscussing.tags} />
               {c.worthDiscussing.workSteps.length ? (
                 <>
                   <h3 className={b.subhead}>Work steps</h3>

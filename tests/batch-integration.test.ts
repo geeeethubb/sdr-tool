@@ -19,12 +19,13 @@ import { awaitBatchIdle, launchBatch, resumeBatch } from "../src/lib/batch/runne
 import { batchView, workspaceView } from "../src/lib/batch/views";
 import { orgIdentity } from "../src/lib/repo";
 import type { RunView } from "../src/lib/api-types";
+import { readText } from "./helpers/sourceText";
 
 const researchDir = path.join(__dirname, "..", "src", "lib", "research");
 const stubs = fs
   .readdirSync(researchDir)
   .filter((f) => f.endsWith(".ts"))
-  .filter((f) => fs.readFileSync(path.join(researchDir, f), "utf8").trimStart().startsWith("/** STUB"));
+  .filter((f) => readText(path.join(researchDir, f)).trimStart().startsWith("/** STUB"));
 if (stubs.length) console.warn(`[batch-integration] skipped: research modules still stubs: ${stubs.join(", ")}`);
 const ready = stubs.length === 0;
 

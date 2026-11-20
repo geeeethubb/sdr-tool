@@ -31,7 +31,9 @@ import {
   sourceTooltip,
   whatHappensField,
 } from "@/components/research/matchFields";
+import { UNVERIFIED } from "@/lib/client/vocabulary";
 import { tsxRenderer } from "./workflow-render-tsx";
+import { readText } from "./helpers/sourceText";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -407,9 +409,16 @@ describe("ResultRow markup", () => {
     expect(html).toMatch(/title="“Visit our Alameda facility at 2100 Clement Ave &lt;script&gt;/);
   });
 
-  it("marks an address without evidence unverified and leaves missing fields as ?", () => {
-    const t = text(render(result({ addressClaim: null, whatHappens: null, askFor: null, openingQuestion: null })));
-    expect(t).toContain("2100 Clement Ave, Alameda, CA ? (unverified)");
+  // Decision 10 / V10: a real value without evidence stays plain and amber "Unverified" follows it; the visible "?" is
+  // only for a blank field ("What happens there ?").
+  it("marks an address without evidence with amber Unverified words and leaves missing fields as ?", () => {
+    const html = render(result({ addressClaim: null, whatHappens: null, askFor: null, openingQuestion: null }));
+    const t = text(html);
+    expect(t).toContain(`2100 Clement Ave, Alameda, CA ${UNVERIFIED}`);
+    expect(html).toMatch(new RegExp(`2100 Clement Ave, Alameda, CA</span>\\s*(?:<!-- -->)?\\s*<span class="uncertain"[^>]*><svg[^]*?</svg><span>${UNVERIFIED}</span></span>`));
+    expect(t).not.toMatch(/Clement Ave, Alameda, CA \?/);
+    expect(t).not.toContain("(unverified)");
+    expect(html).not.toMatch(/aria-hidden="true"> ?\?</);
     expect(t).toContain("What happens there ?");
     // Without a route type or an ask-for the routing line is absent (UI-RESEARCH, decision 6); never a bare "Ask for".
     expect(t).not.toMatch(/Ask for/);
@@ -589,7 +598,7 @@ describe("no Brave wording left in the UI", () => {
 
   it("has no Brave provider strings", () => {
     expect(files.length).toBeGreaterThan(20);
-    const hits = files.filter((f) => /brave/i.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(ROOT, f));
+    const hits = files.filter((f) => /brave/i.test(readText(f))).map((f) => path.relative(ROOT, f));
     expect(hits).toEqual([]);
   });
 });

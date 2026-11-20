@@ -63,12 +63,16 @@
     border-left: 0;
     border-top: 1px solid var(--divider);
   }
+  /*
+   * Phone: each figure is a label | number row on the same two equal tracks, so every number starts at the same x
+   * whatever the length of its label or sub-line (a long sub-line wraps inside the number column). Never wrap or
+   * space-between on content width: that put the four numbers in four places.
+   */
   .figure {
-    flex-direction: row;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: baseline;
-    justify-content: space-between;
-    gap: 2px 12px;
+    gap: 2px var(--space-md);
   }
   .figureNum {
     font-size: 1.625rem;

@@ -14,6 +14,7 @@ import { FIND_PLANTS, RESEARCH_A_COMPANY, START_NEW_RESEARCH, researchIntroText 
 import { api, useApi } from "@/lib/client/api";
 import { ErrorNotice, Pill, Spinner } from "@/components/ui";
 import { ICON, ICON_LG } from "@/components/ui/icons";
+import { focusFirstField } from "@/components/ui/hashTarget";
 import { batchActive, batchProgress, batchTerritoryName, buildRows, primaryAction, sharedProvenance, withRun, type ResearchRow, type RowContext } from "./batchRows";
 import { BatchTable } from "./BatchTable";
 import { liveResearchState, setupLine } from "./liveResearch";
@@ -26,13 +27,7 @@ const TOOL_IDS = ["find-similar", "research-company"] as const;
 
 /** Scroll a research tool into view and focus its first field. False when the tool is not on the page. */
 export function focusTool(id: string): boolean {
-  if (typeof document === "undefined") return false;
-  const el = document.getElementById(id);
-  if (!el) return false;
-  el.scrollIntoView({ block: "start", behavior: "auto" });
-  const first = el.querySelector<HTMLElement>("input:not([type=hidden]):not([disabled]), select, textarea");
-  first?.focus({ preventScroll: true });
-  return true;
+  return focusFirstField(id);
 }
 
 /**
@@ -123,6 +118,8 @@ export function ResearchHome() {
 
   // B10: /research#find-similar and #research-company land on the tool with its first field focused — once the
   // workspace has loaded (so the reference section above no longer moves the page), and on every later hash change.
+  // A same-page soft navigation to /research?edit=… or ?reference=… fires no hashchange; DiscoverTool follows those
+  // through the router's search params and focuses its own form.
   const landed = useRef(false);
   const settled = !ws.loading;
   useEffect(() => {

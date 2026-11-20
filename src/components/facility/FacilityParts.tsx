@@ -14,6 +14,7 @@ import { basisLabel } from "@/components/research/labels";
 import { briefHref, searchHref } from "@/components/research/batchRows";
 import { cellText } from "@/components/settings/importResolutions";
 import { firstSentence, fmtDateTimeWithYear, splitMatchReasons } from "./facilityModel";
+import { NotConfirmedLine } from "./NotConfirmedLine";
 import f from "./facility.module.css";
 
 const OUTCOME_LABEL = Object.fromEntries(CALL_OUTCOMES.map((o) => [o.value, o.label])) as Record<string, string>;
@@ -174,15 +175,8 @@ export function MatchSummary({ m, addsOnly }: { m: MatchReasonView; addsOnly?: b
           </Uncertain>
         </p>
       ) : null}
-      {m.unconfirmed.length ? (
-        <div className={f.qChips} role="group" aria-label="Unconfirmed">
-          {m.unconfirmed.map((u) => (
-            <span key={u} className={f.qChip}>
-              {/\?\s*$/.test(u) ? u : `${u} ?`}
-            </span>
-          ))}
-        </div>
-      ) : null}
+      {/* One amber "Not confirmed: …" line in its named group, as on the match row, the brief and Calls (V10). */}
+      <NotConfirmedLine items={m.unconfirmed} className={f.unconfirmedLine} field="unconfirmed" />
     </div>
   );
 }
@@ -368,8 +362,9 @@ export function CrmBlock({ crm }: { crm: FacilityDetailData["crm"] }) {
         {crm.owner ? <span className="small">Owner: {crm.owner}</span> : null}
       </div>
       {crm.rows.length ? (
-        <details style={{ marginTop: 8 }}>
-          <summary className="small strong">
+        <details className={f.subDisc}>
+          <summary>
+            <ChevronRight size={ICON} aria-hidden className={f.chevron} />
             {crm.rows.length} imported row{crm.rows.length === 1 ? "" : "s"} · Rep use only
           </summary>
           {crm.rows.map((row) => (

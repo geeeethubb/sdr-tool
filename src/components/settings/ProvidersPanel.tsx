@@ -60,8 +60,9 @@ export function ProvidersList({ status }: { status: ProviderStatus }) {
       <ul className={`grid-list ${s.providers}`}>
         {providerRows(status).map((r) => (
           <li key={r.key} className={`grid-row ${s.provider}`} data-provider={r.key}>
-            <span className={s.providerName}>{r.name}</span>
-            <span className={s.providerValue}>{r.value}</span>
+            {/* The spaces keep the parts apart as text (copy, a block fallback); a grid row does not render them. */}
+            <span className={s.providerName}>{r.name}</span>{" "}
+            <span className={s.providerValue}>{r.value}</span>{" "}
             <span className={s.providerState}>
               <StatePill row={r} />
             </span>

@@ -17,6 +17,7 @@ import { WORKFLOW_STEPS } from "@/components/workflow/steps";
 import { firstStep, type ResearchState } from "@/components/workflow/researchState";
 import { HOW_TO_EVALUATE } from "@/lib/client/vocabulary";
 import { GUIDE_CHAPTER_IDS, GUIDE_SUBSECTIONS, isChapterId, matchRoute } from "@/components/workflow/guideNav";
+import { readText as read } from "./helpers/sourceText";
 
 const ROOT = path.resolve(__dirname, "..");
 const SRC = path.join(ROOT, "src");
@@ -35,11 +36,6 @@ function resolveImport(from: string, spec: string): string | null {
     if (/\.(ts|tsx)$/.test(cand) && fs.existsSync(cand) && fs.statSync(cand).isFile()) return cand;
   }
   return null;
-}
-
-/** Source text with Unix line endings (the checkout may use CRLF). */
-function read(f: string): string {
-  return fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
 }
 
 const graphCache = new Map<string, { files: string[]; text: string }>();
@@ -116,7 +112,7 @@ describe("operating guide chapters", () => {
   });
 
   it("marks every example as saved records or sample data; sample data never names a real company from the saved records", () => {
-    const corpus = JSON.parse(fs.readFileSync(path.join(SRC, "lib", "saved", "corpus.json"), "utf8")) as { organizations: { name: string }[] };
+    const corpus = JSON.parse(read(path.join(SRC, "lib", "saved", "corpus.json"))) as { organizations: { name: string }[] };
     const real = corpus.organizations.map((o) => o.name);
     expect(real).toContain("World Pantry");
     for (const ch of GUIDE_CHAPTERS) {
@@ -404,7 +400,7 @@ describe("internal links", () => {
       "src/components/calls/FacilityBriefPanel.tsx": "call-and-log",
     } as const;
     for (const [file, chapter] of Object.entries(files)) {
-      const text = fs.readFileSync(path.join(ROOT, file), "utf8");
+      const text = read(file);
       const calls = [...text.matchAll(/guideHref\("([\w-]+)",\s*([^)]+)\)/g)];
       expect(calls.length, file).toBeGreaterThan(0);
       for (const m of calls) {
@@ -414,14 +410,14 @@ describe("internal links", () => {
       expect(calls.map((m) => m[1])).toContain(chapter);
     }
     // The calls panel gets the queue URL with the selected facility from the workbench.
-    expect(fs.readFileSync(path.join(ROOT, "src/components/calls/CallWorkbench.tsx"), "utf8")).toMatch(/helpFrom=\{hrefFor\(selected\.facilityId\)\}/);
+    expect(read("src/components/calls/CallWorkbench.tsx")).toMatch(/helpFrom=\{hrefFor\(selected\.facilityId\)\}/);
   });
 
   it("the help links' visible labels are the ones the guide names", () => {
-    expect(fs.readFileSync(path.join(ROOT, "src/components/research/BriefView.tsx"), "utf8")).toContain("How to read this brief");
-    expect(fs.readFileSync(path.join(ROOT, "src/components/research/SavedSearchView.tsx"), "utf8")).toContain("{HOW_TO_EVALUATE}");
+    expect(read("src/components/research/BriefView.tsx")).toContain("How to read this brief");
+    expect(read("src/components/research/SavedSearchView.tsx")).toContain("{HOW_TO_EVALUATE}");
     expect(HOW_TO_EVALUATE).toBe("How to evaluate matches");
-    expect(fs.readFileSync(path.join(ROOT, "src/components/calls/FacilityBriefPanel.tsx"), "utf8")).toContain("How to log a call");
+    expect(read("src/components/calls/FacilityBriefPanel.tsx")).toContain("How to log a call");
   });
 });
 

@@ -7,7 +7,7 @@
  * through with their reason. Retire / Restore go through PATCH /api/routes/[id]; a confirmed-disconnected number
  * cannot be restored silently.
  */
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { ChevronRight, LoaderCircle, Mail, Pencil, Phone, RotateCcw, UserPlus, Globe } from "lucide-react";
 import type { ContactView, EvidenceView, FacilityDetail as FacilityDetailData, RouteView, UpdateRouteRequest } from "@/lib/api-types";
 import { ROUTE_BASIS_LABEL, ROUTE_DETAILS, ROUTE_TYPE_HELP, ROUTE_TYPE_LABEL, fmtDateWithYear } from "@/lib/client/vocabulary";
@@ -27,7 +27,7 @@ import {
   routeLabelToShow,
   routesFor,
 } from "./contactModel";
-import { contactNameActions, contactNameLabel, routeBasis, routeDatesText, routeReclassifiedText } from "./facilityModel";
+import { ROUTE_DETAILS_CLOSED, contactNameActions, contactNameLabel, routeBasis, routeDatesText, routeDetailsReducer, routeReclassifiedText } from "./facilityModel";
 import { DecisionButton } from "./ReviewBanner";
 import f from "./facility.module.css";
 
@@ -35,21 +35,43 @@ type RetireReason = NonNullable<UpdateRouteRequest["reason"]>;
 
 function RouteRow({ route, forContact, onChanged, evidence }: { route: RouteView; forContact: boolean; onChanged: () => void; evidence: readonly EvidenceView[] }) {
   const uid = useId();
-  const [confirming, setConfirming] = useState<"retire" | "restore" | null>(null);
+  // Route details is open/closed by the rep alone (onToggle mirrors it); the confirmation never opens or closes it, so
+  // Cancel or a saved change cannot snap it shut. Focus then returns inside it (routeDetailsReducer).
+  const [details, dispatch] = useReducer(routeDetailsReducer, ROUTE_DETAILS_CLOSED);
+  const confirming = details.confirming;
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
   const [reason, setReason] = useState<RetireReason>(forContact ? "wrong_person" : "manual");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const retired = route.status === "retired";
+
+  useEffect(() => {
+    if (!details.focus || busy) return;
+    // The control named by the last step (routeDetailsReducer); the disclosure's own summary when it is not there.
+    const target =
+      details.focus === "confirm"
+        ? confirmRef.current?.querySelector<HTMLElement>("select, button:not([disabled])")
+        : details.focus === "submit"
+          ? confirmRef.current?.querySelector<HTMLElement>("button[data-confirm-submit]:not([disabled])")
+          : details.focus === "action"
+            ? actionsRef.current?.querySelector<HTMLElement>("button:not([disabled])")
+            : null;
+    (target ?? detailsRef.current?.querySelector<HTMLElement>("summary"))?.focus();
+    dispatch({ type: "focused" });
+  }, [details.focus, busy]);
 
   const patch = async (body: UpdateRouteRequest) => {
     setBusy(true);
     setError(null);
     try {
       await api<RouteView>(`/api/routes/${encodeURIComponent(route.id)}`, { method: "PATCH", json: body });
-      setConfirming(null);
+      dispatch({ type: "saved" });
       onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      dispatch({ type: "failed" });
     } finally {
       setBusy(false);
     }
@@ -103,8 +125,9 @@ function RouteRow({ route, forContact, onChanged, evidence }: { route: RouteView
       <div className={f.routeActions}>
         <ProvenanceBadge provenance={route.provenance} />
       </div>
-      {/* Route details (B20): the full citation, a re-typed route's history, what the type means and the corrections. */}
-      <details className={f.routeDetails} open={confirming ? true : undefined}>
+      {/* Route details (B20): the full citation, a re-typed route's history, what the type means and the corrections.
+          A disclosure (chevron drawn in CSS), not a link. */}
+      <details className={f.routeDetails} open={details.open} onToggle={(e) => dispatch({ type: "toggle", open: e.currentTarget.open })} data-field="route-details" ref={detailsRef}>
         <summary>{ROUTE_DETAILS}</summary>
         <div className={f.routeDetailsBody}>
           {dates ? (
@@ -122,12 +145,12 @@ function RouteRow({ route, forContact, onChanged, evidence }: { route: RouteView
           {reclassified ? <p className={f.reclassified}>{reclassified}</p> : null}
           <p className={f.hint}>{ROUTE_TYPE_HELP[route.routeType]}</p>
           {!confirming ? (
-            <div className={f.routeDetailActions}>
+            <div className={f.routeDetailActions} ref={actionsRef}>
               {retired && canRestore(route) ? (
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => (restoreAffectsEveryone(route) ? setConfirming("restore") : void patch({ status: "active" }))}
+                  onClick={() => (restoreAffectsEveryone(route) ? dispatch({ type: "confirm", kind: "restore" }) : void patch({ status: "active" }))}
                   disabled={busy}
                 >
                   {busy ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : <RotateCcw size={ICON} aria-hidden />}
@@ -135,26 +158,26 @@ function RouteRow({ route, forContact, onChanged, evidence }: { route: RouteView
                 </button>
               ) : null}
               {!retired ? (
-                <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirming("retire")}>
+                <button type="button" className="btn btn-sm btn-danger" onClick={() => dispatch({ type: "confirm", kind: "retire" })}>
                   Retire
                 </button>
               ) : null}
             </div>
           ) : null}
           {confirming === "restore" && retired ? (
-            <div className={f.retireBox}>
+            <div className={f.retireBox} ref={confirmRef}>
               <span className="small">Restores {route.phone?.display ?? "this number"} for every contact.</span>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => void patch({ status: "active" })} disabled={busy}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void patch({ status: "active" })} disabled={busy} data-confirm-submit="">
                 {busy ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
                 Restore number
               </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirming(null)} disabled={busy}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => dispatch({ type: "cancel" })} disabled={busy}>
                 Cancel
               </button>
             </div>
           ) : null}
           {confirming === "retire" && !retired ? (
-            <div className={f.retireBox}>
+            <div className={f.retireBox} ref={confirmRef}>
               <div className="field">
                 <label htmlFor={`${uid}-reason`}>Why</label>
                 <select id={`${uid}-reason`} className="select" value={reason} onChange={(e) => setReason(e.target.value as RetireReason)}>
@@ -163,11 +186,11 @@ function RouteRow({ route, forContact, onChanged, evidence }: { route: RouteView
                   <option value="manual">Other</option>
                 </select>
               </div>
-              <button type="button" className="btn btn-danger btn-sm" onClick={() => void patch({ status: "retired", reason })} disabled={busy}>
+              <button type="button" className="btn btn-danger btn-sm" onClick={() => void patch({ status: "retired", reason })} disabled={busy} data-confirm-submit="">
                 {busy ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
                 Retire route
               </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirming(null)} disabled={busy}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => dispatch({ type: "cancel" })} disabled={busy}>
                 Cancel
               </button>
             </div>

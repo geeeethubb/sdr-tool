@@ -100,8 +100,16 @@
   border-radius: 4px;
 }
 @media (max-width: 720px) {
-  .provider {
+  /*
+   * The global .grid-list turns its rows into plain blocks at <=720 (globals.css), which would run the name, value
+   * and status together as one line of text. A provider row stays a small grid of its own instead: the name on its
+   * line, the value with its status at the right, then the detail. `ul.providers > li.provider` (0,2,2) outranks the
+   * global `.grid-list > .grid-row` (0,2,0) whichever stylesheet loads first.
+   */
+  ul.providers > li.provider {
+    display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-md);
   }
   .providerName,
   .providerDetail {

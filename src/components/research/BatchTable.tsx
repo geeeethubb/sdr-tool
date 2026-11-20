@@ -11,6 +11,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { LoaderCircle, RotateCcw } from "lucide-react";
 import { MATCHES_COLUMN } from "@/lib/client/vocabulary";
+import { InlineDisclosure } from "@/components/ui";
 import { ICON } from "@/components/ui/icons";
 import type { CellState, ResearchRow } from "./batchRows";
 import { StateIcon } from "./StateIcon";
@@ -115,10 +116,9 @@ export function StateCell({
         INLINE_REASON.has(cell.icon) ? (
           <p className={s.reason}>{cell.reason}</p>
         ) : (
-          <details className={s.why}>
-            <summary>Why</summary>
+          <InlineDisclosure summary="Why" className={s.why}>
             <p className={s.reason}>{cell.reason}</p>
-          </details>
+          </InlineDisclosure>
         )
       ) : null}
       {!failed ? retryButton(true) : null}

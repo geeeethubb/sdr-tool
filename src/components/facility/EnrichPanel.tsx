@@ -6,7 +6,7 @@
  */
 import Link from "next/link";
 import { useId, useState, type FormEvent } from "react";
-import { KeyRound, LoaderCircle, Mail, Phone, UserSearch } from "lucide-react";
+import { ChevronRight, KeyRound, LoaderCircle, Mail, Phone, UserSearch } from "lucide-react";
 import type {
   EnrichPersonResponse,
   PeopleCandidate,
@@ -202,11 +202,17 @@ export function EnrichPanel({ facilityId, onEnriched }: { facilityId: string; on
       ) : null}
 
       {sentQuery ? (
-        <details style={{ marginTop: 10 }}>
-          <summary className="small faint">Sent to Apollo</summary>
-          <pre className="small mono" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: "6px 0 0" }}>
-            {JSON.stringify(sentQuery, null, 2)}
-          </pre>
+        // A disclosure with its chevron (B12), as the record's other sub-disclosures: never a bare grey label.
+        <details className={f.subDisc} data-field="sent-to-apollo">
+          <summary>
+            <ChevronRight size={ICON} aria-hidden className={f.chevron} />
+            Sent to Apollo
+          </summary>
+          <div className={f.subDiscBody}>
+            <pre className="small mono" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 }}>
+              {JSON.stringify(sentQuery, null, 2)}
+            </pre>
+          </div>
         </details>
       ) : null}
     </div>

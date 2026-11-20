@@ -31,6 +31,7 @@ import { identityQuestion } from "@/lib/talktrack";
 import { tsxRenderer } from "./workflow-render-tsx";
 import { BAYLINE, DIRECTORY, card, result } from "./ui-research-matches-fixtures";
 import { matchReason } from "./ui-brief-render-fixtures";
+import { readText } from "./helpers/sourceText";
 
 const ROOT = path.resolve(__dirname, "..");
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
@@ -113,10 +114,10 @@ describe("P7: one vocabulary for record labels", () => {
   it("no component keeps its own copy of these maps", () => {
     const files = ["src/components/facility/FacilityDetail.tsx", "src/components/facility/FacilityParts.tsx", "src/components/facility/ReviewBanner.tsx", "src/components/facility/facilityModel.ts"];
     for (const f of files) {
-      const src = fs.readFileSync(path.join(ROOT, f), "utf8");
+      const src = readText(f);
       expect(src, f).not.toMatch(/const (LEAD_LABEL|METHOD_LABEL|REF_KIND_LABEL|RELATION_LABEL|DECISION_WORD)\b/);
     }
-    const members = fs.readFileSync(path.join(ROOT, "src/components/campaigns/CampaignMembers.tsx"), "utf8");
+    const members = readText("src/components/campaigns/CampaignMembers.tsx");
     expect(members).not.toMatch(/>(Meeting booked|Disqualified)</);
   });
 });
@@ -174,7 +175,7 @@ describe("P9: no numeric lead score in the rendered UI", () => {
     const dirs = ["src/components/research", "src/components/facility", "src/components/campaigns"];
     for (const d of dirs) {
       for (const name of fs.readdirSync(path.join(ROOT, d)).filter((n) => n.endsWith(".tsx"))) {
-        const src = fs.readFileSync(path.join(ROOT, d, name), "utf8");
+        const src = readText(path.join(ROOT, d, name));
         expect(src, `${d}/${name}`).not.toMatch(/\{[^}]*\b(?:score|routeScore|confidence)\b[^}]*\}/i);
       }
     }

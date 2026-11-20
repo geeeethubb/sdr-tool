@@ -257,7 +257,9 @@ describe("call screen route line: the date says its kind", () => {
   });
 
   it("the site clock says whose clock it is on screen: Site time, never a bare time beside the person", () => {
-    const t = text(renderBrief({}));
+    // A company line may ring elsewhere: only the site's clock is known (the site's own switchboard reads "Local time"
+    // beside its number, as on the facility page: tests/ui-calls-pilot-review.test.ts).
+    const t = text(renderBrief({ route: { ...queueItem().route!, routeType: "company_line" } }));
     expect(t).toMatch(/Site time \d{1,2}:\d{2}\s?[AP]M [A-Z]{2,4}/);
     expect(t).not.toMatch(/Local time \d/);
   });

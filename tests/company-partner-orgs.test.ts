@@ -366,8 +366,9 @@ describe("saved World Pantry brief keeps network-wide claims company-wide", () =
     const c = await executeCompanyResearch(db, WP_DEF.input as CompanyResearchInput, ctxFor(db, r2, null, null));
     expect(c.sufficientForDiscovery).toBe(true);
     const steps = getBriefView(db, c.briefId!)!.content.worthDiscussing.workSteps;
+    // The source is named by its publisher, as the "Publisher · year" attribution beside the line names it (finding 15).
     expect(steps.find((w) => /^Open-case picking/.test(w.text))).toMatchObject({
-      text: "Open-case picking? — stated company-wide (worldpantry.com); not confirmed at this site",
+      text: "Open-case picking? — stated company-wide (World Pantry); not confirmed at this site",
       status: "hypothesis",
     });
     // The teapigs FAQ's "no mixed cases" rule covers all three ship points: not a published Newark step.
@@ -376,7 +377,7 @@ describe("saved World Pantry brief keeps network-wide claims company-wide", () =
     const r5 = createRun(db, { kind: "discovery", label: WP_DISCOVERY.label, input: WP_DISCOVERY.input });
     const d = await executeDiscovery(db, { ...(WP_DISCOVERY.input as DiscoveryInput), referenceBriefId: c.briefId! }, ctxFor(db, r5, null, null));
     const facts = d.criteria!.derivedFrom.facts;
-    expect(facts).toContain("Work step: open-case picking (published, company-wide, worldpantry.com)");
+    expect(facts).toContain("Work step: open-case picking (published, company-wide, World Pantry)");
     expect(facts.every((f) => f.includes("company-wide"))).toBe(true);
   });
 });

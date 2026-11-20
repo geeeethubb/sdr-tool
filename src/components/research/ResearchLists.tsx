@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 import type { BriefSummary, SavedSearchSummary } from "@/lib/api-types";
 import type { Provenance } from "@/lib/types";
 import { PROVENANCE_LABEL, QUERY_LABEL, TERRITORY_LABEL, editedFromLabel, fmtDateWithYear } from "@/lib/client/vocabulary";
-import { ErrorNotice, Spinner } from "@/components/ui";
+import { ErrorNotice, InlineDisclosure, Spinner } from "@/components/ui";
 import { briefHref, searchHref } from "./batchRows";
 import { briefStatusLabel, briefTitle, displayQueryText, isDemoSearch, placeOf, searchStatusLabel } from "./labels";
 import { matchCountsText } from "./matchFields";
@@ -58,10 +58,9 @@ function SearchRow({ sr, searchConfigured }: { sr: SavedSearchSummary; searchCon
         <span className={s.rowState}>{sr.status !== "succeeded" ? <StatusPill status={searchStatusLabel(sr.status, searchConfigured)} /> : null}</span>
       </div>
       {query ? (
-        <details className={s.queryDisclosure}>
-          <summary>{QUERY_LABEL}</summary>
+        <InlineDisclosure summary={QUERY_LABEL} className={s.queryDisclosure}>
           <p className={s.queryText}>{query}</p>
-        </details>
+        </InlineDisclosure>
       ) : null}
     </li>
   );

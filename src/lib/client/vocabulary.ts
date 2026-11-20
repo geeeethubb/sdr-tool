@@ -41,6 +41,13 @@ export const PROVENANCE_LABEL: Record<Provenance, string> = {
   fixture: "Fixture (test data)",
 };
 
+/**
+ * A value no source supports, said once in amber words right after the value (decision 10, V10): an unverified claim
+ * on a match row, a hypothesis on the brief, the facility record and Calls. Never a bare grey "?" after a value — the
+ * visible "?" is only for a blank value inside a fact table ("Street address not found ?").
+ */
+export const UNVERIFIED = "Unverified";
+
 /** What the evidence supports. Historical carries its year: "Historical (2022)". */
 export function scopeLabel(scope: EvidenceScope, year?: number | null): string {
   switch (scope) {
@@ -51,7 +58,7 @@ export function scopeLabel(scope: EvidenceScope, year?: number | null): string {
     case "historical":
       return year ? `Historical (${year})` : "Historical";
     case "unverified":
-      return "Unverified";
+      return UNVERIFIED;
   }
 }
 
@@ -362,6 +369,8 @@ export const SOURCES_NEEDING_NAME_NOTE = "Pages that list several businesses, or
 export const PACKING_UNCONFIRMED = "Packing method unconfirmed";
 export const VERIFY_IDENTITY = "Verify facility identity";
 export const TYPE_UNCONFIRMED = "Type unconfirmed";
+/** The brief's Ownership operator on an unverified site: the company researched, not a confirmed operator of it. */
+export const OPERATOR_UNCONFIRMED = "Operator of this site unconfirmed";
 export const CONTACT_REFERENCE = "Contact the reference company";
 export const REFERENCE_SITE = "Reference site";
 export const LOCAL_MATCHES = "Local matches";
@@ -741,6 +750,8 @@ export function inCampaignLabel(name: string): string {
   return `In ${name}`;
 }
 export const NOT_CONFIRMED = "Not confirmed";
+/** Accessible name of the group holding the amber "Not confirmed: …" line, the same on every screen (V10). */
+export const UNCONFIRMED_GROUP = "Unconfirmed";
 export const OPENING_QUESTION = "Opening question";
 export const OPEN_FACILITY_RECORD = "Open facility record";
 

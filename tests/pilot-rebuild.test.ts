@@ -20,6 +20,7 @@ import { getSavedCorpusIndex, SAVED_CORPUS_HASH_KEY } from "@/lib/saved/load";
 import { getSetting, setSetting } from "@/lib/repo";
 import { CREDIBILITY_RULES_VERSION, RULES_VERSION_SETTING, revalidateWorkspace } from "@/lib/review/revalidate";
 import { acceptedFacilityTags } from "@/lib/review/content";
+import { buildCallPrep } from "@/lib/calls/prep";
 import { unsupportedPresuppositions } from "@/lib/questions";
 import { resetProviderCache } from "@/lib/research/providers";
 import type { BriefContent } from "@/lib/types";
@@ -181,11 +182,16 @@ describe("rules v3 rebuild of previously saved scripts (BC5)", () => {
     expect(db.prepare(`SELECT * FROM campaign_members ORDER BY id`).all()).toEqual(s.membersBefore);
     expect(db.prepare(`SELECT * FROM review_decisions ORDER BY id`).all()).toEqual(s.decisionsBefore);
 
-    // The stored next action is the routing instruction with the kind of date, without the number.
+    // The stored next action is the routing instruction with the kind of date, without the number. Who to ask for is
+    // the call prep's (the queue's rule): this site has a brief, so its first target role, the same as Calls shows
+    // (pilot review finding 14; the record's role-only contact no longer overrides it in the stored text).
+    const prep = buildCallPrep(db, fire, { now: new Date("2026-11-20T18:00:00.000Z") })!;
+    expect(prep.askFor).toEqual({ text: "the packaging manager", kind: "role" });
     const next = db.prepare(`SELECT next_action FROM search_results WHERE facility_id = ?`).all(fire) as { next_action: string }[];
     expect(next.length).toBeGreaterThan(0);
     for (const n of next) {
-      expect(n.next_action).toMatch(/^Company line · Ask for the Alameda Point bakery, then the production or packing manager · /);
+      expect(n.next_action).toMatch(/^Company line · Ask for the Alameda Point bakery, then the packaging manager · /);
+      expect(n.next_action.startsWith(`${prep.routingInstruction} · `)).toBe(true);
       expect(n.next_action).not.toMatch(/\(\d{3}\)|\d{3}-\d{4}/);
     }
 

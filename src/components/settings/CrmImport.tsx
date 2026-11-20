@@ -11,7 +11,7 @@ import type { ImportCommitResult, ImportPreview, ProviderStatus } from "@/lib/ap
 import { api, useApi } from "@/lib/client/api";
 import { hostingOf, importErrorText, importLeadText, importSizeError } from "@/lib/hosting";
 import { plural } from "@/lib/client/format";
-import { ErrorNotice, Pill } from "@/components/ui";
+import { ErrorNotice, InlineDisclosure, Pill } from "@/components/ui";
 import {
   CSV_TABS,
   buildResolutions,
@@ -97,8 +97,7 @@ function PreviewTabs({ preview }: { preview: ImportPreview }) {
               </div>
             ) : null}
             {t.sample.length && sampleCols.length ? (
-              <details style={{ marginTop: 6 }}>
-                <summary className="small strong muted">Sample rows</summary>
+              <InlineDisclosure summary="Sample rows" style={{ marginTop: 6 }}>
                 <div className={s.sampleWrap}>
                   <table className={s.sample}>
                     <thead>
@@ -123,7 +122,7 @@ function PreviewTabs({ preview }: { preview: ImportPreview }) {
                     </tbody>
                   </table>
                 </div>
-              </details>
+              </InlineDisclosure>
             ) : null}
           </div>
         );
@@ -320,16 +319,20 @@ export function CrmImport() {
           })}
 
           {counts.matched ? (
-            <details className={s.matchGroup}>
-              <summary className="small strong muted">
-                Matched rows <span className="tnum">({counts.matched})</span>
-              </summary>
+            <InlineDisclosure
+              className={s.matchGroup}
+              summary={
+                <>
+                  Matched rows <span className="tnum">({counts.matched})</span>
+                </>
+              }
+            >
               {matches
                 .filter((m) => m.status === "matched")
                 .map((m) => (
                   <MatchRow key={m.importRowId} m={m} choice={choices[m.importRowId] ?? null} onChoose={(c) => setChoices((p) => ({ ...p, [m.importRowId]: c }))} />
                 ))}
-            </details>
+            </InlineDisclosure>
           ) : null}
 
           <div className="inline" style={{ marginTop: 16 }}>

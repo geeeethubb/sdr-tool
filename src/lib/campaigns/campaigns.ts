@@ -393,9 +393,10 @@ function heldInSearch(db: DB, searchId: string | null, ids: string[]): Set<strin
  * What adding these facilities would do, read-only (decision 3). The preview and the commit both call it, so the
  * preview's counts are the commit's counts:
  *   - exact repeats in the request count once; unknown ids are listed in `unknown` and never counted;
- *   - a linked (same-site) record maps to its canonical facility (unless that record is itself already a member), and
- *     a second record of a site already in the request is "duplicate_in_request";
- *   - a facility already an active member is "already_member"; a facility held for review (or linked) is "held";
+ *   - a linked (same-site) record maps to its canonical facility, and a second record of a site already in the request
+ *     is "duplicate_in_request";
+ *   - a site with any of its records an active member is "already_member" (membership is per site, so a site is never
+ *     added twice); a facility held for review (or linked) is "held";
  *   - everything else is added. Notes report, never block (the product rules are unchanged): outside the territory or
  *     unverified, a reference company's own site, do-not-contact, a Formic customer, no callable number, held in the
  *     source search.
@@ -409,25 +410,24 @@ export function planAdd(db: DB, campaignId: string | null, facilityIds: readonly
   const unknown = requested.filter((id) => !known.has(id));
   const ids = requested.filter((id) => known.has(id));
 
-  const members = campaignId
-    ? new Map(
-        (db.prepare(`SELECT facility_id, status FROM campaign_members WHERE campaign_id = ?`).all(campaignId) as { facility_id: string; status: string }[]).map((r) => [
-          r.facility_id,
-          r.status,
-        ]),
+  // Membership is per site, with the same canonicalisation the counts use (decision 2): an active member that is a
+  // record linked to another as the same site makes that whole site already present, so a site is never added twice
+  // (whichever of its records is the member, and whichever is requested).
+  const activeMemberIds = campaignId
+    ? (db.prepare(`SELECT facility_id FROM campaign_members WHERE campaign_id = ? AND status = 'active'`).all(campaignId) as { facility_id: string }[]).map(
+        (r) => r.facility_id,
       )
-    : new Map<string, string>();
+    : [];
+  const memberCanon = canonicalOf(db, activeMemberIds);
+  const memberSites = new Set(activeMemberIds.map((id) => memberCanon.get(id) ?? id));
   const canonical = canonicalOf(db, ids);
   const mapped: AddPlan["mapped"] = [];
   const target = new Map<string, string>();
   for (const fid of ids) {
-    const to = canonical.get(fid);
-    // A linked record already in the campaign stays itself (it is already present); otherwise it maps to its site.
-    if (!to || to === fid || members.get(fid) === "active") target.set(fid, fid);
-    else {
-      target.set(fid, to);
-      mapped.push({ fromFacilityId: fid, toFacilityId: to });
-    }
+    // Every requested record stands for its site: a linked record maps to its canonical facility.
+    const to = canonical.get(fid) ?? fid;
+    target.set(fid, to);
+    if (to !== fid) mapped.push({ fromFacilityId: fid, toFacilityId: to });
   }
   const targets = [...new Set(target.values())];
   const rows = targets.length
@@ -468,7 +468,8 @@ export function planAdd(db: DB, campaignId: string | null, facilityIds: readonly
       continue;
     }
     planned.add(to);
-    if (members.get(to) === "active") {
+    if (memberSites.has(to)) {
+      // The site id (what the call queue lists), even when the member row is one of its linked records.
       alreadyPresentFacilityIds.push(to);
       facilities.push({ ...base, outcome: "already_member", reason: null, notes: [] });
       continue;

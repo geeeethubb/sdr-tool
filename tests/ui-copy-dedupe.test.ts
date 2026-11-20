@@ -4,16 +4,13 @@
  * query and operator subline, the facility reach card and route rows, the selection cell, and "?" cues.
  */
 import { describe, expect, it } from "vitest";
-import fs from "node:fs";
-import path from "node:path";
 import type { BriefView, RouteView, SearchResultView } from "@/lib/api-types";
 import type { BriefContent } from "@/lib/types";
 import { normalizeBriefContent, showAskLine, showSiteTypeRow } from "@/components/research/briefContent";
 import { displayQueryText, introductionNote, isToInvestigate } from "@/components/research/labels";
 import { phoneKindToShow, routeLabelToShow } from "@/components/facility/contactModel";
 import { tsxRenderer } from "./workflow-render-tsx";
-
-const ROOT = path.resolve(__dirname, "..");
+import { readText } from "./helpers/sourceText";
 
 const QUESTION = "Who owns the handoff from packaged crackers to shipping cases?";
 
@@ -245,11 +242,25 @@ describe("BriefBody markup", () => {
     expect(html).toMatch(/class="pill pill-warn"[^>]*>(?:(?!<\/span>).)*To investigate/s);
   });
 
-  // Shared vocabulary: an unconfirmed value is announced as "(unverified)" on every screen.
+  // Shared vocabulary (decision 10, V10): the visible "?" is only for a BLANK fact-table value ("Street address not
+  // found", "No site record yet"), announced as "(unverified)"; a real value is never followed by a "?".
   it("names unverified tags in text screen readers announce (no aria-label on a generic span)", () => {
     expect(html).not.toMatch(/<span[^>]*aria-label="(unconfirmed|unverified|unknown)"/);
     expect(html).toContain('<span aria-hidden="true">?</span><span class="sr-only"> (unverified)</span>');
     expect(html).toContain('<span class="sr-only">unknown</span>');
+  });
+
+  it("puts the visible '?' only after a blank fact-table value", () => {
+    const marks = [...html.matchAll(/<span aria-hidden="true">\?<\/span><span class="sr-only"> \(unverified\)<\/span>/g)];
+    expect(marks.length).toBeGreaterThan(0);
+    for (const m of marks) {
+      const before = html
+        .slice(Math.max(0, m.index! - 160), m.index)
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      expect(before).toMatch(/(Street address not found|No site record yet)$/);
+    }
   });
 });
 
@@ -326,8 +337,19 @@ describe("ResultRow markup", () => {
 
   it("gives the not-confirmed items a role so their label is announced (inside the Details panel)", () => {
     const html = render(result);
-    expect(html).toMatch(/role="group" aria-label="Not confirmed"/);
-    expect(html.indexOf('aria-label="Not confirmed"')).toBeGreaterThan(html.indexOf('data-field="details"'));
+    // The same named "Unconfirmed" group as the facility page, the brief and Calls (V10), holding one amber line.
+    expect(html).toMatch(/role="group" aria-label="Unconfirmed" data-field="unconfirmed"><span class="uncertain">/);
+    expect(html.indexOf('aria-label="Unconfirmed"')).toBeGreaterThan(html.indexOf('data-field="details"'));
+  });
+
+  // Decision 10 / V10: an address with no evidence keeps its text, then the shared amber "Unverified" (the words a
+  // hypothesis carries on the brief, the facility record and Calls), never a grey "? (unverified)".
+  it("follows an unverified address with amber Unverified words, not a '?'", () => {
+    const html = render(result);
+    const addr = html.slice(html.indexOf('data-field="address"'), html.indexOf('data-field="what-happens"'));
+    expect(addr).toMatch(/1 Main St, Alameda, CA<\/span>\s*(?:<!-- -->)?\s*<span class="uncertain"><svg[^]*?<\/svg><span>Unverified<\/span><\/span>/);
+    expect(addr).not.toContain('aria-hidden="true"> ?');
+    expect(addr).not.toContain("(unverified)");
   });
 });
 
@@ -366,13 +388,13 @@ describe("phone layout", () => {
   // Deliberate change (wave 2 P6): the add result is a persistent note, not a toast over the bar, so the old toast
   // offset rule was moot and is removed. What matters is that the bar reserves its own height.
   it("the sticky selection bar reserves its own height, so it never covers the last row or the focused control", () => {
-    const css = fs.readFileSync(path.join(ROOT, "src/components/research/research.module.css"), "utf8");
+    const css = readText("src/components/research/research.module.css");
     // The bar sticks to the bottom, in flow after the lists (it takes its own space at the end of the results).
     expect(css).toMatch(/\.selectionBar \{[^}]*position: sticky;[^}]*bottom: 0;/);
     // A row scrolled into view (keyboard focus, "Show them", a restored row) stops above the bar.
     expect(css).toMatch(/\.resultRow \{[^}]*scroll-margin-bottom: calc\(var\(--selbar-h, 0px\) \+ \d+px\);/);
     // The page publishes the bar height as --selbar-h and as the root scroll padding, and clears both when it goes.
-    const view = fs.readFileSync(path.join(ROOT, "src/components/research/SavedSearchView.tsx"), "utf8");
+    const view = readText("src/components/research/SavedSearchView.tsx");
     expect(view).toMatch(/setProperty\("--selbar-h", `\$\{h\}px`\)/);
     expect(view).toMatch(/setProperty\("scroll-padding-bottom", `\$\{h \+ \d+\}px`\)/);
     expect(view).toContain('removeProperty("--selbar-h")');

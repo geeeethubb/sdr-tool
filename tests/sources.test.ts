@@ -221,6 +221,163 @@ describe("claimAttribution", () => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Pilot review fix 15: the publisher is the site part of the title, never the page part */
+/* ------------------------------------------------------------------ */
+
+describe("publisherOf: the site part of a page title, judged against the host", () => {
+  const pub = (title: string | null, url: string, domain: string | null = null) => publisherOf({ title, domain, url });
+
+  it('"Page — Site" names the site, not the page', () => {
+    expect(pub("Our Factory — Cocoa Test Works", "https://cocoatest.example/pages/our-factory", "cocoatest.example")).toBe("Cocoa Test Works");
+    expect(pub("Taproom Adventureland — Estuary Test Beer Co.", "https://www.estuarytestbeer.example/taproom")).toBe("Estuary Test Beer Co.");
+  });
+
+  it('"Page - Site" and "Page | Site" name the site too', () => {
+    expect(pub("Our Story - Peerless Test Coffee", "https://www.peerlesstestcoffee.example/our-story/")).toBe("Peerless Test Coffee");
+    expect(pub("Contact Courage - Courage Test Production, LLC", "https://couragetestproduction.example/contact-us/")).toBe("Courage Test Production, LLC");
+    expect(pub("Production Capabilities - Courage Test Production, LLC", "https://couragetestproduction.example/production/")).toBe("Courage Test Production, LLC");
+    expect(pub("Wholesale Ordering and Shipping FAQs – teatest.example", "https://teatest.example/pages/faqs")).toBe("teatest.example");
+  });
+
+  it('"Site — page" titles keep the site, whichever side it is on', () => {
+    expect(pub("Harbor Test Breads — contact", "https://www.harbortestbread.example/contact")).toBe("Harbor Test Breads");
+    expect(pub("Mariposa — documented webstore partner", "https://mariposa.example/pages/guarantee")).toBe("Mariposa");
+  });
+
+  it("one publisher name for one city's records, whatever the document title", () => {
+    const url = "https://testville.records.example/LegislationDetail.aspx?ID=1";
+    expect(pub("City of Testville — File #2022-0001 (Harbor Test Breads loan)", url)).toBe("City of Testville");
+    expect(pub("Business Development Financial Assistance Agreement — City of Testville / Harbor Test Breads (Exhibit 1)", url)).toBe("City of Testville");
+  });
+
+  it("the board packet still reads as its packet, the company being its subject", () => {
+    expect(pub("Test State GOED board packet — Granite Test Crackers, Inc. (tax abatement, expansion)", "https://goed.ts.gov/uploads/packet.pdf")).toBe("Test State GOED board packet");
+    expect(pub("Test State board packet — Granite Test Crackers, Inc.", "https://goed.test.gov/packet.pdf")).toBe("Test State board packet");
+  });
+
+  it("neither side names the host: B6 keeps the segment before the dash, never the domain", () => {
+    expect(pub("Testville Planning Commission — Acme Test Foods expansion", "https://records.example/agenda/12")).toBe("Testville Planning Commission");
+    expect(pub("Harbor Test Bakery — Artisan bread in Oakland", "https://hb-oakland.example/")).toBe("Harbor Test Bakery");
+  });
+
+  it("no host to check: a page label is still never the publisher; else the B6 segment before the dash", () => {
+    expect(pub("Our Factory — Cocoa Test Works", "")).toBe("Cocoa Test Works");
+    expect(pub("Example State board packet — Example Crackers Inc", "")).toBe("Example State board packet");
+  });
+
+  it('the attribution reads "Publisher · year" with the site, never the page name', () => {
+    const factory = src("https://cocoatest.example/pages/our-factory", { title: "Our Factory — Cocoa Test Works", domain: "cocoatest.example", publishedAt: "2021-09-30" });
+    const taproom = src("https://www.estuarytestbeer.example/alameda", { title: "Taproom Adventureland — Estuary Test Beer Co.", domain: "estuarytestbeer.example" });
+    const fit = row(factory, "Chocolate and confectionery are made here.");
+    const address = row(taproom, "Visit our taproom at 1 Test Way.");
+    const idx = sourceIndex([fit, address]);
+    expect(claimAttribution([fit.id], idx)?.text).toBe("Cocoa Test Works · 2021");
+    expect(claimAttribution([address.id], idx)?.text).toBe(`Estuary Test Beer Co. · ${UNDATED}`);
+  });
+
+  it("an \"Our Factory\" title on its own reads as a page of the domain", () => {
+    const idx = sourceIndex([row(src("https://cocoatest.example/our-factory", { title: "Our Factory", domain: "cocoatest.example" }), "We make chocolate.")]);
+    expect(idx.sources[0].displayTitle).toBe("Our Factory page · cocoatest.example");
+    expect(idx.sources[0].publisher).toBe("cocoatest.example");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Pilot review fix 15, round 2: B6 holds whatever the host; the host only overrides it when it plainly says so */
+/* ------------------------------------------------------------------ */
+
+describe("publisherOf: the B6 board-packet rule does not depend on the host sharing a word with the packet", () => {
+  const pub = (title: string | null, url: string, domain: string | null = null) => publisherOf({ title, domain, url });
+
+  it('"X board packet — Company" gives "X board packet" on a host none of whose labels is in X', () => {
+    // goed.nv.gov: the only site label is "goed", which none of these packet names contains.
+    expect(pub("Test State board packet — Granite Test Crackers, Inc.", "https://goed.nv.gov/uploads/packet.pdf")).toBe("Test State board packet");
+    expect(pub("State of Testland board packet — Granite Test Crackers, Inc.", "https://goed.nv.gov/uploads/packet.pdf")).toBe("State of Testland board packet");
+    expect(pub("Board packet — Granite Test Crackers", "https://econdev.agency.gov/p.pdf")).toBe("Board packet");
+    expect(publisherOf({ title: "Test State board packet — Granite Test Crackers, Inc.", domain: "goed.nv.gov", url: "https://goed.nv.gov/p.pdf" })).toBe("Test State board packet");
+  });
+
+  it("a subject whose name starts with the host label does not displace the packet", () => {
+    expect(pub("Test State GOED board packet — GOED Test Partner Inc", "https://goed.nv.gov/p.pdf")).toBe("Test State GOED board packet");
+  });
+
+  it("hyphenated and city-of hosts are read: a page-first title still gives the site", () => {
+    expect(pub("Testville Planning Commission — Acme Test Foods expansion", "https://testville-ca.gov/agenda")).toBe("Testville Planning Commission");
+    expect(pub("Agenda — Testville Planning Commission", "https://testville-ca.gov/agenda")).toBe("Testville Planning Commission");
+    expect(pub("City of Testville — Agenda", "https://cityoftestville.gov/agenda")).toBe("City of Testville");
+    expect(pub("Agenda — City of Testville", "https://cityoftestville.gov/agenda")).toBe("City of Testville");
+  });
+
+  it("the host's own name beats a segment that only starts with it; corporate suffixes are ignored", () => {
+    expect(pub("Acme Test Foods Hayward — Acme Test Foods Inc", "https://acmetestfoods.example/hayward")).toBe("Acme Test Foods Inc");
+  });
+
+  it("a section subdomain (investors., support., press.) never becomes the publisher", () => {
+    expect(pub("Investors — Acme Test Co.", "https://investors.acmetest.example/")).toBe("Acme Test Co.");
+    expect(pub("Support — Acme Test Co.", "https://support.acmetest.example/")).toBe("Acme Test Co.");
+    expect(pub("Press — Acme Test Co.", "https://press.acmetest.example/")).toBe("Acme Test Co.");
+  });
+
+  it('a page label after " | " gives the side before it', () => {
+    expect(pub("Harbor Test Roasters | Our story", "https://harbortestroasters.example/story")).toBe("Harbor Test Roasters");
+  });
+
+  it("the read path: the board packet's claim reads \"X board packet · year\" on a host that shares no word with it", () => {
+    const packet = src("https://goed.nv.gov/uploads/packet.pdf", { title: "Test State board packet — Granite Test Crackers, Inc. (tax abatement)", publishedAt: "2025-08-01" });
+    const claim = row(packet, "The company will expand its plant.");
+    expect(claimAttribution([claim.id], sourceIndex([claim]))?.text).toBe("Test State board packet · 2025");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Pilot review fix 15, round 3: a score tie on the company's own domain gives the site of "Page — Site" */
+/* ------------------------------------------------------------------ */
+
+describe("publisherOf: a tie between the page and the site side", () => {
+  const pub = (title: string | null, url: string, domain: string | null = null) => publisherOf({ title, domain, url });
+
+  it('"<Page label> — <Company name>" on the company\'s own domain gives the company, though both start with its name', () => {
+    expect(pub("Acme Factory Tours — Acme Chocolate", "https://acme.com/tours")).toBe("Acme Chocolate");
+    expect(pub("Acme Foods Wholesale — Acme Foods & Tea", "https://www.acmefoods.com/wholesale")).toBe("Acme Foods & Tea");
+    expect(pub("Acme Factory Tours — Acme Chocolate", "", "acme.com")).toBe("Acme Chocolate");
+    // Both sides are the host's name: still the later one.
+    expect(pub("Acme — Acme Foods", "https://acmefoods.com/")).toBe("Acme Foods");
+    // A section subdomain or a country domain is still the company's own.
+    expect(pub("Acme Factory Tours — Acme Chocolate", "https://investors.acme.com/tours")).toBe("Acme Chocolate");
+    expect(pub("Acme Factory Tours — Acme Chocolate", "https://acme.co.uk/tours")).toBe("Acme Chocolate");
+    // The same tie with " | " already gave the later side.
+    expect(pub("Acme Factory Tours | Acme Chocolate", "https://acme.com/tours")).toBe("Acme Chocolate");
+  });
+
+  it("a site side that comes first, or names the host more plainly, is unchanged", () => {
+    expect(pub("Acme Foods — Wholesale", "https://acmefoods.com/wholesale")).toBe("Acme Foods");
+    expect(pub("Acme Foods — Acme Foods Factory Tours", "https://acmefoods.com/tours")).toBe("Acme Foods");
+    expect(pub("Acme Foods Factory Tours — Acme Foods", "https://acmefoods.com/tours")).toBe("Acme Foods");
+  });
+
+  it("a tie off the company's own domain keeps the B6 segment: an agency, a city or a platform publishes about the company", () => {
+    // The packet's host is an agency subdomain; "Example" is only its parent domain.
+    expect(pub("Example State board packet — Example Crackers Inc", "https://goed.example.gov/p.pdf")).toBe("Example State board packet");
+    // A government domain is never a company's own, even when the company carries the city's name.
+    expect(pub("Springfield Planning Commission agenda — Springfield Breads Inc", "https://cityofspringfield.gov/agenda")).toBe("Springfield Planning Commission agenda");
+    expect(pub("Springfield Planning Commission agenda — Springfield Breads Inc", "https://springfield-il.gov/agenda")).toBe("Springfield Planning Commission agenda");
+    expect(pub("Springfield Planning Commission agenda — Springfield Breads Inc", "https://springfield.gov.uk/agenda")).toBe("Springfield Planning Commission agenda");
+    // A city's records on a hosting platform.
+    expect(pub("Springfield Planning Board agenda — Springfield Breads Inc", "https://springfield.legistar.com/x")).toBe("Springfield Planning Board agenda");
+  });
+
+  it("a tie on one shared word keeps the B6 segment", () => {
+    expect(pub("Board packet of Acme — Report on Acme", "https://acme.com/p.pdf")).toBe("Board packet of Acme");
+  });
+
+  it('the attribution reads "<site> · year" for a tied title', () => {
+    const tours = src("https://acme.com/tours", { title: "Acme Factory Tours — Acme Chocolate", domain: "acme.com", publishedAt: "2021-09-30" });
+    const claim = row(tours, "Every bar is wrapped by hand.");
+    expect(claimAttribution([claim.id], sourceIndex([claim]))?.text).toBe("Acme Chocolate · 2021");
+  });
+});
+
+/* ------------------------------------------------------------------ */
 /* UI-BRIEF (wave 1, UB5/UB6): retrievals, repeated excerpts, generic titles */
 /* ------------------------------------------------------------------ */
 

@@ -3,8 +3,9 @@
  * Everything here is deterministic and works on stored or extracted text only.
  */
 import type { EvidenceStatus, FacilityType, Provenance } from "../types";
-import { normalizeDomain, normalizeOrgName, squish, truncate } from "../util/text";
+import { normalizeDomain, normalizeOrgName, squish } from "../util/text";
 import { fmtDateWithYear } from "../client/vocabulary";
+import { publisherOf } from "../client/sources";
 
 export const STATUS_RANK: Record<EvidenceStatus, number> = {
   hypothesis: 0,
@@ -132,7 +133,7 @@ export function domainIs(domain: string | null | undefined, base: string | null 
   return d === b || d.endsWith(`.${b}`);
 }
 
-/** Does the domain look like the organization's own (e.g. courageproduction.com for "Courage Production")? */
+/** Does the domain look like the organization's own (e.g. acmefoods.com for "Acme Foods")? */
 export function domainMatchesName(domain: string | null | undefined, name: string): boolean {
   if (!domain) return false;
   const compact = normalizeOrgName(name).replace(/ /g, "");
@@ -152,7 +153,7 @@ export function mentionsNormalized(normText: string, normName: string): boolean 
   const n = normName.trim();
   if (n.length < 3) return false;
   if (normText.includes(` ${n} `)) return true;
-  // "WorldPantry" / "WorldPantry.com" name "World Pantry": compare a multi-word name to a single run-together token.
+  // "AcmePantry" / "AcmePantry.com" name "Acme Pantry": compare a multi-word name to a single run-together token.
   const compact = n.replace(/ /g, "");
   return n.includes(" ") && compact.length >= 8 && normText.includes(` ${compact} `);
 }
@@ -163,13 +164,15 @@ export function namesMentioned(text: string, names: string[]): string[] {
   return uniqCI(names.filter((n) => mentionsNormalized(hay, normalizeOrgName(n))));
 }
 
-/** Short source label: first segment of the title ("Nevada GOED board packet"), else the domain. */
-export function sourceShortName(title: string | null | undefined, domain: string | null | undefined): string {
-  if (title) {
-    const seg = (squish(title).split(/\s+[|–—]\s+|\s+-\s+/)[0] ?? "").replace(/\s*\((?:fixture|saved)[^)]*\)\s*$/i, "").trim();
-    if (seg.length >= 3 && (seg.length <= 40 || !domain)) return truncate(seg, 48);
-  }
-  return domain ?? "source";
+/**
+ * Short source label in brief text ("Wrapping (Acme Chocolate, documented in 2021)"): the publisher exactly as the
+ * "Publisher · year" claim attribution beside it names the same source (publisherOf, decision 9), so the two never
+ * disagree: the site part of a "Page — Site" title ("Our Factory — Acme Chocolate" → "Acme Chocolate"), the B6
+ * segment ("Example State board packet — Acme Foods" → "Example State board packet"), else the domain. Pass the
+ * source's url too when its domain may be missing. "source" when there is nothing to name.
+ */
+export function sourceShortName(title: string | null | undefined, domain: string | null | undefined, url?: string | null): string {
+  return publisherOf({ title: title ?? null, domain: domain ?? null, url: url ?? "" }) || "source";
 }
 
 /** Title segments split on " | " / " - " / " — " / " : " (2–80 characters each). */
@@ -186,14 +189,14 @@ export function titleSegments(title: string | null | undefined): string[] {
 const GENERIC_PAGE_TITLE =
   /^(home( ?page)?|welcome|contact( us)?|about( us)?|our (story|factory|company|team|products?)|locations?|visit( us)?|faqs?|shop|products?|careers)$/i;
 
-/** Hosting platforms whose own name sits in every page title ("Peerless Coffee - Yelp"): never the business. */
+/** Hosting platforms whose own name sits in every page title ("Harbor Coffee - Yelp"): never the business. */
 const PLATFORM_DOMAIN_LABEL =
   /^(yelp|linkedin|facebook|instagram|twitter|x|youtube|wikipedia|mapquest|yellowpages|bbb|manta|zoominfo|crunchbase|glassdoor|indeed|google|tripadvisor|foursquare|nextdoor|bizapedia|opencorporates|dnb|bloomberg)$/;
 
 /**
- * Business name from a page title: the segment the page's own domain names ("Contact Us – McLaughlin Coffee
- * Roasting Company" on mclaughlincoffee.com), else the first segment that is not a generic page label
- * ("Our Factory — TCHO Chocolate"), else the domain label.
+ * Business name from a page title: the segment the page's own domain names ("Contact Us – Harbor Coffee
+ * Roasting Company" on harborcoffee.com), else the first segment that is not a generic page label
+ * ("Our Factory — Acme Chocolate"), else the domain label.
  */
 export function businessNameFromTitle(title: string | null | undefined, domain: string | null | undefined): string | null {
   const segs = titleSegments(title);
@@ -228,7 +231,7 @@ export const PROVENANCE_WORD: Record<Provenance, string> = {
   apollo: "Apollo (unverified)",
 };
 
-/** Full one-line address ("9480 N Virginia St., Reno, NV 89506"), or null without a street line. */
+/** Full one-line address ("100 Example Way, Springfield, IL 62701"), or null without a street line. */
 export function fullAddress(f: { address_line: string | null; city: string | null; state: string | null; zip: string | null }): string | null {
   if (!f.address_line) return null;
   const tail = [f.state, f.zip].filter(Boolean).join(" ");

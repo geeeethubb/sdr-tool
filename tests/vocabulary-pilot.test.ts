@@ -4,8 +4,7 @@
  * article heuristic (lead answer G2); and no territory, rep or seed-company literal anywhere in the file (rule 4).
  */
 import { describe, expect, it } from "vitest";
-import fs from "node:fs";
-import path from "node:path";
+import { readText } from "./helpers/sourceText";
 import {
   ADD_PLAN_NOTE_LABEL,
   ASK_FIRST,
@@ -211,7 +210,7 @@ describe("shared labels and constants", () => {
   });
 
   it("each wave-1 owner has one empty marked block, in order, at the end of the file", () => {
-    const src = fs.readFileSync(path.resolve(__dirname, "../src/lib/client/vocabulary.ts"), "utf8");
+    const src = readText("src/lib/client/vocabulary.ts");
     const owners = ["BE-CONTENT", "BE-PLUMBING", "UI-RESEARCH", "UI-BRIEF", "UI-CALLS"];
     let last = -1;
     for (const o of owners) {
@@ -226,7 +225,7 @@ describe("shared labels and constants", () => {
 
 describe("rule 4: no territory, rep or seed-company literal in the vocabulary", () => {
   it("scans every line, comments included", () => {
-    const src = fs.readFileSync(path.resolve(__dirname, "../src/lib/client/vocabulary.ts"), "utf8");
+    const src = readText("src/lib/client/vocabulary.ts");
     for (const lit of ["East Bay", "Nick", "Mary's", "World Pantry", "True Story", "Firebrand", "TCHO"]) {
       expect(src.includes(lit), lit).toBe(false);
     }

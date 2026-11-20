@@ -48,11 +48,18 @@ export function roleText(role: string | null | undefined): string {
     .join(" ");
 }
 
-/** Named contact → { "<Name>, <Title>", "contact" }; else { "the " + roleText(role), "role" } ("whoever oversees packing" with no role). */
+/**
+ * Named contact → { "<Name>, <Title>", "contact" }; else { "the " + roleText(role), "role" } ("whoever oversees packing"
+ * with no role). A title drops a parenthetical research note the same way a role does ("Wholesale contact (first name
+ * only on site)" → "Wholesale contact"); the name is kept as stored.
+ */
 export function askForPhrase(a: { contactName?: string | null; contactTitle?: string | null; role?: string | null }): AskFor {
   const name = a.contactName?.replace(/\s+/g, " ").trim();
   if (name) {
-    const title = a.contactTitle?.replace(/\s+/g, " ").trim();
+    const title = a.contactTitle
+      ?.replace(/\s*\([^)]*\)/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
     return { text: title ? `${name}, ${title}` : name, kind: "contact" };
   }
   const role = a.role?.trim();

@@ -17,7 +17,7 @@ import { openDb, type DB } from "@/lib/db";
 import { addEvidence, setFacilityTag, upsertContact, upsertFacility, upsertOrganization, upsertPhone, upsertRoute, upsertSource } from "@/lib/repo";
 import type { BriefContent, CompanyResearchInput, EvidenceStatus, FacilityType, TagKind } from "@/lib/types";
 import { buildTalkTrack, identityQuestion } from "@/lib/talktrack";
-import { buildBrief, handlingQuestion, siteStepQuestion, unconfirmedHandlingQuestion } from "@/lib/research/brief";
+import { buildBrief, handlingQuestion, siteStepQuestion, unconfirmedHandlingQuestion, volumeQuestion } from "@/lib/research/brief";
 import { unsupportedPresuppositions } from "@/lib/questions";
 import { acceptedFacilityTags, heldSiteQuestion, rebuildBriefs, revalidateContactsAndRoutes, revalidateEvidence } from "@/lib/review/content";
 import { resetProviderCache } from "@/lib/research/providers";
@@ -133,7 +133,12 @@ describe("buildTalkTrack — site verification first (U1 §2.8)", () => {
   });
 
   it("grammatical questions for work steps and pack formats", () => {
-    expect(handlingQuestion({ kind: "pack_format", value: "sealed retail packs" })).toBe("How do sealed retail packs get filled and into cases today — by hand or on a machine?");
+    // A confirmed pack format alone: no unconfirmed case step (pilot review finding 13). "…and into cases" only when
+    // the guard finds case packing or shipping cases confirmed.
+    expect(handlingQuestion({ kind: "pack_format", value: "sealed retail packs" })).toBe("How do sealed retail packs get filled today — by hand or on a machine?");
+    expect(handlingQuestion({ kind: "pack_format", value: "sealed retail packs" }, ["sealed retail packs", "case packing"])).toBe(
+      "How do sealed retail packs get filled and into cases today — by hand or on a machine?",
+    );
     expect(handlingQuestion({ kind: "work_step", value: "case packing" })).toBe("Is case packing done by hand today?");
     expect(siteStepQuestion({ kind: "pack_format", value: "bags" })).toBe("Are products packed in bags at this site?");
     expect(siteStepQuestion({ kind: "work_step", value: "bagging" })).toBe("Is bagging done at this site?");
@@ -422,6 +427,154 @@ describe("buildBrief — questions name only confirmed steps (docs/pilot/IMPLEME
     expect(c.worthDiscussing.openQuestions).toContain("How many cases go out on a typical production day?");
     expect(c.talkTrack.question).toBe("Once the crackers are packed, how do they get into shipping cases?");
     expect(c.talkTrack.unconfirmedNote).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Pilot review finding 13: a confirmed related format never stands in for an unconfirmed case step             */
+/* ------------------------------------------------------------------ */
+
+describe("buildBrief — open questions pass the presupposition guard when only a related pack format is confirmed", () => {
+  /** Every open question against what the site confirms (acceptedFacilityTags), as the QA7 invariant checks it. */
+  function expectGuarded(db: DB, fac: string, c: BriefContent): string[] {
+    const confirmed = acceptedFacilityTags(db, fac).map((t) => t.value);
+    for (const q of c.worthDiscussing.openQuestions) expect(unsupportedPresuppositions(q, confirmed), q).toEqual([]);
+    return confirmed;
+  }
+
+  it("confirmed folding cartons: no 'into cases' handling question and no 'cases' volume question", () => {
+    const db = tmpDb();
+    const p = plant(db, "carton-crackers", {
+      city: "Reno",
+      street: "2 Carton Way",
+      tags: [
+        ["product", "crackers", "published", "Our Reno plant bakes crackers."],
+        ["pack_format", "cartons", "published", "Crackers are packed in folding cartons at the Reno plant."],
+      ],
+    });
+    revalidateEvidence(db, { now: new Date(NOW) });
+    const c = buildBrief(db, { orgId: p.org, facilityId: p.fac, input: input("Carton Crackers"), provenance: "live" }).content;
+    expect(expectGuarded(db, p.fac, c)).toContain("cartons");
+    expect(c.worthDiscussing.openQuestions[0]).toBe("How do cartons get filled today — by hand or on a machine?");
+    expect(c.worthDiscussing.openQuestions).toContain("How much finished product goes out on a typical production day?");
+    expect(c.worthDiscussing.openQuestions.join(" ")).not.toMatch(/\bcases\b/);
+  });
+
+  it("confirmed sealed retail packs at a deli plant: the handling question names only the confirmed format", () => {
+    const db = tmpDb();
+    const p = plant(db, "harbor-deli", {
+      city: "Fairfield",
+      street: "3 Deli Way",
+      tags: [["pack_format", "sealed retail packs", "published", "Deli meats leave the Fairfield plant in vacuum packed retail packs."]],
+    });
+    revalidateEvidence(db, { now: new Date(NOW) });
+    const c = buildBrief(db, { orgId: p.org, facilityId: p.fac, input: input("Harbor Deli"), provenance: "live" }).content;
+    expect(expectGuarded(db, p.fac, c)).toContain("sealed retail packs");
+    expect(c.worthDiscussing.openQuestions[0]).toBe("How do sealed retail packs get filled today — by hand or on a machine?");
+    expect(c.worthDiscussing.openQuestions.join(" ")).not.toMatch(/\bcases\b/);
+  });
+
+  it("confirmed cartoning: the flow line names cartons, never shipping cases", () => {
+    const db = tmpDb();
+    const p = plant(db, "carton-cookies", {
+      city: "Reno",
+      street: "4 Carton Way",
+      tags: [
+        ["product", "cookies", "published", "Our Reno plant bakes cookies."],
+        ["work_step", "cartoning", "published", "Cookies run through a cartoner at the end of the line."],
+      ],
+    });
+    revalidateEvidence(db, { now: new Date(NOW) });
+    const c = buildBrief(db, { orgId: p.org, facilityId: p.fac, input: input("Carton Cookies"), provenance: "live" }).content;
+    expect(expectGuarded(db, p.fac, c)).toContain("cartoning");
+    expect(c.worthDiscussing.openQuestions[0]).toBe("Is cartoning done by hand today?");
+    expect(c.worthDiscussing.openQuestions).toContain("How much finished product goes out on a typical production day?");
+    expect(c.worthDiscussing.workSteps.map((w) => w.text)).toContain("Cookies → cartons");
+    expect(c.worthDiscussing.workSteps.map((w) => w.text).join(" ")).not.toMatch(/shipping cases/);
+  });
+
+  /**
+   * Stricter than the guard's yes/no allowance: a "…done by hand today?" question presupposes the step happens here,
+   * so every step it names must be confirmed. Prefixing "How " turns off the one-unconfirmed-term yes/no exemption.
+   */
+  function expectHandlingConfirmed(c: BriefContent, confirmed: string[]): void {
+    for (const q of c.worthDiscussing.openQuestions.filter((x) => /by hand today\?$/.test(x))) {
+      expect(unsupportedPresuppositions(`How ${q}`, confirmed), q).toEqual([]);
+    }
+  }
+
+  it("confirmed open-case (piece) picking at a fulfillment center never stands in for an unconfirmed case-packing step", () => {
+    const db = tmpDb();
+    const p = plant(db, "piece-pick-snacks", {
+      city: "Newark",
+      street: "5 Pick Way",
+      type: "fulfillment_center",
+      tags: [
+        ["product", "snacks", "published", "Our Newark center ships snacks."],
+        ["work_step", "open-case picking", "published", "Our Newark center offers piece picking for snacks."],
+      ],
+    });
+    revalidateEvidence(db, { now: new Date(NOW) });
+    const c = buildBrief(db, { orgId: p.org, facilityId: p.fac, input: input("Piece Pick Snacks"), provenance: "live" }).content;
+    const confirmed = expectGuarded(db, p.fac, c);
+    expect(confirmed).toEqual(expect.arrayContaining(["snacks", "open-case picking"]));
+    expectHandlingConfirmed(c, confirmed);
+    expect(c.worthDiscussing.openQuestions.join(" ")).not.toMatch(/case packing|\bcases\b/);
+    expect(c.worthDiscussing.openQuestions).toContain("Is packing for snacks done by hand today?");
+    // No flow line into a picking "container" ("Snacks → open-case picking" / "→ shipping cases").
+    expect(c.worthDiscussing.workSteps.map((w) => w.text).join(" ")).not.toMatch(/→/);
+  });
+
+  it("confirmed open-case picking at a plant: no 'Is case packing done by hand today?' and no flow line", () => {
+    const db = tmpDb();
+    const p = plant(db, "piece-pick-plant", {
+      city: "Newark",
+      street: "6 Pick Way",
+      tags: [
+        ["product", "crackers", "published", "Our Newark plant bakes crackers."],
+        ["work_step", "open-case picking", "published", "Our Newark plant offers piece picking."],
+      ],
+    });
+    revalidateEvidence(db, { now: new Date(NOW) });
+    const c = buildBrief(db, { orgId: p.org, facilityId: p.fac, input: input("Piece Pick Plant"), provenance: "live" }).content;
+    const confirmed = expectGuarded(db, p.fac, c);
+    expect(confirmed).toEqual(expect.arrayContaining(["crackers", "open-case picking"]));
+    expectHandlingConfirmed(c, confirmed);
+    expect(c.worthDiscussing.openQuestions).not.toContain("Is case packing done by hand today?");
+    expect(c.worthDiscussing.openQuestions.join(" ")).not.toMatch(/case packing|\bcases\b/);
+    expect(c.worthDiscussing.openQuestions).toContain("Is packing for crackers done by hand today?");
+    expect(c.worthDiscussing.openQuestions).toContain("How much finished product goes out on a typical production day?");
+    expect(c.worthDiscussing.workSteps.map((w) => w.text).join(" ")).not.toMatch(/→/);
+  });
+
+  it("positive control: confirmed shipping cases + crackers still ask about case packing by hand and show the flow line", () => {
+    const db = tmpDb();
+    const p = plant(db, "case-crackers", {
+      city: "Reno",
+      street: "7 Case Way",
+      tags: [
+        ["product", "crackers", "published", "Our Reno plant bakes crackers."],
+        ["pack_format", "shipping cases", "published", "Crackers leave the Reno plant in corrugated cases."],
+      ],
+    });
+    revalidateEvidence(db, { now: new Date(NOW) });
+    const c = buildBrief(db, { orgId: p.org, facilityId: p.fac, input: input("Case Crackers"), provenance: "live" }).content;
+    const confirmed = expectGuarded(db, p.fac, c);
+    expect(confirmed).toContain("shipping cases");
+    expectHandlingConfirmed(c, confirmed);
+    expect(c.worthDiscussing.openQuestions[0]).toBe("Is case packing done by hand today?");
+    expect(c.worthDiscussing.openQuestions).toContain("How many cases go out on a typical production day?");
+    expect(c.worthDiscussing.workSteps.map((w) => w.text)).toContain("Crackers → shipping cases");
+  });
+
+  it("volume question: cases or kits only when the guard finds them confirmed", () => {
+    expect(volumeQuestion(false, ["cartons"])).toBe("How much finished product goes out on a typical production day?");
+    expect(volumeQuestion(false, ["cartoning"])).toBe("How much finished product goes out on a typical production day?");
+    expect(volumeQuestion(false, ["case packing"])).toBe("How many cases go out on a typical production day?");
+    expect(volumeQuestion(false, ["shipping cases"])).toBe("How many cases go out on a typical production day?");
+    expect(volumeQuestion(true, ["kitting"])).toBe("How many orders or kits go out on a typical day?");
+    expect(volumeQuestion(true, ["variety packs"])).toBe("How many orders go out on a typical day?");
+    expect(volumeQuestion(true, [])).toBe("How many orders go out on a typical day?");
   });
 });
 

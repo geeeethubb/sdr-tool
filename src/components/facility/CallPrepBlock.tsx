@@ -10,7 +10,8 @@
  * under it → caveats in words → the opener callout (the one --ref-bg surface: reception line, "Once routed, ask:" and
  * the question on its own line, its packing caveat) or "Verify first" for an unresolved site (only the greeting and a
  * pointer when the page's identity banner already asks the question) → what the caller adds
- * (Confirm on the call, the Site line) → Scripts (follow-ups, voicemail) closed. The block itself is a white surface.
+ * (Confirm on the call, the Site line) → Scripts (follow-ups, voicemail) closed, behind a chevron disclosure. The block
+ * itself is a white surface.
  */
 import type { ReactNode } from "react";
 import { AlertTriangle, PhoneOff, ShieldBan } from "lucide-react";
@@ -161,8 +162,10 @@ export function CallPrepBlock({ prep, fact, children, now, headingLevel = 3, ver
 
       {children}
 
+      {/* A closed disclosure with the same cue as every other one: a chevron (drawn in CSS, as for .disclosure) that
+          turns when open (B12). The native <details>/<summary> pair exposes the expanded state to assistive tech. */}
       {prep.followUps.length || prep.voicemail ? (
-        <details className={c.scripts}>
+        <details className={c.scripts} data-field="scripts">
           <summary>{SCRIPTS}</summary>
           <div className={c.scriptsBody}>
             {prep.followUps.length ? (

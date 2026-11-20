@@ -264,7 +264,8 @@ describe("research history", () => {
     };
     const liveRow = text(item("ss_live"));
     expect(liveRow).toMatch(/^Harbor snack plants \(Fixture\) 2 eligible · 1 needs review Nov 18, 2026 Query Snack makers packing bags · from brief: crackers$/);
-    expect(item("ss_live")).toMatch(/<details[^>]*><summary>Query<\/summary>/);
+    // A disclosure with the shared chevron (InlineDisclosure), not a bare grey "Query" label (B12).
+    expect(item("ss_live")).toMatch(/<details class="disclosure-sm [^"]+"><summary><svg[^>]*lucide-chevron-right[^>]*>[\s\S]*?<\/svg>Query<\/summary>/);
     expect(item("ss_live")).not.toMatch(/<details[^>]*\sopen/);
     expect(liveRow).not.toContain("Live research");
     expect(item("ss_live")).not.toContain('class="pill');

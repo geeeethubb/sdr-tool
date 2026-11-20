@@ -10,6 +10,7 @@ import { excludedSummary, queueEmptyState } from "../src/components/calls/queue"
 import { callsStartModel, queueForScope, queueIsEntirelyEmpty } from "../src/components/calls/start";
 import { NOW, callsStartView, campaignSummary, followUp, queueItem, queueView, startSource } from "./ui-daily-workflow-fixtures";
 import { tsxRenderer } from "./workflow-render-tsx";
+import { readText } from "./helpers/sourceText";
 
 /** The attributes of the first <a> or <button> whose visible text is exactly `label` (any attribute order). */
 const control = (html: string, label: string): string | null => {
@@ -340,7 +341,7 @@ describe("populated Calls: the dial block groups number, route type and role (K3
   });
 
   it("outcome controls sit after the hairline gap, separate from the opener (K31)", () => {
-    const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/components/calls/calls.module.css"), "utf8") as string;
+    const css = readText("src/components/calls/calls.module.css");
     const actions = css.slice(css.indexOf("\n.actions {"), css.indexOf("}", css.indexOf("\n.actions {")));
     expect(actions).toContain("margin-top: calc(var(--space-task) - 14px)");
     expect(actions).toContain("border-top: 1px solid var(--divider)");
@@ -366,6 +367,8 @@ const saved = startSource({
   eligibleCount: 3,
   notInCampaignCount: 1,
   overlapCount: 1,
+  // fac_b is also in the live list (fac_a, fac_b): the 1 overlap.
+  facilityIds: ["fac_b", "fac_c", "fac_d"],
 });
 
 describe("Calls start: every state", () => {
@@ -397,6 +400,47 @@ describe("Calls start: every state", () => {
     const fresh = startSource({ searchId: "s2", name: "A very long stored search name that is never shortened by any heuristic", notInCampaignCount: 2 });
     const model = callsStartModel({ queue: queueView(), scopeId: null, campaigns: [], start: callsStartView({ sources: [inCampaign, fresh] }) })!;
     expect(model.primary).toMatchObject({ label: "Review 2 eligible in A very long stored search name that is never shortened by any heuristic" });
+  });
+
+  it("a list below the primary says how many of its facilities the lists above already counted, whatever the response order (pilot finding 1)", () => {
+    // Ranked first by the server but fully in a campaign; its overlap was charged to the list ranked below it.
+    const snack = startSource({ searchId: "s_snack", name: "Harbor snack & bakery plants", eligibleCount: 2, notInCampaignCount: 0, overlapCount: 0, facilityIds: ["fac_t", "fac_f"] });
+    const records = startSource({
+      searchId: "s_records",
+      name: "Saved harbor public records",
+      kind: "saved_records",
+      provenance: "saved",
+      executedAt: "2026-11-18T12:00:00.000Z",
+      eligibleCount: 5,
+      notInCampaignCount: 3,
+      overlapCount: 2,
+      facilityIds: ["fac_t", "fac_f", "fac_1", "fac_2", "fac_3"],
+    });
+    const model = callsStartModel({
+      queue: queueView(),
+      scopeId: "cY",
+      scopeName: "Empty campaign",
+      memberCount: 0,
+      campaigns: [],
+      start: callsStartView({ sources: [snack, records], distinctEligible: 5, state: "eligible_research" }),
+    })!;
+    expect(model.primary).toMatchObject({ label: "Review 5 eligible in Saved harbor public records" });
+    expect(model.primarySource).toMatchObject({ searchId: "s_records", overlapCount: 0 });
+    expect(model.otherSources.map((s) => [s.searchId, s.overlapCount])).toEqual([["s_snack", 2]]);
+    // The lines never add up to more than the distinct facilities.
+    const shown = [model.primarySource!, ...model.otherSources];
+    expect(shown.reduce((n, s) => n + s.eligibleCount - s.overlapCount, 0)).toBe(5);
+    const t = text(renderStart(model));
+    expect(t).toContain("Other saved lists Harbor snack & bakery plants · Live research · Nov 19, 2026 · 2 eligible · 2 also in the list above");
+    // When the server's first list is the primary (as on the baseline, before anything is in a campaign), the display
+    // order is the server's order and the counts are kept as sent.
+    const ordered = callsStartModel({
+      queue: queueView(),
+      scopeId: null,
+      campaigns: [],
+      start: callsStartView({ sources: [{ ...records, overlapCount: 0 }, { ...snack, overlapCount: 2 }], distinctEligible: 5, state: "eligible_research" }),
+    })!;
+    expect(ordered.otherSources.map((s) => [s.searchId, s.overlapCount])).toEqual([["s_snack", 2]]);
   });
 
   it("an empty campaign: Add facilities to <campaign>, same shortcut (K8)", () => {
@@ -517,7 +561,7 @@ describe("Calls start: every state", () => {
     const html = renderStart(model);
     expect(html).toContain('class="empty-page-actions"');
     expect(html).toMatch(/class="btn btn-primary"[^>]*data-action="calls-start-primary"/);
-    const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/components/calls/calls.module.css"), "utf8") as string;
+    const css = readText("src/components/calls/calls.module.css");
     const at = css.indexOf(".start :global(.empty-page-actions .btn)");
     expect(at).toBeGreaterThan(-1);
     const rule = css.slice(at, css.indexOf("}", at));

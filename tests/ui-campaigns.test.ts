@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
-import fs from "node:fs";
-import path from "node:path";
 import type { CampaignSummary } from "../src/lib/api-types";
 import { CAMPAIGN_NAME_MAX } from "../src/lib/types";
 import { addedMessage, cleanCampaignName, sortCampaigns } from "../src/components/campaigns/messages";
 import { fmtMinutes, metricsPath, pct } from "../src/components/calls/metricsFormat";
 import { tsxRenderer } from "./workflow-render-tsx";
+import { readText } from "./helpers/sourceText";
 
-const read = (rel: string) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
+const read = (rel: string) => readText(rel);
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
 function camp(over: Partial<CampaignSummary>): CampaignSummary {

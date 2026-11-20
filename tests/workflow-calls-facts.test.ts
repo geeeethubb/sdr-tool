@@ -10,8 +10,6 @@
  * Temp database only; never ./data.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import fs from "node:fs";
-import path from "node:path";
 import type { DB } from "@/lib/db";
 import { saveCall } from "@/lib/calls/save";
 import { computeQueue, startOrResumeBlock } from "@/lib/calls/queue";
@@ -21,8 +19,7 @@ import { NEEDS_NUMBER_LABEL } from "@/lib/client/vocabulary";
 import { chipCounts, groupQueue, outcomeLabel } from "@/components/calls/queue";
 import { CONTROLS, GUIDE_CHAPTERS, chapterControls, chapterTexts, guideText } from "@/components/workflow/guide";
 import { NOW, at, call, seedCampaign, seedFacility, tmpDb } from "./calls-fixtures";
-
-const ROOT = path.resolve(__dirname, "..");
+import { readText } from "./helpers/sourceText";
 
 let db: DB;
 let cleanup: () => void;
@@ -81,7 +78,7 @@ describe("chapter 6 · where a facility goes after Save & next", () => {
     const noAnswer = groups.done.find((i) => i.facilityId === f.noAnswer.facilityId)!;
     expect(`Logged · ${outcomeLabel(noAnswer.lastTouch!.outcome)}`).toBe("Logged · No answer");
     expect(quotes("call-and-log")).toContain("Logged · No answer");
-    expect(fs.readFileSync(path.join(ROOT, "src/components/calls/QueuePanel.tsx"), "utf8")).toMatch(/Logged\{it\.lastTouch \? ` · \$\{outcomeLabel\(it\.lastTouch\.outcome\)\}`/);
+    expect(readText("src/components/calls/QueuePanel.tsx")).toMatch(/Logged\{it\.lastTouch \? ` · \$\{outcomeLabel\(it\.lastTouch\.outcome\)\}`/);
 
     // A callback for later: Upcoming callbacks, not Done.
     expect(itemIds).not.toContain(f.callback.facilityId);
@@ -137,7 +134,7 @@ describe("chapters 6 and 7 · a due callback with no working number", () => {
     // Both chapters quote it exactly, and the Calls list still says it (whatever the time format).
     expect(quotes("call-and-log")).toContain(held.nextAction);
     expect(quotes("referrals-callbacks-meetings")).toContain(held.nextAction);
-    expect(fs.readFileSync(path.join(ROOT, "src/components/calls/QueuePanel.tsx"), "utf8")).toContain("— find a working number");
+    expect(readText("src/components/calls/QueuePanel.tsx")).toContain("— find a working number");
 
     // Add the number on the facility record (Add or correct contact, phone only): it rejoins the queue, first.
     upsertFacilityContact(db, s.facilityId, { phone: "510-555-0122", source: "manual" }, due);
