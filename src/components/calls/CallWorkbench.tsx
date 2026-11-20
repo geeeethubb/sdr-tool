@@ -3,16 +3,20 @@
  * Daily calling surface: queue on the left, the selected facility's call brief on the right, the outcome
  * form beside the call context. URL state: ?campaign= (scope, /calls only) and ?f= (selected facility), so
  * reload and back keep the selection. Phone layout is list → brief → outcome with the list scroll restored.
+ * When the queue is entirely empty, one Calls start (CallsStart) spans the page instead of the two columns, with its
+ * one action derived from GET /api/calls/start (fetched only then; read-only, it never adds or dials).
  */
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import type { CampaignSummary, QueueItem, QueueView, ReorderRequest, SaveCallResponse, SkipRequest, StartBlockRequest } from "@/lib/api-types";
+import type { CallsStartView, CampaignSummary, QueueItem, QueueView, ReorderRequest, SaveCallResponse, SkipRequest, StartBlockRequest } from "@/lib/api-types";
 import { api, ApiClientError, useApi } from "@/lib/client/api";
 import { ErrorNotice, Spinner, useToast } from "@/components/ui";
 import { NotInQueuePanel, QueueEmptyState, QueuePanel } from "./QueuePanel";
+import { CallsStart } from "./CallsStart";
+import { callsStartModel, queueForScope, queueIsEntirelyEmpty, type CallsStartModel } from "./start";
 import { FacilityBriefPanel } from "./FacilityBriefPanel";
 import { hasStoredDraft } from "./OutcomeForm";
-import { QUEUE_CHIPS, chipCounts, groupQueue, listSelectionId, moveInOrder, queueEmptyState, queueNow, resolveSelection, type QueueChip } from "./queue";
+import { QUEUE_CHIPS, chipCounts, groupQueue, listSelectionId, moveInOrder, queueEmptyState, queueNow, resolveSelection, type QueueChip, type QueueEmpty } from "./queue";
 import { savedToast, type OutcomeDraft } from "./outcome";
 import { MOBILE_QUERY, sessionGet, sessionSet, updateSearch, useMediaQuery } from "./browser";
 import s from "./calls.module.css";
@@ -50,7 +54,12 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
   const scopeId = campaignId ?? scopeParam;
   const isMobile = useMediaQuery(MOBILE_QUERY);
 
-  const [queue, setQueue] = useState<QueueView | null>(null);
+  // The queue is stored with the scope it was loaded for, so a scope switch never shows the previous scope's items.
+  const [loaded, setLoaded] = useState<{ scopeId: string | null; queue: QueueView } | null>(null);
+  const queue = queueForScope(loaded, scopeId);
+  const scopeRef = useRef(scopeId);
+  scopeRef.current = scopeId;
+  const setQueue = useCallback((q: QueueView | null) => setLoaded(q ? { scopeId: scopeRef.current, queue: q } : null), []);
   const [loadError, setLoadError] = useState<ApiClientError | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -62,7 +71,8 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusHeading = useRef(false);
 
-  const campaigns = useApi<CampaignSummary[]>(campaignId === null ? "/api/campaigns" : null);
+  // Campaign pages load the list too: a worked-through campaign offers another one (Calls start, case 2).
+  const campaigns = useApi<CampaignSummary[]>("/api/campaigns");
 
   /* ---------------- queue loading ---------------- */
 
@@ -72,24 +82,27 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
     try {
       const body: StartBlockRequest = { campaignId: scopeId };
       const q = await api<QueueView>("/api/queue/block", { method: "POST", json: body });
-      if (my === seq.current) setQueue(q);
+      if (my === seq.current) setLoaded({ scopeId, queue: q });
     } catch (e) {
       if (my === seq.current) setLoadError(asErr(e));
     }
   }, [scopeId]);
 
   useEffect(() => {
-    setQueue(null);
+    setLoaded(null);
     void startBlock();
   }, [startBlock]);
 
   /** Mutations always win over refreshes that were in flight when they started. */
-  const applyQueue = useCallback((q: QueueView) => {
-    seq.current++;
-    setQueue(q);
-  }, []);
+  const applyQueue = useCallback(
+    (q: QueueView) => {
+      seq.current++;
+      setQueue(q);
+    },
+    [setQueue],
+  );
 
-  // Keep the queue fresh when Nick comes back from the dialer and as callbacks come due.
+  // Keep the queue fresh when the rep comes back from the dialer and as callbacks come due.
   const refresh = useCallback(async () => {
     if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
     const my = ++seq.current;
@@ -97,7 +110,7 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
       const q = await api<QueueView>(`/api/queue${scopeId ? `?campaignId=${encodeURIComponent(scopeId)}` : ""}`);
       if (my !== seq.current) return;
       if (!q.block) void startBlock();
-      else setQueue(q);
+      else setLoaded({ scopeId, queue: q });
     } catch {
       /* keep the queue we have; the next refresh or action will retry */
     }
@@ -118,7 +131,7 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
   /* ---------------- selection ---------------- */
 
   const { item: selected, missing } = resolveSelection(queue, selectedParam, !isMobile);
-  // Phone: the facility Nick last opened stays marked in the list after Back (state from the previous render).
+  // Phone: the facility the rep last opened stays marked in the list after Back (state from the previous render).
   const [lastViewed, setLastViewed] = useState<string | null>(selectedParam);
   if (selectedParam && selectedParam !== lastViewed) setLastViewed(selectedParam);
 
@@ -169,7 +182,7 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
     [isMobile, goToList],
   );
 
-  // Phone layout: brief opens at the top; returning to the list restores where Nick was.
+  // Phone layout: brief opens at the top; returning to the list restores where the rep was.
   const prevSelected = useRef<string | null>(selectedParam);
   useLayoutEffect(() => {
     const prev = prevSelected.current;
@@ -183,7 +196,7 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
         window.scrollTo(0, y);
         requestAnimationFrame(() => window.scrollTo(0, y));
       }
-      // The Queue button just disappeared with the brief: return focus to the row Nick came from.
+      // The Queue button just disappeared with the brief: return focus to the row the rep came from.
       requestAnimationFrame(() =>
         document.querySelector<HTMLElement>(`[data-row="${CSS.escape(prev)}"] a[data-qrow]`)?.focus({ preventScroll: true }),
       );
@@ -282,7 +295,8 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
   const scopeOptions = (campaigns.data ?? []).filter((c) => c.status === "active" || c.id === scopeId);
   const scopeKnown = !scopeId || scopeOptions.some((c) => c.id === scopeId);
   const nextItem = queue?.current && queue.current.facilityId !== selected?.facilityId ? queue.current : null;
-  const scopedMembers = memberCount ?? (scopeId ? (campaigns.data?.find((c) => c.id === scopeId)?.memberCount ?? null) : null);
+  const scopedSummary = scopeId ? (campaigns.data?.find((c) => c.id === scopeId) ?? null) : null;
+  const scopedMembers = memberCount ?? scopedSummary?.memberCount ?? null;
   const empty = queue
     ? queueEmptyState({
         queue,
@@ -294,6 +308,30 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
       })
     : null;
 
+  // Calls start: fetched only when nothing is pending (an entirely empty queue, or a worked-through campaign).
+  const entirelyEmpty = !!queue && queueIsEntirelyEmpty(queue);
+  const nothingPending = !!queue && groupQueue(queue.items).pending.length === 0;
+  const start = useApi<CallsStartView>(nothingPending ? "/api/calls/start" : null);
+  const startReady = !!campaigns.data && (!!start.data || !!start.error);
+  const startModel =
+    queue && startReady
+      ? callsStartModel({
+          queue,
+          chip,
+          scopeId,
+          scopeName: queue.scope.campaignName ?? scopedSummary?.name ?? null,
+          memberCount: scopedMembers,
+          campaigns: campaigns.data,
+          start: start.data ?? null,
+          detail: empty?.detail ?? null,
+        })
+      : null;
+  // A worked-through campaign: callbacks due elsewhere, or another campaign to call (cases 1–2), replace the brief
+  // column's empty state.
+  const finishedStart = !entirelyEmpty && startModel && (startModel.state === "callbacks_due" || startModel.state === "campaign_finished") ? startModel : null;
+  // Scope select and chips only when a campaign exists or the queue has anything (K13).
+  const showControls = (campaigns.data?.length ?? 0) > 0 || (!!queue && !entirelyEmpty);
+
   return (
     <div className={s.wb} data-view={view}>
       <div className={s.head}>
@@ -302,6 +340,7 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
           <h1>{title}</h1>
           {headerSlot}
         </div>
+        {showControls ? (
         <div className={s.controls}>
           {campaignId === null ? (
             <>
@@ -333,6 +372,7 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
             ))}
           </div>
         </div>
+        ) : null}
       </div>
 
       {loadError ? (
@@ -346,6 +386,8 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
             </div>
           ) : null}
         </div>
+      ) : entirelyEmpty ? (
+        <EntirelyEmpty model={startModel} ready={startReady} fallback={empty} onShowAll={() => setChip("all")} />
       ) : (
         <div className={s.grid}>
           <section className={s.queueCol} aria-label="Queue">
@@ -363,6 +405,8 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
                 autoScroll={!isMobile}
                 showEmptyAction={isMobile}
                 empty={empty}
+                emptySlot={finishedStart ? <CallsStart model={finishedStart} onShowAll={() => setChip("all")} /> : null}
+                now={now}
                 onShowAll={() => setChip("all")}
                 hrefFor={hrefFor}
                 onSelect={select}
@@ -405,6 +449,10 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
                 onBack={isMobile ? goToList : null}
                 onNext={queue.current ? () => advanceTo(queue.current) : null}
               />
+            ) : finishedStart ? (
+              <div className={s.briefStart}>
+                <CallsStart model={finishedStart} onShowAll={() => setChip("all")} />
+              </div>
             ) : empty ? (
               <div className="panel" data-empty-state="">
                 <QueueEmptyState empty={empty} onShowAll={() => setChip("all")} />
@@ -416,4 +464,32 @@ function Workbench({ campaignId, title = "Calls", headerSlot, kicker, memberCoun
       {toast}
     </div>
   );
+}
+
+/**
+ * The queue has nothing at all: one Calls start spanning the page, aligned with the h1. Nothing renders until
+ * /api/campaigns and /api/calls/start have answered (no flicker from "Queue clear" to the start state); if the start
+ * view is unavailable, the queue's own empty state shows in the same composition.
+ */
+function EntirelyEmpty({
+  model,
+  ready,
+  fallback,
+  onShowAll,
+}: {
+  model: CallsStartModel | null;
+  ready: boolean;
+  fallback: QueueEmpty | null;
+  onShowAll: () => void;
+}) {
+  if (!ready) {
+    return (
+      <div className={s.loading}>
+        <Spinner label="Loading" />
+      </div>
+    );
+  }
+  if (model) return <CallsStart model={model} onShowAll={onShowAll} />;
+  if (!fallback) return null;
+  return <QueueEmptyState empty={fallback} onShowAll={onShowAll} page />;
 }

@@ -4,6 +4,7 @@ import type { HandoffFields } from "@/lib/types";
 import { HANDOFF_FIELD_LABELS } from "@/lib/types";
 import { isValidTimeZone, zonedLocalToUtc } from "@/lib/util/time";
 import { operatorIfDistinct } from "@/lib/client/format";
+import { AGREED_NEXT_STEP_GROUP, NEXT_COMMITMENT, RESEARCH_TO_VERIFY_GROUP, interestLabel, ownerText } from "@/lib/client/vocabulary";
 import { fmtDayTime } from "@/components/calls/outcome";
 
 export type HandoffKey = keyof HandoffFields;
@@ -13,16 +14,20 @@ export const HANDOFF_GROUPS: { title: string; keys: HandoffKey[] }[] = [
   { title: "Account and site", keys: ["accountName", "siteName", "siteAddress", "siteCity", "siteState", "siteZip", "website"] },
   { title: "Contact", keys: ["contactName", "contactTitle", "contactPhone", "contactEmail"] },
   { title: "Meeting", keys: ["meetingStart", "meetingTimeZone", "territoryRep"] },
+  { title: AGREED_NEXT_STEP_GROUP, keys: ["nextStep"] },
   {
     title: "Confirmed on the call",
     keys: ["automationInterest", "confirmedLines", "confirmedShifts", "confirmedStaffing", "painPoints", "obstacles", "notes"],
   },
+  { title: RESEARCH_TO_VERIFY_GROUP, keys: ["researchToVerify"] },
   { title: "Source", keys: ["leadSource", "sdrOwner"] },
 ];
 
 export const ALL_HANDOFF_KEYS = Object.keys(HANDOFF_FIELD_LABELS) as HandoffKey[];
 
 export const MULTILINE_KEYS: ReadonlySet<HandoffKey> = new Set<HandoffKey>([
+  "nextStep",
+  "researchToVerify",
   "automationInterest",
   "confirmedLines",
   "confirmedShifts",
@@ -86,9 +91,17 @@ function firstLine(v: string | null | undefined): string {
     .find(Boolean) ?? "";
 }
 
-/** What was agreed beyond the meeting itself: the first line of Automation interest, else of Notes; "" when neither. */
-export function nextCommitment(f: Pick<HandoffFields, "automationInterest" | "notes">): string {
-  return firstLine(f.automationInterest) || firstLine(f.notes);
+/**
+ * What was agreed (decision 12, K41): the first line of the Agreed next step; else the automation interest, labeled
+ * "Interest: …" so it never reads as a commitment; else (drafts made before the next step was recorded) the first line
+ * of Notes; "" when none.
+ */
+export function nextCommitment(f: Pick<HandoffFields, "automationInterest" | "notes"> & Partial<Pick<HandoffFields, "nextStep">>): string {
+  const step = firstLine(f.nextStep);
+  if (step) return step;
+  const interest = firstLine(f.automationInterest);
+  if (interest) return interestLabel(interest);
+  return firstLine(f.notes);
 }
 
 /** "Dana Example · Fulfillment lead · (510) 555-0100" from whatever contact fields are filled; "" when none. */
@@ -96,19 +109,35 @@ export function contactSummary(f: Pick<HandoffFields, "contactName" | "contactTi
   return [f.contactName, f.contactTitle, f.contactPhone || f.contactEmail].map((x) => (x ?? "").trim()).filter(Boolean).join(" · ");
 }
 
+export type HandoffSummaryKey = "commitment" | "contact" | "meeting" | "owner" | "research";
+
 /**
  * The lines a territory rep reads first on a handoff, in order: the next commitment, who agreed to it, when the
- * meeting is, and who owns it. A blank value is null and renders as "Not recorded".
+ * meeting is, and who owns it ("Unassigned" when no territory rep was named; the CSV keeps that field blank), then
+ * what research suggests but no call has confirmed (only when there is some). A blank value is null and renders as
+ * "Not recorded".
  */
-export function handoffSummary(f: HandoffFields): { key: "commitment" | "contact" | "meeting" | "owner"; label: string; value: string | null }[] {
+export function handoffSummary(f: HandoffFields): { key: HandoffSummaryKey; label: string; value: string | null }[] {
   const v = (s: string) => (s.trim() ? s.trim() : null);
-  return [
-    { key: "commitment", label: "Next commitment", value: v(nextCommitment(f)) },
+  const rows: { key: HandoffSummaryKey; label: string; value: string | null }[] = [
+    { key: "commitment", label: NEXT_COMMITMENT, value: v(nextCommitment(f)) },
     { key: "contact", label: "Contact", value: v(contactSummary(f)) },
     { key: "meeting", label: "Meeting", value: v(meetingLabel(f)) },
-    { key: "owner", label: "Owner", value: v(f.territoryRep ?? "") },
+    { key: "owner", label: "Owner", value: ownerText(f.territoryRep) },
   ];
+  const research = v(f.researchToVerify ?? "");
+  if (research) rows.push({ key: "research", label: RESEARCH_TO_VERIFY_GROUP, value: research });
+  return rows;
 }
+
+/** data-field hook per summary row (docs/pilot/IMPLEMENTATION_PLAN.md B11). */
+export const SUMMARY_FIELD: Record<HandoffSummaryKey, string> = {
+  commitment: "next-step",
+  contact: "contact",
+  meeting: "meeting",
+  owner: "owner",
+  research: "research-to-verify",
+};
 
 /** Account line under the facility link, unless it only repeats the start of the name ("Acme — Oakland site" / "Acme"). */
 export function accountSubline(h: Pick<HandoffView, "facilityName"> & { fields: Pick<HandoffFields, "accountName"> }): string | null {

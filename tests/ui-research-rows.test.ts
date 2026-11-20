@@ -13,6 +13,7 @@ import {
   withRun,
   batchTerritoryName,
   eligibilityText,
+  sharedProvenance,
   type RowContext,
 } from "@/components/research/batchRows";
 
@@ -117,19 +118,19 @@ describe("briefCell", () => {
     expect(c.busy).toBe(status === "running");
   });
 
-  // Deliberate change (audit): the finished cell's link reads as the action ("Open brief"); `label` stays the state,
-  // and the detail names the provenance with the shared vocabulary ("Live research", "Saved public record", "Fixture
-  // (test data)").
+  // Deliberate change (audit): the finished cell's link reads as the action ("Open brief"); `label` stays the state.
+  // Pilot pass (R3): the provenance has its own field ("Live research", "Saved public record", "Fixture (test data)"),
+  // apart from other qualifiers, so the reference section can state it once when every cell shares it.
   it("opens the brief when it succeeded and labels its provenance", () => {
     const live = briefCell(run(1, { status: "succeeded", mode: "live", outputBriefId: "brf_1" }), ctx());
-    expect(live).toMatchObject({ label: "Ready", actionLabel: "Open brief", icon: "brief", href: "/research/briefs/brf_1", detail: "Live research" });
+    expect(live).toMatchObject({ label: "Ready", actionLabel: "Open brief", icon: "brief", href: "/research/briefs/brf_1", provenance: "Live research", detail: null });
     const liveDated = briefCell(
       run(1, { status: "succeeded", mode: "live", outputBriefId: "brf_1" }),
       ctx({ now: NOW, briefs: new Map([["brf_1", { asOf: "2026-11-19", provenance: "live", city: null, state: null, orgName: null }]]) }),
     );
-    expect(liveDated.detail).toBe("Live research · Nov 19, 2026");
+    expect(liveDated.provenance).toBe("Live research · Nov 19, 2026");
     const fixture = briefCell(run(1, { status: "succeeded", mode: "fixture", outputBriefId: "brf_1" }), ctx());
-    expect(fixture.detail).toBe("Fixture (test data)");
+    expect(fixture.provenance).toBe("Fixture (test data)");
     // Nothing to open: no action.
     expect(briefCell(run(1, { status: "succeeded", mode: "live" }), ctx()).actionLabel).toBeNull();
   });
@@ -140,9 +141,9 @@ describe("briefCell", () => {
         run(1, { status: "succeeded", mode: "saved", outputBriefId: "brf_1" }),
         ctx({ now, briefs: new Map([["brf_1", { asOf, provenance: "saved", city: "Reno", state: "NV", orgName: "Mary's" }]]) }),
       );
-    expect(at("2026-11-18").detail).toBe("Saved public record · Nov 18, 2026");
-    expect(at("2026-11-18", new Date("2027-02-01T12:00:00Z")).detail).toBe("Saved public record · Nov 18, 2026");
-    expect(at("2022-09-20").detail).toBe("Saved public record · Sep 20, 2022");
+    expect(at("2026-11-18").provenance).toBe("Saved public record · Nov 18, 2026");
+    expect(at("2026-11-18", new Date("2027-02-01T12:00:00Z")).provenance).toBe("Saved public record · Nov 18, 2026");
+    expect(at("2022-09-20").provenance).toBe("Saved public record · Sep 20, 2022");
   });
 
   it("a partial brief still opens as Open brief, labeled with its gaps", () => {
@@ -238,34 +239,62 @@ describe("matchesCell", () => {
     expect(matchesCell(run(4, { status: "queued" }), run(1, { status: "succeeded" }), ctx()).label).toBe("Queued");
   });
 
+  // Pilot pass (decision 2, R2): the action follows the shared count builder (vocabulary researchMatchAction) and
+  // lands where it says — the list, the held list (#needs-review) or the zero-result block (#edit-search).
   it("uses the real result count, including zero, until eligibility is computed", () => {
     const three = matchesCell(run(4, { status: "succeeded", resultCount: 3, savedSearchId: "ss_4", mode: "live" }), run(1), ctx());
-    expect(three).toMatchObject({ label: "3 matches", actionLabel: "View 3 matches", icon: "matches", href: "/research/searches/ss_4" });
+    expect(three).toMatchObject({ label: "3 matches", actionLabel: "View 3 matches", icon: "matches", href: "/research/searches/ss_4", secondary: null });
     const one = matchesCell(run(4, { status: "succeeded", resultCount: 1, savedSearchId: "ss_4" }), run(1), ctx());
     expect(one.label).toBe("1 match");
     expect(one.actionLabel).toBe("View 1 match");
     const zero = matchesCell(run(4, { status: "succeeded", resultCount: 0, savedSearchId: "ss_4" }), run(1), ctx());
-    expect(zero).toMatchObject({ label: "0 matches", actionLabel: "Open search", counts: "0 matches", icon: "empty", href: "/research/searches/ss_4" });
+    expect(zero).toMatchObject({
+      label: "0 matches",
+      actionLabel: "0 matches",
+      icon: "empty",
+      href: "/research/searches/ss_4#edit-search",
+      secondary: { label: "Edit this search", href: "/research?edit=ss_4#find-similar" },
+    });
   });
 
-  it("once reviewed: View N matches counts eligible facilities; the review count is said in words", () => {
-    const c = matchesCell(run(4, { status: "succeeded", resultCount: 7, eligibleCount: 4, reviewCount: 2, savedSearchId: "ss_4", mode: "live" }), run(1), ctx());
-    expect(c).toMatchObject({ label: "4 eligible · 2 need review", actionLabel: "View 4 matches", counts: "4 eligible · 2 need review", tone: "ok", href: "/research/searches/ss_4" });
+  it("once reviewed: View N eligible with 'M need review' beneath, linking to the held list", () => {
+    const c = matchesCell(run(4, { status: "succeeded", resultCount: 7, eligibleCount: 2, reviewCount: 2, savedSearchId: "ss_4", mode: "live" }), run(1), ctx());
+    expect(c).toMatchObject({
+      label: "2 eligible · 2 need review",
+      actionLabel: "View 2 eligible",
+      tone: "ok",
+      href: "/research/searches/ss_4",
+      secondary: { label: "2 need review", href: "/research/searches/ss_4#needs-review" },
+      beneath: null,
+    });
+    // The counts are not repeated under the action.
+    expect(c.counts ?? null).toBeNull();
     const one = matchesCell(run(4, { status: "succeeded", resultCount: 2, eligibleCount: 1, reviewCount: 1, savedSearchId: "ss_4" }), run(1), ctx());
-    expect(one).toMatchObject({ actionLabel: "View 1 match", counts: "1 eligible · 1 needs review" });
+    expect(one).toMatchObject({ actionLabel: "View 1 eligible", secondary: { label: "1 needs review" } });
     const noneHeld = matchesCell(run(4, { status: "succeeded", resultCount: 3, eligibleCount: 3, reviewCount: 0, savedSearchId: "ss_4" }), run(1), ctx());
-    expect(noneHeld).toMatchObject({ actionLabel: "View 3 matches", counts: "3 eligible" });
+    expect(noneHeld).toMatchObject({ actionLabel: "View 3 eligible", secondary: null });
   });
 
-  it("once reviewed: nothing eligible but some held reads Review N matches, never View 0 matches", () => {
+  it("once reviewed: nothing eligible but some held reads Review N held → the held list, never View 0", () => {
     const c = matchesCell(run(6, { status: "succeeded", resultCount: 8, eligibleCount: 0, reviewCount: 3, savedSearchId: "ss_6" }), run(3), ctx());
-    expect(c).toMatchObject({ label: "0 eligible · 3 need review", actionLabel: "Review 3 matches", tone: "warn" });
+    expect(c).toMatchObject({ label: "0 eligible · 3 need review", actionLabel: "Review 3 held", beneath: "0 eligible", href: "/research/searches/ss_6#needs-review", tone: "warn" });
     expect(c.actionLabel).not.toMatch(/View 0/);
   });
 
   it("once reviewed: 0 matches only when eligible and review are both 0 after success (removed rows don't count)", () => {
-    const c = matchesCell(run(5, { status: "succeeded", resultCount: 2, eligibleCount: 0, reviewCount: 0, savedSearchId: "ss_5" }), run(2), ctx());
-    expect(c).toMatchObject({ label: "0 matches", actionLabel: "Open search", counts: "0 matches", icon: "empty" });
+    const c = matchesCell(
+      run(5, { status: "succeeded", resultCount: 2, eligibleCount: 0, reviewCount: 0, savedSearchId: "ss_5" }),
+      run(2),
+      ctx({ searches: new Map([["ss_5", { resultCount: 2, executedAt: null, provenance: "live", status: "succeeded", eligibleCount: 0, reviewCount: 0, removedCount: 2 }]]) }),
+    );
+    expect(c).toMatchObject({
+      label: "0 matches",
+      actionLabel: "0 matches",
+      beneath: "2 removed by validation",
+      icon: "empty",
+      href: "/research/searches/ss_5#edit-search",
+      secondary: { label: "Edit this search", href: "/research?edit=ss_5#find-similar" },
+    });
     // Not succeeded: never a 0 count, even with eligibility computed.
     const pending = matchesCell(run(5, { status: "pending", resultCount: 0, eligibleCount: 0, reviewCount: 0, savedSearchId: "ss_5" }), run(2), ctx({ searchConfigured: false }));
     expect(`${pending.label} ${pending.counts ?? ""} ${pending.saved?.label ?? ""}`).not.toMatch(/\b0 (saved )?match/);
@@ -277,7 +306,13 @@ describe("matchesCell", () => {
       run(1),
       ctx({ searches: new Map([["ss_4", { resultCount: 5, executedAt: null, provenance: "live", status: "succeeded", eligibleCount: 2, reviewCount: 2 }]]) }),
     );
-    expect(c).toMatchObject({ actionLabel: "View 2 matches", counts: "2 eligible · 2 need review" });
+    expect(c).toMatchObject({ actionLabel: "View 2 eligible", label: "2 eligible · 2 need review", secondary: { label: "2 need review" } });
+  });
+
+  it("a blocked search whose brief exists offers that brief as its next step (R7)", () => {
+    const c = matchesCell(run(6, { status: "blocked", statusReason: "No verified operating evidence" }), run(3, { status: "succeeded", outputBriefId: "brf_3" }), ctx());
+    expect(c).toMatchObject({ label: "Blocked", actionLabel: "Open brief to confirm evidence", href: "/research/briefs/brf_3", reason: "No verified operating evidence" });
+    expect(matchesCell(run(6, { status: "blocked" }), run(3), ctx()).href).toBeNull();
   });
 
   it("partial saved matches keep their state label and add the eligibility counts", () => {
@@ -457,6 +492,44 @@ describe("buildRows / primaryAction / progress", () => {
     const searches: RowContext["searches"] = new Map([["ss_4", { resultCount: 0, executedAt: null, provenance: "live", status: "succeeded", territoryName: "Harbor District" }]]);
     expect(batchTerritoryName(batch(runs), searches)).toBe("Harbor District");
     expect(batchTerritoryName(batch(allDefined()), new Map())).toBeNull();
+  });
+
+  it("sharedProvenance: one line when every finished cell shares provenance and date; otherwise per cell", () => {
+    const done = allDefined().map((r) => ({
+      ...r,
+      status: "succeeded" as RunStatus,
+      mode: "live" as const,
+      outputBriefId: r.slot! <= 3 ? `brf_${r.slot}` : null,
+      savedSearchId: r.slot! > 3 ? `ss_${r.slot}` : null,
+      resultCount: 2,
+    }));
+    const briefs: RowContext["briefs"] = new Map([1, 2, 3].map((n) => [`brf_${n}`, { asOf: "2026-11-19", provenance: "live" as const, city: null, state: null, orgName: null }]));
+    // A search executed that evening in the workspace zone is the same calendar day as the briefs.
+    const searches: RowContext["searches"] = new Map(
+      [4, 5, 6].map((n) => [`ss_${n}`, { resultCount: 2, executedAt: "2026-11-20T02:00:00.000Z", provenance: "live" as const, status: "succeeded" as const }]),
+    );
+    const rows = buildRows(batch(done, { launchedAt: "x" }), ctx({ briefs, searches }));
+    const shared = sharedProvenance(rows);
+    expect(shared.line).toBe("All briefs and searches · Live research · Nov 19, 2026");
+    expect(shared.rows.every((r) => !r.brief.provenance && !r.matches.provenance)).toBe(true);
+    // The input rows are not mutated.
+    expect(rows[0].brief.provenance).toBe("Live research · Nov 19, 2026");
+
+    // One cell from another day (or saved research): each cell keeps its own line.
+    const mixed = new Map(searches);
+    mixed.set("ss_6", { resultCount: 2, executedAt: "2026-11-18T17:00:00.000Z", provenance: "live", status: "succeeded" });
+    const per = sharedProvenance(buildRows(batch(done, { launchedAt: "x" }), ctx({ briefs, searches: mixed })));
+    expect(per.line).toBeNull();
+    expect(per.rows[2].matches.provenance).toBe("Live research · Nov 18, 2026");
+
+    // Unfinished cells are never covered, and their qualifiers stay; one finished cell is not "shared".
+    const partial = done.map((r) => (r.slot === 6 ? { ...r, status: "pending" as RunStatus, mode: null } : r));
+    const p = sharedProvenance(buildRows(batch(partial, { launchedAt: "x" }), ctx({ briefs, searches, searchConfigured: false })));
+    expect(p.line).toBe("All briefs and searches · Live research · Nov 19, 2026");
+    expect(p.rows[2].matches.label).toBe("Setup needed");
+    expect(p.rows[2].matches.provenance ?? null).toBeNull();
+    const lone = sharedProvenance(buildRows(batch([done[0]], { launchedAt: "x" }), ctx({ briefs })));
+    expect(lone.line).toBeNull();
   });
 
   it("withRun replaces exactly one run", () => {

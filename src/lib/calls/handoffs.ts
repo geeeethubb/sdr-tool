@@ -1,6 +1,6 @@
 /**
  * Salesforce-ready handoff for a booked meeting. Only known fields are filled; unknown fields stay "" and are
- * never guessed. Nick edits the draft, then copies it or exports CSV.
+ * never guessed. The rep edits the draft, then copies it or exports CSV.
  */
 import { z } from "zod";
 import type { DB } from "../db";
@@ -12,8 +12,13 @@ import { notFound } from "../http";
 import { nowIso } from "../util/ids";
 import { toCsv } from "../util/text";
 import { isValidTimeZone, isoDate } from "../util/time";
-import { LEAD_SOURCE, guessRoleCategory, isValidLocalDateTime, parseWith, sdrName } from "./common";
-import { contactDisplayName } from "../read";
+import { LEAD_SOURCE, fmtMonthDay, guessRoleCategory, isValidLocalDateTime, outcomeLabel, parseWith, sdrName } from "./common";
+import { canonicalOf, contactDisplayName, effectiveResultStatus, evidenceByIds, siteGroupIds } from "../read";
+import { packingCaveat } from "../callprep";
+import { NOT_CONFIRMED_ON_CALL } from "../client/vocabulary";
+import { STEP_EQUIV } from "../questions";
+import { EvidenceJudge } from "../review/evidence";
+import type { CallOutcome } from "../types";
 
 export const HANDOFF_KEYS = Object.keys(HANDOFF_FIELD_LABELS) as (keyof HandoffFields)[];
 
@@ -48,8 +53,13 @@ export interface HandoffDraftInput {
   learned: string | null;
   /** "Who answered" on the meeting call (a name, a role, or "Name (role)"): the contact when no contact row was called. */
   answeredBy?: string | null;
+  /** The due follow-up this call completed: its earlier call's notes and referral go into the draft notes (K43). */
+  completedFollowUpId?: string | null;
   now: Date;
 }
+
+/** Longest a handoff field may be (the editor's limit). */
+export const HANDOFF_FIELD_MAX = 4000;
 
 /** Split "Who answered" into a name and a role: "Maria (receptionist)", "Plant manager", "Maria Lopez". */
 export function answeredByParts(text: string | null | undefined): { name: string; title: string } {
@@ -111,7 +121,11 @@ export function buildHandoffFields(db: DB, i: HandoffDraftInput): HandoffFields 
       .join("; ");
 
   const phone = i.dialedPhone ? (i.dialedPhone.extension ? `${i.dialedPhone.display} x${i.dialedPhone.extension}` : i.dialedPhone.display) : "";
-  const notes = [i.meeting.notes, i.callNotes, i.learned].map((x) => (x ?? "").trim()).filter(Boolean);
+  // The meeting's own note is the agreed next step (its own field, decision 12); the call's notes stay in Notes, with
+  // the earlier call that set up this callback after them.
+  const nextStep = (i.meeting.notes ?? "").trim();
+  const callNotes = [...new Set([i.callNotes, i.learned].map((x) => (x ?? "").trim()).filter(Boolean))].join(" · ");
+  const earlier = earlierContext(db, i.completedFollowUpId ?? null, (f.timezone as string | null) ?? null);
 
   return {
     ...blankHandoffFields(),
@@ -136,10 +150,144 @@ export function buildHandoffFields(db: DB, i: HandoffDraftInput): HandoffFields 
     confirmedStaffing: confirmedEvidence("staffing"),
     painPoints: "",
     obstacles: "",
-    notes: [...new Set(notes)].join(" · "),
+    notes: withinLimit(callNotes, earlier),
     leadSource: LEAD_SOURCE,
     sdrOwner: sdrName(),
+    nextStep: nextStep.slice(0, HANDOFF_FIELD_MAX),
+    researchToVerify: researchToVerifyFor(db, i.facilityId).slice(0, HANDOFF_FIELD_MAX),
   };
+}
+
+/** Notes, then the earlier call's context, cut so the whole field stays within the 4,000-character limit. */
+function withinLimit(notes: string, earlier: string | null): string {
+  const sep = " · ";
+  if (!earlier) return notes.slice(0, HANDOFF_FIELD_MAX);
+  if (!notes) return earlier.length <= HANDOFF_FIELD_MAX ? earlier : `${earlier.slice(0, HANDOFF_FIELD_MAX - 1)}…`;
+  const room = HANDOFF_FIELD_MAX - notes.length - sep.length;
+  if (room <= 0) return notes.slice(0, HANDOFF_FIELD_MAX);
+  return `${notes}${sep}${earlier.length <= room ? earlier : `${earlier.slice(0, Math.max(0, room - 1))}…`}`;
+}
+
+/**
+ * "Earlier: Nov 19 · Gatekeeper — Dana runs kitting; call Thursday (referred by the front desk to Dana)": the call
+ * that set up the follow-up this meeting call completed, from stored records only. Null when there is none.
+ */
+function earlierContext(db: DB, followUpId: string | null, tz: string | null): string | null {
+  if (!followUpId) return null;
+  const r = db
+    .prepare(
+      `SELECT a.occurred_at, a.outcome, a.answered_by, a.notes, a.learned, fu.due_timezone,
+              rf.referrer_text, rc.full_name AS referrer_name, rf.ask_for
+       FROM follow_ups fu
+       JOIN call_activities a ON a.id = fu.activity_id
+       LEFT JOIN referrals rf ON rf.id = fu.referral_id
+       LEFT JOIN contacts rc ON rc.id = rf.referrer_contact_id
+       WHERE fu.id = ?`,
+    )
+    .get(followUpId) as
+    | {
+        occurred_at: string;
+        outcome: CallOutcome;
+        answered_by: string | null;
+        notes: string | null;
+        learned: string | null;
+        due_timezone: string | null;
+        referrer_text: string | null;
+        referrer_name: string | null;
+        ask_for: string | null;
+      }
+    | undefined;
+  if (!r) return null;
+  const who = r.answered_by?.trim() || outcomeLabel(r.outcome);
+  const said = [r.notes, r.learned].map((x) => (x ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" · ");
+  const referrer = (r.referrer_name ?? r.referrer_text ?? "").trim();
+  const referral = r.ask_for?.trim() ? ` (referred${referrer ? ` by ${referrer}` : ""} to ${r.ask_for.trim()})` : "";
+  const day = fmtMonthDay(r.occurred_at, tz || r.due_timezone || "America/Los_Angeles");
+  return `Earlier: ${day} · ${who}${said ? ` — ${said}` : ""}${referral}`;
+}
+
+const STEP_FIELDS = new Set(["process", "work_step", "pack_format"]);
+const CONFIRMED_ON_CALL = new Set(["rep_confirmed", "call_confirmed"]);
+
+/** "Bagging?" / "Manual case packing?" → "bagging" / "case packing". */
+function stepWord(v: string): string {
+  return v.trim().toLowerCase().replace(/\?+$/, "").replace(/^manual\s+/, "").trim();
+}
+
+function yearOf(publishedAt: string | null | undefined): number | null {
+  const m = /^(\d{4})/.exec(publishedAt ?? "");
+  return m ? Number(m[1]) : null;
+}
+
+function listWords(xs: string[]): string {
+  return xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : (xs[0] ?? "");
+}
+
+/**
+ * "Not confirmed on a call: Baking and mixing (documented at the site, 2022); Packing method unconfirmed (bagging,
+ * case packing)." The research the meeting rests on that nobody has confirmed on a call (C29, K42): the shared work
+ * steps of the facility's (and its site's) eligible matches with their scope and document year, and the steps the
+ * research left unconfirmed — the same caveat source as the fit line (callprep.packingCaveat) — minus anything a rep
+ * or a call has confirmed. "" when nothing is left to verify.
+ */
+export function researchToVerifyFor(db: DB, facilityId: string): string {
+  const canon = canonicalOf(db, [facilityId]).get(facilityId) ?? facilityId;
+  const group = [...new Set([facilityId, ...siteGroupIds(db, canon)])];
+  const ph = group.map(() => "?").join(",");
+  const tags = db.prepare(`SELECT value, status, kind FROM facility_tags WHERE facility_id IN (${ph})`).all(...group) as { value: string; status: string; kind: string }[];
+  const confirmed = new Set<string>();
+  for (const t of tags) {
+    if (!CONFIRMED_ON_CALL.has(t.status)) continue;
+    const v = t.value.toLowerCase().trim();
+    confirmed.add(v);
+    if (STEP_EQUIV[v]) confirmed.add(STEP_EQUIV[v]);
+    for (const [fmt, step] of Object.entries(STEP_EQUIV)) if (step === v) confirmed.add(fmt);
+  }
+  const isConfirmed = (v: string) => confirmed.has(v) || (!!STEP_EQUIV[v] && confirmed.has(STEP_EQUIV[v]));
+
+  const rows = db
+    .prepare(
+      `SELECT r.evidence_ids_json, r.unconfirmed_json, r.review_status, f.review_status AS f_status, f.review_reasons_json AS f_reasons
+       FROM search_results r JOIN facilities f ON f.id = r.facility_id JOIN saved_searches s ON s.id = r.saved_search_id
+       WHERE r.facility_id IN (${ph}) ORDER BY s.created_at, s.id, r.rank`,
+    )
+    .all(...group) as { evidence_ids_json: string | null; unconfirmed_json: string | null; review_status: string | null; f_status: string | null; f_reasons: string | null }[];
+  const judge = new EvidenceJudge(db);
+  const documented = new Map<string, string[]>(); // "documented at the site, 2022" -> steps
+  const seen = new Set<string>();
+  const unconfirmed: string[] = [];
+  const addUnconfirmed = (raw: string) => {
+    const v = stepWord(raw);
+    if (v && !isConfirmed(v) && !unconfirmed.includes(v)) unconfirmed.push(v);
+  };
+  for (const r of rows) {
+    const status = effectiveResultStatus(r.review_status, r.f_status, r.f_reasons);
+    if (status !== "eligible" && status !== "linked") continue;
+    for (const e of evidenceByIds(db, parseJson<string[]>(r.evidence_ids_json ?? "[]", []))) {
+      if (!STEP_FIELDS.has(e.field) || !e.value?.trim() || judge.acceptanceOf(e.id) !== "accepted") continue;
+      if (CONFIRMED_ON_CALL.has(e.status)) continue;
+      const v = e.value.toLowerCase().trim();
+      if (isConfirmed(v) || seen.has(STEP_EQUIV[v] ?? v)) continue;
+      seen.add(STEP_EQUIV[v] ?? v);
+      const where = e.scope === "company" ? "stated company-wide" : "documented at the site";
+      const year = yearOf(e.source?.publishedAt);
+      const key = `${where}, ${year ?? "undated"}`;
+      documented.set(key, [...(documented.get(key) ?? []), v]);
+    }
+    for (const u of parseJson<string[]>(r.unconfirmed_json ?? "[]", [])) addUnconfirmed(u);
+  }
+  for (const t of tags) if (t.status === "hypothesis" && STEP_FIELDS.has(t.kind)) addUnconfirmed(t.value);
+
+  const parts: string[] = [];
+  for (const [key, steps] of documented) {
+    const what = listWords(steps);
+    parts.push(`${what.charAt(0).toUpperCase()}${what.slice(1)} (${key})`);
+  }
+  if (unconfirmed.length) {
+    const caveat = packingCaveat(unconfirmed);
+    parts.push(caveat ? `${caveat} (${unconfirmed.join(", ")})` : `Unconfirmed: ${unconfirmed.join(", ")}`);
+  }
+  return parts.length ? `${NOT_CONFIRMED_ON_CALL} ${parts.join("; ")}.` : "";
 }
 
 export function insertHandoff(db: DB, id: string, i: HandoffDraftInput): string {
@@ -246,11 +394,19 @@ export function updateHandoff(db: DB, id: string, body: UpdateHandoffRequest | u
 /* CSV                                                                 */
 /* ------------------------------------------------------------------ */
 
+/** Columns added by the pilot pass: appended after "Handoff ID" so every earlier column keeps its position. */
+const APPENDED_KEYS: (keyof HandoffFields)[] = ["nextStep", "researchToVerify"];
+
+/**
+ * One row per handoff. Owner blank stays blank (the screen shows "Unassigned"). Every value comes from the stored
+ * fields; nothing is parsed out of next-action text (the phone column is the number the meeting was booked on).
+ */
 export function handoffsCsv(handoffs: HandoffView[]): string {
-  const headers = [...HANDOFF_KEYS.map((k) => HANDOFF_FIELD_LABELS[k]), "Handoff status", "Handoff ID"];
+  const base = HANDOFF_KEYS.filter((k) => !APPENDED_KEYS.includes(k));
+  const headers = [...base.map((k) => HANDOFF_FIELD_LABELS[k]), "Handoff status", "Handoff ID", ...APPENDED_KEYS.map((k) => HANDOFF_FIELD_LABELS[k])];
   return toCsv(
     headers,
-    handoffs.map((h) => [...HANDOFF_KEYS.map((k) => h.fields[k] ?? ""), h.status, h.id]),
+    handoffs.map((h) => [...base.map((k) => h.fields[k] ?? ""), h.status, h.id, ...APPENDED_KEYS.map((k) => h.fields[k] ?? "")]),
   );
 }
 

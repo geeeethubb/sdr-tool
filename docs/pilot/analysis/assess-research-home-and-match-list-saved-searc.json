@@ -1,0 +1,584 @@
+{
+ "area": "Research home and match list (saved search view): research states, recovery paths, selection bar",
+ "items": [
+  {
+   "requirement": "Replace the reference intro paragraph with one sentence (e.g. 'Use a reference company to find similar plants in the East Bay') bound to the displayed territory; never hard-code East Bay geography in reusable components",
+   "source": "Design · Research ('Replace the introductory paragraph with one sentence … Bind the territory to the displayed scope'); Usability item 2 (never hard-code East Bay into reusable components)",
+   "status": "partial",
+   "evidence": "ResearchHome.tsx:44-47 is a two-sentence refNote ('Each reference company's brief seeds a search … A reference can sit outside the territory; its matches are local.'). The territory name is already bound via batchTerritoryName (batchRows.ts:345-352). But BatchTable.tsx:137, 142, 165 and 169 hard-code 'East Bay matches' (caption, column header, phone cell label, sr-only context). ResearchTools.tsx:267 placeholder reads 'e.g. East Bay snack makers…'. src/app/research/searches/[id]/page.tsx:4 has the metadata title 'East Bay matches · SDR Workbench'. Capture research--1366x768: the paragraph occupies y≈245-266.",
+   "change": "refNote becomes `Use a reference company to find similar plants in ${territoryName}.`, with 'in your territory' when the name is null. The column header becomes 'Matches' and the caption `Reference companies: company brief and matches in ${territory}`. The phone cellLabel is removed (see the phone-layout item), and the sr-only context becomes `${row.name} matches`. The DiscoverTool placeholder drops the geography ('e.g. snack makers packing bags into cases') or uses the territory name passed in. The search page uses generateMetadata with the saved search name (fallback 'Matches · SDR Workbench').",
+   "files": [
+    "src/components/research/ResearchHome.tsx",
+    "src/components/research/BatchTable.tsx",
+    "src/components/research/ResearchTools.tsx",
+    "src/app/research/searches/[id]/page.tsx"
+   ],
+   "apiOrDataNeeds": "none (territoryName is already on SavedSearchSummary)",
+   "risk": "Workflow previews duplicate the 'East Bay matches' header; update them together so the guide matches the UI.",
+   "testsAffected": [
+    "tests/ui-research-lists.test.ts:148-152 (asserts old sentence and 'the configured territory')",
+    "src/components/workflow/Previews.tsx:148,202 + researchState.ts:169-175 ('East Bay matches' in the guide example)",
+    "tests/workflow-state.test.ts:138,230"
+   ]
+  },
+  {
+   "requirement": "Reference-row match action variants: Mary's 'View 2 eligible' with '2 need review' directly beneath; accurate variants for World Pantry's zero result and True Story's review-only search; no ambiguous 'View 2 matches' when held results exist",
+   "source": "Design · Research; Usability item 5 ('Replace ambiguous labels such as View 2 matches when there are also held results'); Review §4",
+   "status": "partial",
+   "evidence": "batchRows.ts:298-306 sets actionLabel `View ${e} ${nounMatches(e)}` / `Review ${r} matches`, with counts = eligibilityText repeated under the action. batchRows.ts:296: zero gives actionLabel 'Open search' + counts '0 matches'. measurements.json 1366: Mary 'View 2 matches' then '2 eligible · 2 need review'; World Pantry 'Open search' then '0 matches'; True Story 'Review 3 matches' then '0 eligible · 3 need review'. All hrefs go to the top of /research/searches/{id}.",
+   "change": "In matchesCell (succeeded and reviewed). (1) e>0: actionLabel `View ${e} eligible`, href = searchHref(id). If r>0, add a new CellState field `secondary: {label: `${r} need(s) review`, href: `${href}#needs-review`}`, rendered as a small link beneath; counts no longer repeats 'N eligible'. (2) e=0, r>0: actionLabel `Review ${r} held`, href `${href}#needs-review`, beneath '0 eligible'. (3) e=0, r=0: actionLabel '0 matches' (link to the search), beneath `${removed} removed by validation` when info.removedCount>0, plus secondary link 'Edit search' → `${href}#edit-search`. The unreviewed fallback keeps `View N matches`. BatchTable renders `secondary` with sr-only company context. Put the wording in one helper shared with Calls.",
+   "files": [
+    "src/components/research/batchRows.ts",
+    "src/components/research/BatchTable.tsx",
+    "src/lib/client/vocabulary.ts"
+   ],
+   "apiOrDataNeeds": "none: eligibleCount/reviewCount/removedCount are already on SavedSearchSummary (RowContext.searches). RunView has no removedCount, so read it from the searches map.",
+   "risk": "Calls' empty-state shortcut (item 1) and the Workflow guide must use the same words. 'held' must match existing vocabulary ('held for review').",
+   "testsAffected": [
+    "tests/ui-research-rows.test.ts:243-280",
+    "tests/ui-research-lists.test.ts:163-171",
+    "tests/ui-research-layout.test.ts:640",
+    "src/components/workflow/guide.ts:171-173 CONTROLS research.viewMatches/reviewMatches/openSearch (checked by tests/workflow-guide.test.ts controls-in-source)",
+    "tests/workflow-state.test.ts:133-146,226-230",
+    "tests/workflow-page-render.test.ts:55,141,148",
+    "tests/workflow-browser.test.ts:44,217",
+    "tests/workflow-copy.test.ts:165",
+    "scripts/acceptance/research-to-call.mjs:82",
+    "scripts/e2e-ui.mjs:289"
+   ]
+  },
+  {
+   "requirement": "Shared provenance line: when all displayed briefs and searches share provenance and research date, show it once with its scope ('All briefs and searches · Live research · Nov 19, 2026'); otherwise attach to each item",
+   "source": "Design · Research; Review 'Research on a phone' ('Use one metadata line only when both records share provenance and date'); Usability item 6 ('Make dates attributable to the correct record')",
+   "status": "missing",
+   "evidence": "batchRows.ts:151-156 modeDetail puts the provenance on every finished cell (briefCell:207, matchesCell:290). measurements.json: provenanceStringsInReferenceSection = 6 at every size. Capture research--390x844: each date wraps ('Live research · Nov 19, / 2026') in both columns.",
+   "change": "Add a pure `sharedProvenance(rows)` in batchRows.ts. Tag provenance details with a new CellState field `provenance?: string` so 'Gaps' / 'Setup needed' / 'Live pending' details are never merged. When ≥2 finished cells exist and every finished cell's provenance string is identical (fmtDateWithYear already normalizes to the workspace day), return `{line: 'All briefs and searches · ' + p}` and null the per-cell provenance. Otherwise keep it per cell. Fixture stays labeled ('Fixture (test data)'). ReferenceSection renders the line once under the intro sentence (14px, text-2). Unfinished cells are never covered by the shared line.",
+   "files": [
+    "src/components/research/batchRows.ts",
+    "src/components/research/BatchTable.tsx",
+    "src/components/research/ResearchHome.tsx",
+    "src/components/research/research.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Brief asOf (20:18Z) and search executedAt (20:19Z) must compare by workspace-zone day, not timestamp. A mixed workspace (saved brief + live search) must fall back to per-cell dates.",
+   "testsAffected": [
+    "tests/ui-research-rows.test.ts:130 (briefCell detail unchanged; add tests for sharedProvenance)",
+    "tests/ui-research-lists.test.ts:174-176",
+    "tests/ui-daily-dates.test.ts:70",
+    "scripts/acceptance/pilot-capture.mjs (provenance count; expect 1 after)"
+   ]
+  },
+  {
+   "requirement": "Compact 'Find plants' and 'Research a company' shortcuts near the title, ahead of the reference list on phones",
+   "source": "Design · Research ('Keep Research a company and Find similar plants reachable from compact controls near the title'); Usability item 6; Review 'Research on a phone'",
+   "status": "missing",
+   "evidence": "ResearchHome.tsx:207-231 has only h1 + actionBar (setup line or primary). In the real workspace (key set, batch launched) the bar collapses to barSpacer. Tools render after the reference section (251-256). measurements.json: 'Research a company' h2 at y=674 (1366) and 1084 (390); 'Find plants' button at y=1458 (390). The ResearchCompanyTool section (ResearchTools.tsx:155) has no id; DiscoverTool has id='find-similar' (257).",
+   "change": "Header row: `<h1>Research</h1>` + `<nav aria-label='Start new research'>` with two secondary outlined buttons-as-links: 'Find plants' (#find-similar) and 'Research a company' (#research-company). Neither is filled; the primary stays 'Run first research batch' or Retry. On click: preventDefault, scrollIntoView the section, focus its first input. Add id='research-company' to ResearchCompanyTool. Keep the DOM order reference → tools → history. At ≤720 the shortcuts wrap under the h1 with 44px targets.",
+   "files": [
+    "src/components/research/ResearchHome.tsx",
+    "src/components/research/ResearchTools.tsx",
+    "src/components/research/research.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "The 'Find plants' accessible name now exists as both a link and the submit button. Tests must query by role. The sticky header needs scroll-margin (.tool already has it).",
+   "testsAffected": [
+    "tests/ui-research-layout.test.ts:628-667 (order by headings still holds; add shortcut-in-first-view assertion at 390×844)",
+    "src/components/workflow/guide.ts CONTROLS.research (add shortcut controls)",
+    "scripts/acceptance/sop.mjs (Find plants button lookups)"
+   ]
+  },
+  {
+   "requirement": "Phone reference rows: company and city on the first line, actions on the next; remove the narrow two-column labels that force dates to wrap",
+   "source": "Design · Research; Review 'Research on a phone'",
+   "status": "missing",
+   "evidence": "research.module.css:251-306: at ≤720 each tr is a 2-column grid and .cellLabel shows 'Company brief' / 'East Bay matches'. The company name and city are on separate lines (companyPlace display:block). Capture research--390x844: rows ≈210-230px tall, True Story starts at y=784, and the reference section fills the first screen.",
+   "change": "At ≤720: `.batch .rowHead` becomes a flex-wrap line ('Mary's Gone Crackers · Reno, NV', with companyPlace inline). `.batch tr` becomes a single column. Actions sit on one flex-wrap line ('Open brief' · 'View 2 eligible'), with the secondary line ('2 need review' link) under the matches action. Hide .cellLabel (link names already carry sr-only context). With the shared provenance line, per-cell dates go away. Target row height ≤ ~110px.",
+   "files": [
+    "src/components/research/research.module.css",
+    "src/components/research/BatchTable.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Long company names must still wrap without horizontal scroll (noHorizontalScroll checks).",
+   "testsAffected": [
+    "tests/ui-research-layout.test.ts:628-667",
+    "src/components/workflow/Previews.tsx:202 (cellLabel example)"
+   ]
+  },
+  {
+   "requirement": "History rows show search name, result count and date, with the original long query available on expansion",
+   "source": "Design · Research ('In history, show the search name, result count and date, with the original long query available on expansion'); Usability item 6 (dates attributable)",
+   "status": "partial",
+   "evidence": "ResearchLists.tsx:28-49: each SearchRow is one Link wrapping name + ellipsized queryText (full text only in a title tooltip, which keyboard and touch users can't reach) + count + StatusPill ('Done') + ProvenanceBadge. BriefRow (51-73) also shows a 'Ready' pill on every ready brief.",
+   "change": "SearchRow becomes `<li>` with a grid: name Link · count (searchCountText) · date (fmtDateWithYear(executedAt ?? createdAt), prefixed with provenance only when not live, e.g. 'Saved public record · Nov 18, 2026'; always for fixture) · StatusPill only for non-succeeded states (Setup needed / Retry / Live pending). Below the grid, outside the link: `<details><summary>Query</summary><p>{displayQueryText(queryText, false)}</p></details>`. BriefRow drops the pill for 'ready' and keeps place/territory/date.",
+   "files": [
+    "src/components/research/ResearchLists.tsx",
+    "src/components/research/research.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Keep every history link present inside the closed group disclosures (tests rely on hrefs).",
+   "testsAffected": [
+    "tests/ui-research-lists.test.ts:199-228",
+    "tests/ui-daily-dates.test.ts:70",
+    "tests/ui-research-layout.test.ts:658-660"
+   ]
+  },
+  {
+   "requirement": "Give each research state a next step (Research home cells)",
+   "source": "Usability item 5 title ('Give each research state a next step'); Review §6",
+   "status": "partial",
+   "evidence": "batchRows.ts already covers Setup needed → /settings (215, 264), failed → Retry, Pick a site → brief, and 'Waiting on brief' with a reason. Gaps: a blocked discovery (324) shows only its reason plus Retry when canRetry. Blocked runs have no saved search, e.g. 'Reference brief has no verified operating evidence … research or confirm the company first' (discovery.ts:793-797). Zero results show only 'Open search'. Review-only lands at the top of the page.",
+   "change": "For a blocked discovery whose dependency brief exists, add href = briefHref(dep.outputBriefId) with actionLabel 'Open brief to confirm evidence'. Zero and review-only use the variants in the action-label item. The search page uses Edit this search and held-first ordering (see those items).",
+   "files": [
+    "src/components/research/batchRows.ts",
+    "src/components/research/BatchTable.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/ui-research-rows.test.ts (blocked case)",
+    "tests/ui-research-lists.test.ts:178-189",
+    "src/components/workflow/guide.ts CONTROLS.research.blocked"
+   ]
+  },
+  {
+   "requirement": "Match list order: title, result counts and scope, compact filter toolbar, then facilities; match criteria and contextual help together, small at rest; remove low-value header material",
+   "source": "Design · Match list; Design verification; Usability item 6 ('On desktop shorten repeated labels')",
+   "status": "partial",
+   "evidence": "SavedSearchView.tsx:264-388 renders: back link, h1, metaRow (count, territory, 'Reference:' link, ProvenanceBadge pill, 'How to evaluate matches' link), a separate 'Match criteria' row and a divider. Filters follow (461-527), then the glossary (528). measurements.json: firstFacilityY 440 (1366), 528 (840), 553 (390); criteria y=175/249, filters y=232/306, glossary y=282 (open) / 440.",
+   "change": "Header: back link; h1; one scope line `{countText} · {territory} · Reference: {link} · {provenance as plain text}` (no pill); one help row with three compact controls side by side: 'Match criteria' and 'Match types' (disclosure buttons with aria-expanded/aria-controls, panels opening full-width below the row; not <details> inside a flex row) and the 'How to evaluate matches' guide link. Then the filter toolbar, then the results. Keep the criteria panel content as is.",
+   "files": [
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/research/research.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Panels opening below a shared row need a clear relationship (aria-controls plus a visible heading in each panel).",
+   "testsAffected": [
+    "tests/ui-research-rows-render.test.ts:90-113",
+    "tests/ui-research-matches-fixes.test.ts:157-170",
+    "tests/ui-research-layout.test.ts:489-505",
+    "src/components/workflow/guide.ts:238,252 CONTROLS.matches.criteria/kindHelp"
+   ]
+  },
+  {
+   "requirement": "Collapse the glossary by default and keep its definitions",
+   "source": "Usability item 5; Review §4 ('Default the glossary closed, keep the three match definitions accessible'); Design · Match list ('Keep the glossary in a labeled disclosure')",
+   "status": "partial",
+   "evidence": "SavedSearchView.tsx:153-158: `helpOpen` starts true and closes only when matchMedia(max-width:720px) matches. Captures snack--1366x768 and protein--1366x768 show the definitions open (≈87px) above the rows and above the held list (kindTagsShown, 580-583).",
+   "change": "useState(false) and delete the matchMedia effect. Keep exactly one `<dl id='match-kind-help'>` in the DOM (closed) so `aria-describedby='match-kind-help'` on the Match kind group still resolves. Move the disclosure into the header help row (match-list order item). Keep the CORE_HELP_KINDS rule.",
+   "files": [
+    "src/components/research/SavedSearchView.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/ui-research-rows-render.test.ts:99-113 (position after Filters / before first row)",
+    "tests/ui-research-matches-fixes.test.ts:157-165 (position right above #needs-review)",
+    "src/components/workflow/guide.ts:252"
+   ]
+  },
+  {
+   "requirement": "'Edit this search' on a zero-result run: restore the original query, reference and territory; create a new run only on submission; keep the original run in history",
+   "source": "Usability item 5; Review §6; Review pilot table ('Recover from World Pantry's zero results … in at most two actions')",
+   "status": "missing",
+   "evidence": "SavedSearchView.tsx:400-412: an empty succeeded search shows '0 matches' and a link to a blank /research#find-similar. SavedSearchView.tsx:415-449: World Pantry shows '0 matches · 1 result was removed by validation… · See what was removed'. firstScreenMessage (matchFields.ts:284-303) uses jump 'find' only when nothing was removed. DiscoverTool (ResearchTools.tsx:196-310) takes no initial values. POST /api/discover (src/app/api/discover/route.ts) accepts {query, kind, referenceBriefId, name} and always uses getActiveTerritory. search-fulfillment.json: run.input.query is the original request (no '· from brief' tail), referenceBriefId brief_c55518…, plus a territory snapshot.",
+   "change": "Refactor DiscoverTool to accept `initial?: {query, referenceBriefId, name}`, `submitLabel` and `idPrefix`. Show it on the search page in a disclosure 'Edit this search' (button aria-expanded, panel id='edit-search'; opens on load when location.hash === '#edit-search'). Show it when status === 'succeeded' and eligible+review === 0 (both the empty case and the removed/rejected-only case), as the first action before 'See what was removed'. Prefill: query = data.run?.input.query (a DiscoveryInput) ?? displayQueryText(data.queryText, true); reference = data.referenceBriefId; name = `${data.name} · revised` (editable). Territory is read-only, from GET /api/settings/territory, with a note when it differs from data.territory?.id ('This search used X; a new run searches Y'). Submit → POST /api/discover → useRunPoll → router.push(new search). Nothing is posted before submit; submit is disabled while working (existing); the original saved search is untouched. Add `edit: boolean` to FirstScreenMessage.",
+   "files": [
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/research/ResearchTools.tsx",
+    "src/components/research/matchFields.ts",
+    "src/components/research/research.module.css"
+   ],
+   "apiOrDataNeeds": "None required. Optional: DiscoverRequest.fromSearchId to record lineage (show 'Revised from …' in history). Do not copy the batch criteriaHint by default: edited wording drives criteria through matchTaxonomy in deriveCriteria (discovery.ts:209-216).",
+   "risk": "Batch criteriaHint (definitions.ts:107-150) is not carried, so the revised criteria differ by design; say so in one line. searchedSummary can be stale (fulfillment's ends '… 2 matches'), so don't show it in the edit panel. The active territory may differ from the snapshot.",
+   "testsAffected": [
+    "tests/ui-research-rows-render.test.ts:267-286 (message jumps, 'Find similar plants' link)",
+    "new unit + browser tests: prefill values, no POST before submit, original search still listed",
+    "src/components/workflow/guide.ts:556 (World Pantry worked decision) + new CONTROLS entry",
+    "tests/workflow-guide.test.ts"
+   ]
+  },
+  {
+   "requirement": "On review-only runs, take the rep straight to the held list",
+   "source": "Usability item 5; Design · Research (True Story variant)",
+   "status": "partial",
+   "evidence": "The True Story cell links to the top of /research/searches/{id} (batchRows.ts:300). SavedSearchView.tsx:415-424 renders the boxed message 'No eligible matches yet — 3 need review' + a 'Review them' anchor. The glossary is open above the held list. Capture protein--1366x768: 'Needs review (3)' at y≈476, first held row at 558 (634 at 390). There is no hash handling after the async load, so a #needs-review link has no target when Next tries to scroll.",
+   "change": "The Research cell href becomes `${searchHref(id)}#needs-review`. In MatchesBody, when groups.eligible.length === 0 && groups.review.length > 0, render the Needs review section directly after the header (before kind help, blocked and removed) and replace the boxed message with a one-line status under the counts ('Nothing eligible yet — confirm these first'). In SavedSearchView, once data is present: if location.hash names an element, open it if it is a <details> (openTarget exists), scrollIntoView, and focus the heading (tabIndex=-1).",
+   "files": [
+    "src/components/research/batchRows.ts",
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/research/matchFields.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Focus moves must not fight sessionStorage scroll restoration when returning from a facility.",
+   "testsAffected": [
+    "tests/ui-research-layout.test.ts:586-591",
+    "tests/ui-research-rows-render.test.ts:267",
+    "tests/ui-research-matches-fixes.test.ts:157-165"
+   ]
+  },
+  {
+   "requirement": "Compact filter toolbar; on narrow screens keep search visible and collect secondary filters under 'Filters' with the active count and a way to clear them; keep the Process filter",
+   "source": "Design · Match list; Usability item 5 ('Keep the existing Process filter available for larger lists')",
+   "status": "partial",
+   "evidence": "SavedSearchView.tsx:461-527: one flex-wrap bar holds the search input, kind chips, route chips, the Process <details> and Clear filters. research.module.css:617-623, 1154-1157: the search goes full width on phones. Capture snack--390x844: input at y=328 and chips on two rows (371, 413), ≈130px. No Filters disclosure exists.",
+   "change": "Toolbar = [search input][≤720 only: `<button aria-expanded aria-controls='filter-panel'>Filters{n ? ` · ${n} on` : ''}</button>` + ghost 'Clear' when n>0][panel id='filter-panel': kind chips · route chips · Process · Clear filters]. n = kinds + route + processes (text excluded) via a new activeFilterCount() in searchFilters.ts. The panel is always visible ≥721px (CSS) and hidden on phones unless open (state). Keep role='group' aria-label='Filters' and the 'Match kind' / 'Phone route' group labels.",
+   "files": [
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/research/searchFilters.ts",
+    "src/components/research/research.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Browser scripts that click chips at 390 must open the toggle first.",
+   "testsAffected": [
+    "scripts/acceptance/research-to-call.mjs:92-124",
+    "scripts/acceptance/sop.mjs:428-440",
+    "tests/ui-research-filters.test.ts",
+    "src/components/workflow/guide.ts CONTROLS.matches (add 'Filters' toggle, when: narrow screens)"
+   ]
+  },
+  {
+   "requirement": "One shared grid on desktop for checkbox, facility, fit, contact route and details (headings and row values on the same tracks)",
+   "source": "Design · Match list; Design audit table ('column headings and row values start at different positions'); Design · Structure",
+   "status": "partial",
+   "evidence": "research.module.css:772-791 applies `40px minmax(0,1.1fr) minmax(0,1.6fr) minmax(0,1.15fr) auto` separately to .resultsHead (4 children, so the auto track is empty) and to each .rowLine (auto = width of the Details button), so the fr tracks resolve differently. measurements.json headerAlignment at 1366 and 840: 'Why it fits: Δx -26', 'Route and next step: Δx -63'.",
+   "change": "Replace the `auto` track with a fixed shared track sized for the new label (e.g. 10.5rem) in both .resultsHead and .rowLine, or use one grid with `grid-template-columns: subgrid` on ul/li/.rowLine. Add an aria-hidden 5th header cell. Header labels: 'Facility · N', 'Why it fits', 'Contact route', and blank for the last. Add a regression asserting header-label x == first-row cell x (±2px) at 1366.",
+   "files": [
+    "src/components/research/research.module.css",
+    "src/components/research/SavedSearchView.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Held rows (data-field='review-reason') and the new source-group rows must use the same tracks.",
+   "testsAffected": [
+    "tests/ui-research-layout.test.ts:400-445",
+    "src/components/workflow/guide.ts:255-256 (whyItFits / routeNext labels)"
+   ]
+  },
+  {
+   "requirement": "Each eligible row shows one supported reason with its source year: Firebrand reads 'Baking and mixing documented here in 2022.' instead of the repeated 'Baking and mixing on site — Firebrand Artisan Breads makes … baking and mixing on site'",
+   "source": "Design · Match list (Firebrand reference row); Usability item 3; Review §4",
+   "status": "partial",
+   "evidence": "MatchRows.tsx:336-347 renders `sharedWorkflow — shortReason` + kind tag + ScopeChip. search-snack.json Firebrand: sharedWorkflow 'Baking and mixing on site'; shortReason 'Firebrand Artisan Breads makes bread and baked goods, with baking and mixing on site.' (shortReasonOf, discovery.ts:1644-1666, strips '(alameda.legistar.com, documented in 2022)', losing the year); whatHappens scope 'historical', publishedAt 2022-09-20, giving the chip 'Historical (2022)'. Measured fit text repeats the clause.",
+   "change": "Add a shared pure fitLine() (new src/lib/fitLine.ts, used by the discovery read model, facility call prep and Calls). Inputs: sharedWorkflow without ' on site' / ' at this site'; scope and document year of the accepted evidence supporting it (fallback whatHappens.scope/source.publishedAt); matchKind. Rules: site or historical with year → '{Workflow} documented here in {year}.'; site without year → '{Workflow} documented at this site.'; company → '{Workflow} documented company-wide ({year}).'; product_comparison → 'Makes {products} here ({year} source); no shared work step documented.'. Return it as SearchResultView.fitLine. On the client, fitText(r) = r.fitLine ?? the current composition. Show the ScopeChip only for company or unverified scope, since the year is now in the sentence. The full reason stays in Evidence & details. Held rows never use fitLine.",
+   "files": [
+    "src/lib/fitLine.ts (new)",
+    "src/lib/research/discovery.ts",
+    "src/lib/api-types.ts",
+    "src/components/research/MatchRows.tsx",
+    "src/components/research/matchFields.ts"
+   ],
+   "apiOrDataNeeds": "SearchResultView.fitLine?: string | null (optional; absent → old composition). The year is the document/publication date, never the retrieval date.",
+   "risk": "The year must come from the evidence behind the workflow, not the newest retrieval. Keep the historical meaning. No rule may name a company.",
+   "testsAffected": [
+    "tests/ui-research-rows-render.test.ts (why text)",
+    "tests/ui-research-rows.test.ts (shortReasonText)",
+    "tests/discovery-matching.test.ts / tests/discovery-review-fixes.test.ts (only if shortReason changes; prefer the new field)",
+    "tests/ui-copy-repeats.test.ts",
+    "tests/workflow-facts.test.ts (guide quotes of row text)"
+   ]
+  },
+  {
+   "requirement": "Route cell: 'Company line · Ask for the production or packing manager' beside the phone; dated-route age beside the route; long basis/date line into details; route corrections in details",
+   "source": "Design · Match list; Usability item 3; Usability item 6 ('shorten … source lines while keeping meaningful age and route caveats in view')",
+   "status": "partial",
+   "evidence": "MatchRows.tsx:88-115 RouteBlock renders 'Company line (510) 868-0142', then the basis 'Published · Page date unknown · Retrieved Nov 18, 2026' (matchFields.ts:417-430), then 'Ask for: Production / packing manager'. For TCHO the age ('Dated Sep 30, 2021') appears only inside the long basis line. bestRoute exposes dates only as display words (discovery.ts:1838-1850). sourceDate is a retrieval date for Firebrand ('2026-11-18'), so the age can't be computed safely.",
+   "change": "Line 1: phone (bold, tabular). Line 2: '{Route type} · Ask for {askForPhrase}', where 'Production / packing manager' becomes 'the production or packing manager' and a named contact 'Brad Kintzer — Chief Chocolate Maker' becomes 'Brad Kintzer, Chief Chocolate Maker'. Line 3, only when the route's document date is older than 12 months: amber text 'Number dated 2021'. DNC and Needs a number stay as they are. Move the basis + document date + retrieval date (kept separate) into a 'Contact route' block in Evidence & details.",
+   "files": [
+    "src/components/research/MatchRows.tsx",
+    "src/components/research/matchFields.ts",
+    "src/lib/research/discovery.ts",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "SearchResultView.bestRoute.datedAt?: string | null (page/document date only); optional SearchResultView.askForKind?: 'contact' | 'role' (askForAt already knows). Add the same fields to QueueRoute so Calls and facility call prep stay consistent.",
+   "risk": "Telling a role from a named contact by parsing ' — ' is fragile; prefer askForKind.",
+   "testsAffected": [
+    "tests/ui-research-rows-render.test.ts (route text)",
+    "tests/ui-research-citations.test.ts",
+    "tests/review-date-wording.test.ts",
+    "tests/ui-copy-repeats-dates.test.ts",
+    "src/components/workflow/guide.ts:257 CONTROLS.matches.askFor ('Ask for:')"
+   ]
+  },
+  {
+   "requirement": "Readable row order on mobile (name and city, one fit sentence, route and role); shorten repeated labels; keep curated-record provenance visible and the live-run vs saved-evidence distinction",
+   "source": "Design · Match list; Usability items 1, 3 and 6",
+   "status": "partial",
+   "evidence": "MatchRows.tsx:82-85: placeLine puts 'Alameda, CA · In territory · Alameda Point' on every eligible row, though eligible already implies inside. 331-332: the row note 'Same site also listed as TCHO Chocolate — Berkeley site' adds 2 lines at 390. Row provenance appears only in Details 'Record' (225): the snack header says 'Live research · Nov 19, 2026' while both eligible rows have provenance 'saved' (curated, retrieved Nov 18). Kind tag and scope chip are bordered boxes (css 849-861).",
+   "change": "Eligible rows: place = 'City, ST · {zone}' (held and blocked rows keep the territory status). Move the same-site note into Details (linkedList is already there). When r.provenance !== data.provenance, add a 13px meta line 'Saved public record · Nov 18, 2026' (resultDate()) under the place. Make the kind label plain 13px text-2 with no border. Mobile CSS order: name → place/provenance → fit → kind → phone → route type · role → 'Evidence & details' as a small text button.",
+   "files": [
+    "src/components/research/MatchRows.tsx",
+    "src/components/research/research.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Distinct counts must not change; only presentation of the linked record moves.",
+   "testsAffected": [
+    "tests/ui-research-rows-render.test.ts",
+    "tests/ui-eligibility.test.ts",
+    "tests/ui-research-layout.test.ts:446-484",
+    "tests/ui-copy-dedupe.test.ts"
+   ]
+  },
+  {
+   "requirement": "Label the row disclosure 'Evidence & details' and make evidence a one-action disclosure",
+   "source": "Review §4; Usability item 3 ('one-action evidence disclosure'); Design ('Use a small text button for evidence')",
+   "status": "partial",
+   "evidence": "MatchRows.tsx:270-277: the DetailsButton text is 'Details' (+ sr-only ' for {name}'). MatchRows.tsx:210-220: inside the panel, sources sit in a second closed <details> 'Evidence (N sources)', so reaching a source takes two actions.",
+   "change": "Change the button text to 'Evidence & details' (sr-only ' for {name}'). In the panel, render the source index open at the first level (one row per source: title, domain, document date, excerpt count) with excerpts behind per-source disclosures, sharing the Evidence.tsx redesign. Keep 'Open facility record'.",
+   "files": [
+    "src/components/research/MatchRows.tsx",
+    "src/components/research/Evidence.tsx",
+    "src/components/research/research.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Evidence.tsx belongs to the brief/evidence owner; only add optional props.",
+   "testsAffected": [
+    "tests/ui-copy-dedupe.test.ts:322",
+    "tests/ui-research-rows-render.test.ts:143,166",
+    "tests/ui-research-citations.test.ts:364",
+    "tests/workflow-copy.test.ts:68",
+    "tests/workflow-guide.test.ts:180",
+    "src/components/workflow/guide.ts:259 (source 'Details<span'), steps.ts:78",
+    "scripts/acceptance/capture.mjs:748",
+    "scripts/acceptance/sop.mjs:439"
+   ]
+  },
+  {
+   "requirement": "Keep 'Packing method unconfirmed' visible when presenting a packing-related opener; no unsupported presupposition rendered in the match row",
+   "source": "Design · Match list; Usability item 3 (regression check for records rendered through that path)",
+   "status": "partial",
+   "evidence": "MatchRows.tsx:180-208: Details shows unconfirmed chips ('Bagging ?', 'Case packing ?') in the reason block and the opener in a separate block. search-snack.json Firebrand openingQuestion 'How are bagged loaves grouped into wholesale orders?' assumes bagging.",
+   "change": "When r.unconfirmed has a packing item (bag|case|pack|carton) and the opener mentions packing, put an amber text label 'Packing method unconfirmed' directly above the opener. Render r.openingQuestion verbatim from the corrected shared path (item-3 owner); no client rewrite. Add a render regression: a fixture with unconfirmed bagging must not show an opener asserting 'bagged'.",
+   "files": [
+    "src/components/research/MatchRows.tsx",
+    "src/components/research/matchFields.ts"
+   ],
+   "apiOrDataNeeds": "Depends on the item-3 fix in openingQuestionFor (discovery.ts:1512-1558) / talktrack.ts",
+   "risk": "none",
+   "testsAffected": [
+    "tests/ui-research-rows-render.test.ts",
+    "talktrack / review-briefs tests owned by item 3"
+   ]
+  },
+  {
+   "requirement": "Held results: show the missing fact in the row; put named businesses with an actionable verification question first",
+   "source": "Usability item 5; Review §6",
+   "status": "partial",
+   "evidence": "SavedSearchView.tsx:585-600 renders groups.review in rank order (protein: Fra' Mani, Interactive Properties Map, Meatco; snack: the directory first, Somersault second). MatchRows.tsx:400-424: ReviewRow shows 'Needs review', the full reason ('The match rests only on weak evidence: “sausages” — menu link on the company's own site … Confirm it before calling.') and 'Proposed: Company peer, unconfirmed'. 'Ask first' appears only for identity holds (406-410). Weak-evidence holds carry the generic opener 'What happens to finished product …'. EvidenceView has acceptance 'weak' + value ('sausages'; 'poultry', 'fresh pork').",
+   "change": "Add a pure heldSummary(r) in searchFilters.ts returning {group: 'named'|'source', missing, question}. weak_evidence_only → missing 'Not confirmed: {terms} made at this site (only a {menu link|business name|heading})', question 'Do you make {term} at the {city} site?'. possible_duplicate / same_site → 'Possibly the same site as {X}' / 'Is this the same site as {X}?'. Named site_unverified → 'Missing: street address' + identityQuestion. Otherwise the first sentence of the lead reason. Row shows: tag, missing fact (1 line), 'Ask first:' question, the proposed kind (existing wording), and the source link; full reasons move into Evidence & details. Named holds come first (stable by rank), then the source group (next item).",
+   "files": [
+    "src/components/research/searchFilters.ts",
+    "src/components/research/MatchRows.tsx",
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/research/research.module.css"
+   ],
+   "apiOrDataNeeds": "None required (EvidenceView.acceptance/value exist). Optional server heldPrompt for parity with the facility page.",
+   "risk": "Questions must be yes/no verification built only from the weak term, never asserting the process. Keep 'Proposed: … unconfirmed' (prior decision).",
+   "testsAffected": [
+    "tests/ui-research-matches-fixes.test.ts:140-170",
+    "tests/ui-research-rows-render.test.ts (held rows)",
+    "tests/review-held-rows.test.ts (server unchanged)",
+    "src/components/workflow/guide.ts CONTROLS.matches.needsReview"
+   ]
+  },
+  {
+   "requirement": "Group directories and maps under 'Sources needing a business name', keeping source URLs and the human review path",
+   "source": "Usability item 5; Review §6",
+   "status": "missing",
+   "evidence": "Directory and map holds render as facility rows inside Needs review, with the page title as the plant name: 'Interactive Properties Map — Oakland site' (protein) and 'Best 30 Wholesale Bakeries in Oakland, CA with Reviews — Oakland site' (snack, capture snack--1366x768 y≈794). Their reason code is directory_or_map_page (identity.ts:330-345), identityBasis 'unresolved'. facility-directory.json review.suggestedName is 'Fortune Cookie Factory' (not on FacilityCard).",
+   "change": "Split groups.review: rows whose lead reason code is directory_or_map_page go to review.sources. Render them after the named holds under `<h3 id='sources-needing-name'>Sources needing a business name (N)</h3>` with the note 'Pages that list several businesses or a map. Name the business before it can be called.' Row headline = street address + city (f.addressLine, f.city), never the page title. Secondary line: 'Listed on {domain}: “{title}”' with a ClaimSource link (URL kept). Then 'Ask first:' with the identity question (a suggested name is asked about, never asserted) and the link 'Name this business' → facility record (Use this name / Reject). No kind tag, no phone. Counts are unchanged (still needs review).",
+   "files": [
+    "src/components/research/searchFilters.ts",
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/research/MatchRows.tsx",
+    "src/components/research/research.module.css",
+    "src/lib/client/vocabulary.ts"
+   ],
+   "apiOrDataNeeds": "Optional FacilityCard.suggestedName (read.ts facilityCards) to show 'Suggested: Fortune Cookie Factory'.",
+   "risk": "Decide whether publisher_page and job_posting_address (identity.ts, not in IDENTITY_REVIEW_CODES) join this group. A record with no street address needs a fallback headline ('{city} listing').",
+   "testsAffected": [
+    "tests/ui-research-matches-fixes.test.ts (DIRECTORY fixture)",
+    "tests/ui-research-rows-render.test.ts",
+    "tests/ui-research-matches-fixtures.ts (add map-page hold without suggested name)",
+    "src/components/workflow/guide.ts evaluate-matches chapter"
+   ]
+  },
+  {
+   "requirement": "Unresolved identity is never headlined as a confirmed plant; the identity question comes ahead of contact data (match list part)",
+   "source": "Usability item 5; Review §3",
+   "status": "partial",
+   "evidence": "ReviewRow already leads with the identity reason + 'Ask first' and shows no phone (MatchRows.tsx:400-411). But the name link uses the page title + ' — Oakland site' (395-397). DetailsPanel shows 'Production plant' (FACILITY_TYPE_LABEL, 172) and 'What happens there: Crackers — baking on site' (175-178) unqualified. nextAction 'Verify who operates … — Company line · … — ask for the packaging manager' (198-207) puts routing in details before identity is known.",
+   "change": "For held.identity rows: the Site block label becomes 'Type stated on the page (business not identified)'; 'What happens there' becomes 'What the page lists' with ScopeChip 'unverified'; show only 'Verify who operates {address} before calling' (drop the route/role tail of nextAction); the headline follows the source-group item.",
+   "files": [
+    "src/components/research/MatchRows.tsx"
+   ],
+   "apiOrDataNeeds": "none (the facility-page headline belongs to the facility area)",
+   "risk": "none",
+   "testsAffected": [
+    "tests/ui-research-matches-fixes.test.ts",
+    "tests/ui-research-rows-render.test.ts"
+   ]
+  },
+  {
+   "requirement": "Selection bar: selected count and campaign action on one compact bar; review, clear and selected names behind an accessible disclosure; enough bottom inset; keyboard reachable",
+   "source": "Usability item 6; Design · Match list; Review 'Results on a phone' and §5",
+   "status": "partial",
+   "evidence": "SavedSearchView.tsx:662-720: the bar holds 'N selected', the hidden note + Show them, a 'Review selection' toggle, AddToCampaign, Clear selection, and an always-visible will-add sentence repeating the names. measurements.json: bar 87px (1366/840) and 146px (390), lines '1 selected Review selection / Add to campaign | Clear selection / Add to campaign adds 1 facility: Firebrand…', repeatsSelectedName true. It doesn't cover the last row (useBarSpace + env(safe-area-inset-bottom)).",
+   "change": "One line: [disclosure button '{n} selected' + chevron, aria-expanded, aria-controls='selection-review'] [when filters hide any: '· {k} hidden by filters' + 'Show them'] [Add to campaign, margin-left:auto]. The panel (inside the bar, above the line) lists the selected names with Remove buttons, plus 'Clear selection' and hidden marks. Remove the will-add sentence (the item-4 dialog states count and destination). Escape closes the panel and returns focus to the toggle. Keep useBarSpace and the safe-area padding. Target ≤64px plus the inset on a phone.",
+   "files": [
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/research/research.module.css",
+    "src/components/campaigns/AddToCampaign.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Several guide controls and scripts depend on 'Review selection' and data-field='will-add'. Keep a data-field hook inside the panel for scripts.",
+   "testsAffected": [
+    "tests/ui-research-rows-render.test.ts:310-380",
+    "tests/ui-research-layout.test.ts:430-580",
+    "tests/ui-research-matches-fixes.test.ts:236-243",
+    "scripts/acceptance/research-to-call.mjs:98-115",
+    "scripts/acceptance/sop.mjs:434",
+    "src/components/workflow/guide.ts:266-271 (selection/reviewSelection/remove/willAdd)",
+    "tests/workflow-copy.test.ts:174",
+    "src/components/workflow/Previews.tsx:280"
+   ]
+  },
+  {
+   "requirement": "One restrained highlight on selected rows",
+   "source": "Design · Match list ('On selected rows use one restrained highlight')",
+   "status": "partial",
+   "evidence": "research.module.css:741-744 gives selected rows a --select-bg background plus an inset 3px accent bar. The 'last opened' row (738-740) also uses an inset bar, so two different cues share one shape.",
+   "change": "Keep the checked box + 3px accent rule and drop the background (or keep only the tint). Mark 'last opened' with a small text cue ('Last opened') instead of a bar.",
+   "files": [
+    "src/components/research/research.module.css",
+    "src/components/research/MatchRows.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Status must stay recognizable without color.",
+   "testsAffected": [
+    "tests/ui-research-layout.test.ts (selected style checks, if any)",
+    "pilot visual capture"
+   ]
+  },
+  {
+   "requirement": "Distinguish eligible for campaign, usable phone route and evidence for workflow fit",
+   "source": "Usability item 5",
+   "status": "partial",
+   "evidence": "The header shows '2 eligible · 2 need review' (matchFields.ts:251-255). callableCount exists on SavedSearchSummary but isn't shown. The phone route appears only as the 'Callable' filter chip (searchFilters.ts:35-38) and per-row route. Workflow evidence appears only as the kind tag plus the glossary.",
+   "change": "The counts line adds '· N need a number' when eligible > callable (from data.callableCount or isCallable over groups.eligible). The glossary disclosure adds three one-line definitions from vocabulary.ts: Eligible = can join a campaign; Callable = has a phone route; match type = what evidence shows about the work. Product comparison keeps the explicit 'no shared work step' wording.",
+   "files": [
+    "src/components/research/matchFields.ts",
+    "src/components/research/SavedSearchView.tsx",
+    "src/lib/client/vocabulary.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Don't add a fit score.",
+   "testsAffected": [
+    "tests/ui-research-rows.test.ts (matchCountsText)",
+    "tests/ui-eligibility.test.ts"
+   ]
+  },
+  {
+   "requirement": "Preserve the weaker product-only distinction on TCHO",
+   "source": "Design · Match list",
+   "status": "done",
+   "evidence": "The TCHO row shows the kind 'Product comparison' (MatchRows.tsx:344; measurements kind 'Product comparison'). The glossary says '… Weaker than a peer'. noVerifiedPeersNote (matchFields.ts:316-329) covers all-product lists.",
+   "change": "No new work; keep the distinction when the fit sentence and the plain kind label replace the current row text (fitLine product_comparison wording: '…; no shared work step documented').",
+   "files": [
+    "src/components/research/MatchRows.tsx",
+    "src/components/research/matchFields.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Rewriting the fit line could drop it.",
+   "testsAffected": [
+    "tests/ui-research-rows-render.test.ts"
+   ]
+  },
+  {
+   "requirement": "First-view targets: at 1366×768 two comparable eligible rows including route and role; at 390×844 the first row's name, fit and route together",
+   "source": "Design · Verify the result visually",
+   "status": "partial",
+   "evidence": "measurements.json: 1366 eligibleRowsWithNameFitRouteRoleInFirstView = 2 (first row y=440); 840 = 2 (y=528); 390 = 0 (Firebrand at y=553 with its role below the fold; TCHO entirely below).",
+   "change": "Reached through the header, glossary, filter, fit, route and mobile-row items (≈200px saved on the phone). Strengthen the acceptance checks.",
+   "files": [
+    "tests/ui-research-layout.test.ts",
+    "scripts/acceptance/pilot-capture.mjs"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "The larger page-title token (design 28-32px) works against the phone target; use 24-26px at ≤720.",
+   "testsAffected": [
+    "tests/ui-research-layout.test.ts:489-505 (strengthen to name+fit+route at 390×844, two rows incl. role at 1366×768)"
+   ]
+  },
+  {
+   "requirement": "What Research must expose for Calls' empty-state shortcut: current-scope result sets with eligible counts, alias-safe distinct counts across searches, a link that opens the result set, curated-record provenance, and opening never mutates",
+   "source": "Usability item 1; Review §1",
+   "status": "partial",
+   "evidence": "GET /api/searches returns per-search eligibleCount as distinct canonical facilities (read.ts:623 searchCounts) plus provenance/isDemo/executedAt/territoryName. It returns no facility ids and no territory id, so Calls can't de-duplicate Firebrand/TCHO across 'East Bay snack & bakery plants' (2) and 'Saved East Bay public records' (5), or filter to the active territory. The search page only GETs (read-only), which is good. The back link is always '← Research' (SavedSearchView.tsx:264-267); there is no from=calls return.",
+   "change": "(a) Add eligibleFacilityIds (canonical) and territoryId to SavedSearchSummary, or add GET /api/research/eligible → {searches:[{id,name,eligible,review,provenance,date}], distinctEligible}. (b) Export searchTopicName(name, territoryName) from labels.ts ('East Bay snack & bakery plants' → 'snack & bakery') for the Calls label and the item-4 campaign name. (c) SavedSearchView reads ?from=calls and renders '← Calls' (fallback Research). (d) Keep the search page mutation-free.",
+   "files": [
+    "src/lib/research/discovery.ts",
+    "src/lib/read.ts",
+    "src/lib/api-types.ts",
+    "src/components/research/labels.ts",
+    "src/components/research/SavedSearchView.tsx"
+   ],
+   "apiOrDataNeeds": "SavedSearchSummary.eligibleFacilityIds?: string[]; territoryId?: string | null (or a new endpoint)",
+   "risk": "Topic-name stripping must be generic (territory prefix + trailing 'plants/facilities'), never seed-specific.",
+   "testsAffected": [
+    "tests/discovery-saved.test.ts",
+    "tests/acceptance-data-*.test.ts (counts)",
+    "tests/ui-queue-empty.test.ts (Calls owner)"
+   ]
+  },
+  {
+   "requirement": "Update affected Workflow examples and contextual return links to match the new Research and match-list labels",
+   "source": "Usability item 6; Review 'Workflow and navigation'",
+   "status": "partial",
+   "evidence": "The guide return link already exists (SavedSearchView.tsx:299-301 guideHref('evaluate-matches', …)). guide.ts CONTROLS (168-271), steps.ts:69,78,93, researchState.ts:169-175 and Previews.tsx:148,202,280 still name 'View 2 matches', 'Details', 'Review selection', 'East Bay matches' and 'What the match types mean'. guide.ts:556 tells World Pantry reps to use Find similar plants.",
+   "change": "After the label changes, update CONTROLS entries and their source strings, step text, previews and chapters (run-research, evaluate-matches, World Pantry → 'Edit this search', 'Sources needing a business name', 'Evidence & details', the selection disclosure).",
+   "files": [
+    "src/components/workflow/guide.ts",
+    "src/components/workflow/steps.ts",
+    "src/components/workflow/researchState.ts",
+    "src/components/workflow/Previews.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "workflow-guide.test.ts fails on any control whose source string no longer exists.",
+   "testsAffected": [
+    "tests/workflow-guide.test.ts",
+    "tests/workflow-copy.test.ts",
+    "tests/workflow-state.test.ts",
+    "tests/workflow-page-render.test.ts",
+    "tests/workflow-browser.test.ts",
+    "tests/workflow-facts.test.ts",
+    "scripts/e2e-ui.mjs:289"
+   ]
+  }
+ ],
+ "conflicts": [
+  "Scope: the Design prompt limits work to presentation, copy, layout and disclosure on existing rules, while Usability item 5 asks for new behavior ('Edit this search', held-row regrouping, review-only routing). Resolution: the Usability prompt is the behavior spec. Build Edit this search on the existing POST /api/discover and DiscoverTool, and do held grouping as presentation of existing review codes. No eligibility or review rule changes.",
+  "Research wording: Review §4 says 'Review 2 eligible' / '2 more need review'; Design says 'View 2 eligible' / '2 need review'; Usability item 1 (Calls) says 'Review 2 snack & bakery matches'. Resolution: Research cells use the Design wording, Calls uses the item-1 wording, and both come from one vocabulary helper so counts and nouns match.",
+  "Glossary: the prior UI-1 build and its tests keep the match-type definitions open beside the filters, and right above held rows on review-only pages (ui-research-rows-render 99-113, ui-research-matches-fixes 157-165). The new docs want them closed by default and placed with the match criteria. Resolution: closed, moved into the header help row as one instance; update the tests.",
+  "DESIGN.md (original) mandates the column 'East Bay matches' and 'choose Details for the source'. BatchTable hard-codes 'East Bay matches'. The new docs forbid hard-coded geography and ask for 'Evidence & details'. Resolution: the newer pilot docs win; update DESIGN.md's Workflow copy table along with the guide.",
+  "Type scale: IMPLEMENTATION_PLAN decision 6 sets 24px page titles, 20px sections, 16px body and 14px metadata. The Design prompt asks for 28-32px titles, 19-21px sections, 15-16px working text and 13-14px metadata. Resolution: adopt the design tokens in globals.css (UI-3 owner), but use 24-26px titles at ≤720 so the 390×844 first-row target holds. Remove the local 24px rules in research.module.css (.head, .searchHead h1).",
+  "Directory with a suggested name (snack 'Best 30 Wholesale Bakeries…' → 'Fortune Cookie Factory'): it is both 'a named facility with a question' and 'a directory'. Resolution: group by source type (directory_or_map_page) regardless of suggestion. Ask about the suggested name and never headline it, following the prior rule that a suggested name is asked about, never asserted.",
+  "Selection bar: prior UI-1 behavior, guide CONTROLS and the browser scripts require the always-visible 'Add to campaign adds N facilities: …' sentence and the 'Review selection' button. Usability item 6 and the Review want names, review and clear behind a disclosure, without repeating the name. Resolution: one compact line with an '{n} selected' disclosure; keep a data-field hook in the panel for scripts; update the guide and tests.",
+  "Fit sentence: the Design prompt gives exact Firebrand copy, while the prior decision that reasons come only from the overlap is built into server-side shortReasonOf. Resolution: implement a derived rule (workflow + evidence scope + document year) as a new optional fitLine field, not a per-record override, and leave shortReason consumers and tests intact.",
+  "Edit this search territory: the Review asks to 'restore … territory', but the discover API always uses the single active territory, and the Usability prompt says 'Use the existing territory settings'. Resolution: show the territory read-only, with a note when the active one differs from the search's snapshot. Don't add per-run territory choice.",
+  "Edit this search criteria: restoring the 'original query' doesn't restore the batch-only criteriaHint (definitions.ts), which the rep never saw. Resolution: don't carry criteriaHint by default, so the rep's edited wording drives the criteria. State that the run uses the rep's wording plus the reference brief.",
+  "Same-site note: the prior rule names a same-site record on its row; Usability item 6 asks to shorten repeated labels. Resolution: move the note into Evidence & details (it is already listed there). Distinct counts don't change.",
+  "Row provenance: the prior design keeps provenance only in Details, but Usability items 1 and 3 require curated public records and live-vs-saved evidence to stay visible. Resolution: show a row provenance line only when it differs from the search's own provenance, using the same rule as the Research shared provenance line."
+ ],
+ "sharedNeeds": [
+  "A shared fitLine() in src/lib, used by match rows, facility call prep ('Why this site') and Calls (item 3), so all three say 'Baking and mixing documented here in 2022'. The year is the document date, never the retrieval date.",
+  "Structured route data on SearchResultView.bestRoute and QueueRoute: datedAt (document date only) and askForKind ('contact'|'role'). Shared helpers askForPhrase() and routeAge(), so match rows, the facility page and Calls render 'Company line · Ask for the production or packing manager' and 'Number dated 2021' the same way.",
+  "Item-3 owner: openingQuestionFor / talktrack must stop presupposing unconfirmed steps ('bagged loaves'). The match row renders r.openingQuestion verbatim and adds a render regression.",
+  "Item-4 owner (AddToCampaign): a compact trigger for the selection bar; a suggestedName prop from searchTopicName(search.name) ('East Bay snack & bakery'); 'Create campaign with N facilities' copy. Cancel must leave the selection intact (it is already persisted per search in sessionStorage).",
+  "Item-1 owner (Calls empty state) consumes: searchHref(id), the '#needs-review' and '#edit-search' anchors, a '?from=calls' return link on the search page, eligibleFacilityIds/territoryId (or a new endpoint) for alias-safe distinct counts, searchTopicName(), and the same 'View N eligible / N need review' vocabulary.",
+  "Brief/evidence owner (Evidence.tsx): a first-level source index (title, publisher/domain, document date, excerpt count) that the match row's 'Evidence & details' panel can show open in one action. Only optional props.",
+  "Vocabulary additions in src/lib/client/vocabulary.ts: 'Evidence & details', 'Edit this search', 'Sources needing a business name', 'need review' / 'held', 'Packing method unconfirmed', 'Number dated {year}', 'All briefs and searches', 'need a number'.",
+  "Global tokens (UI-3 owner, globals.css): page and section title sizes, metadata size, a plain secondary-label style distinct from pills (pills only for selectable filters or consequential status), and an amber text-label style for uncertainty.",
+  "Workflow guide owner (item 6): update the CONTROLS registry source strings, steps, previews and chapters for every renamed control (View N eligible, Review N held, 0 matches / Edit search, Evidence & details, Filters toggle, '{n} selected' disclosure, shortcuts, Sources needing a business name).",
+  "A reusable hash-target helper (open a <details>, scroll, focus the heading) for links that land on async-loaded pages (#needs-review, #edit-search). The facility and brief return links can use it too.",
+  "Test fixtures (tests/ui-research-matches-fixtures.ts, invented names only): a weak-evidence named hold, a map-page hold without a suggested name, a directory hold with one, a historical dated route, a product comparison, a zero-result search with removed rows, and an eligible row from saved provenance inside a live search."
+ ]
+}

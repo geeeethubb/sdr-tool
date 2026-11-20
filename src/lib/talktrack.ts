@@ -6,23 +6,41 @@
  * street address, an unverified type, or an identity under review) the opener asks who operates the location and
  * what work happens there — never "who oversees packaging" at a site nobody has confirmed. The operating question
  * moves to the follow-ups.
+ *
+ * Questions never presuppose an unconfirmed step (docs/pilot/IMPLEMENTATION_PLAN.md decision 6): a supplied operating
+ * question is used only when usableQuestion() passes against what the site confirms; otherwise the question comes
+ * from confirmed steps or asks openly (src/lib/questions.ts). The reception opener is callprep.receptionOpener(), the
+ * same words as Calls and the facility page.
  */
 import type { FacilityType } from "./types";
+import { generatedQuestion, usableQuestion } from "./questions";
+import { packingNote, receptionOpener, siteNoun, sitePhrase } from "./callprep";
 
 export interface TalkTrackInput {
-  sdrName: string; // "Nick"
+  sdrName: string; // the configured rep name (SDR_NAME)
   callbackNumber?: string | null; // spoken in voicemail if configured
   city?: string | null;
   facilityType?: FacilityType;
+  /** Stored facility name; its " — " suffix names the site in the opener ("Alameda Point bakery"). */
+  facilityName?: string | null;
   operatorName?: string | null;
-  products?: string[]; // e.g. ["crackers"] — accepted evidence only
-  packFormats?: string[]; // e.g. ["bags", "shipping cases"]
-  workSteps?: string[]; // e.g. ["case packing"]
+  products?: string[]; // e.g. ["crackers"] — confirmed (verified + accepted) evidence only
+  packFormats?: string[]; // e.g. ["bags", "shipping cases"] — confirmed only
+  workSteps?: string[]; // e.g. ["case packing"] — confirmed only
+  /**
+   * Every value the site confirms (canonical values of acceptedFacilityTags). Defaults to products + workSteps +
+   * packFormats. A supplied or generated question may name only these.
+   */
+  confirmed?: string[];
+  /** Steps on record at the site that no source confirms there ("bagging"): they keep the packing caveat. */
+  unconfirmed?: string[];
+  /** "wholesale orders" when the site's evidence mentions wholesale (questions.packingChannel); default "shipping". */
+  channel?: "wholesale orders" | "shipping";
   targetRole?: string | null; // e.g. "packaging lead"
-  operatingQuestion?: string | null; // README/batch question, used verbatim when present
+  operatingQuestion?: string | null; // stored / hint question, used only when it passes the presupposition guard
   /**
    * The site is unresolved: verify it first. `observation` states what a source shows ("I saw Newark listed as a
-   * shipping point for World Pantry."), `questionThere` follows it in the opener, `question` stands alone.
+   * shipping point for Example Pantry."), `questionThere` follows it in the opener, `question` stands alone.
    * Omitted (or verified: true) = the site is verified and the usual packaging opener applies.
    */
   site?: { verified: boolean; observation: string; questionThere: string; question: string; place?: string | null };
@@ -38,6 +56,8 @@ export interface TalkTrack {
   siteVerified?: boolean;
   /** The site-verification question (set when siteVerified is false). */
   verifyQuestion?: string | null;
+  /** PACKING_UNCONFIRMED when a packing step on record is unconfirmed, or none is confirmed (callprep.packingNote); else null. */
+  unconfirmedNote?: string | null;
 }
 
 /**
@@ -50,15 +70,6 @@ export function identityQuestion(a: { suggestedName?: string | null; street?: st
   if (a.suggestedName && a.suggestedName.trim()) return `Is this ${a.suggestedName.trim()} at ${where}?`;
   return a.street ? `Who operates the site at ${where}, and what work happens there?` : `Who operates ${where}, and what work happens there?`;
 }
-
-const SITE_WORD: Record<FacilityType, string> = {
-  production_plant: "plant",
-  co_packer: "plant",
-  distribution_center: "distribution center",
-  fulfillment_center: "fulfillment center",
-  brand_office: "office",
-  unconfirmed: "site",
-};
 
 function roleFor(t: FacilityType | undefined, workSteps: string[]): string {
   if (t === "fulfillment_center" || t === "distribution_center") return "fulfillment and packing";
@@ -80,19 +91,23 @@ export function isPluralNoun(phrase: string): boolean {
 }
 
 export function buildTalkTrack(i: TalkTrackInput): TalkTrack {
-  const site = SITE_WORD[i.facilityType ?? "unconfirmed"];
-  const where = i.city ? `the ${i.city} ${site}` : `your ${site}`;
   const steps = i.workSteps ?? [];
   const area = roleFor(i.facilityType, steps);
   const product = i.products?.[0] ?? null;
-  const plural = product ? isPluralNoun(product) : true;
+  const plural = product ? isPluralNoun(product) : false;
   const cb = i.callbackNumber ? ` You can reach me at ${i.callbackNumber}.` : "";
+  // What the site confirms (verified + accepted). Callers that know more than the products and steps they pass
+  // (the brief: every accepted tag) pass it explicitly; the guard never sees anything else.
+  const confirmed = (i.confirmed ?? [...(i.products ?? []), ...steps, ...(i.packFormats ?? [])]).map((v) => v.toLowerCase().trim()).filter(Boolean);
+  const unconfirmedNote = packingNote({ confirmed, unconfirmed: i.unconfirmed ?? [] });
+  // A stored or hint question is used only when it presupposes nothing the site does not confirm (decision 6).
+  const usable = usableQuestion(i.operatingQuestion, confirmed);
 
   if (i.site && !i.site.verified) {
     const place = i.site.place ?? i.city ?? null;
     const about = place ? `the ${place} location` : "your location";
     const followUps: string[] = [];
-    if (i.operatingQuestion && i.operatingQuestion.trim()) followUps.push(i.operatingQuestion.trim());
+    if (usable) followUps.push(usable);
     followUps.push("Who would know what work happens at that site day to day?");
     return {
       switchboardOpener: `Hi, this is ${i.sdrName} with Formic. ${i.site.observation} ${i.site.questionThere}`,
@@ -102,25 +117,19 @@ export function buildTalkTrack(i: TalkTrackInput): TalkTrack {
       question: i.site.question,
       siteVerified: false,
       verifyQuestion: i.site.question,
+      unconfirmedNote,
     };
   }
 
-  const switchboardOpener = `Hi, this is ${i.sdrName} with Formic. Who oversees ${area} at ${where}?`;
+  // The reception line names the site in the same words as Calls and the facility page (src/lib/callprep.ts).
+  const site = sitePhrase({ facilityName: i.facilityName ?? null, city: i.city ?? null, noun: siteNoun({ facilityType: i.facilityType ?? null, confirmedTags: confirmed }) });
+  const where = `the ${site}`;
+  const switchboardOpener = receptionOpener(i.sdrName, site);
 
-  let question: string;
-  if (i.operatingQuestion && i.operatingQuestion.trim()) {
-    question = i.operatingQuestion.trim();
-  } else if (product && steps.some((s) => /case|carton/.test(s))) {
-    question = `Once the ${product} ${plural ? "are" : "is"} packed, how ${plural ? "do they" : "does it"} get into shipping cases?`;
-  } else if (steps.some((s) => /kit|bundl|variety/.test(s))) {
-    question = "Who oversees packing when the same assortment runs for several customers?";
-  } else if (steps.some((s) => /pallet/.test(s))) {
-    question = "How do finished cases get onto pallets at the end of the line today?";
-  } else if (product) {
-    question = `Once the ${product} ${plural ? "come" : "comes"} off the line, how ${plural ? "do they" : "does it"} get into shipping cases?`;
-  } else {
-    question = "What happens to finished product between the end of the line and the shipping dock?";
-  }
+  // Questions about a case, kit or pallet step only for a CONFIRMED step; otherwise the open packing question.
+  const question =
+    usable ??
+    generatedQuestion({ confirmed, steps, product, plural, channel: i.channel ?? "shipping" });
 
   const operatorOpener = `Hi, this is ${i.sdrName} with Formic — quick question about ${where}. ${question}`;
 
@@ -134,5 +143,5 @@ export function buildTalkTrack(i: TalkTrackInput): TalkTrack {
 
   const voicemail = `Hi, this is ${i.sdrName} with Formic. I'm trying to reach whoever handles ${area} at ${where} — we help plants automate repetitive packing and palletizing work.${cb} Thanks.`;
 
-  return { switchboardOpener, operatorOpener, followUps: followUps.slice(0, 2), voicemail, question };
+  return { switchboardOpener, operatorOpener, followUps: followUps.slice(0, 2), voicemail, question, unconfirmedNote };
 }

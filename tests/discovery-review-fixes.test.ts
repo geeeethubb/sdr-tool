@@ -143,7 +143,8 @@ describe("live discovery names each business from its own page", () => {
     // The bold phone is not repeated in the next action under it.
     expect(harbor.facility.bestPhone?.display).toBe("(510) 555-0190");
     expect(harbor.nextAction).not.toContain("555-0190");
-    expect(harbor.nextAction).toMatch(/^Facility switchboard · dated /);
+    // The one stored format (decision 6, callprep.nextActionLine): routing instruction, then the route's date clause.
+    expect(harbor.nextAction).toMatch(/^Site switchboard · Ask for .+ · dated /);
   });
 
   it("a run stopped by its time limit reads no more pages and saves no search", async () => {

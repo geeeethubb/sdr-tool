@@ -12,9 +12,20 @@
  * Filters are named after real attributes: match kind, callability, and ChemE-relevant processes found in the
  * match's own evidence. Within a group chips are OR'ed; across groups they are AND'ed.
  */
-import type { SearchResultView } from "@/lib/api-types";
+import type { SearchResultView, SourceView } from "@/lib/api-types";
 import { PROCESS_FILTERS, type MatchKind } from "@/lib/types";
-import { DNC_LABEL, MATCH_KIND_LABEL, NEEDS_NUMBER_LABEL, RESULT_REVIEW_LABEL, TERRITORY_LABEL, isDuplicateReason, isIdentityReason, orderReviewReasons } from "@/lib/client/vocabulary";
+import {
+  DNC_LABEL,
+  MATCH_KIND_LABEL,
+  NEEDS_NAME_CODES,
+  NEEDS_NUMBER_LABEL,
+  RESULT_REVIEW_LABEL,
+  TERRITORY_LABEL,
+  isDuplicateReason,
+  isIdentityReason,
+  listingFallback,
+  orderReviewReasons,
+} from "@/lib/client/vocabulary";
 import { identityQuestion } from "@/lib/talktrack";
 
 export type RouteFilter = "callable" | "needs_number";
@@ -232,6 +243,57 @@ export function heldKindText(r: Pick<SearchResultView, "matchKind">, held: Pick<
   return `Proposed: ${MATCH_KIND_LABEL[r.matchKind]}, unconfirmed`;
 }
 
+/* ------------------------------------------------------------------ */
+/* Held rows: named businesses first, then sources needing a name (UR7) */
+/* ------------------------------------------------------------------ */
+
+export type HeldGroup = "named" | "needs_business_name";
+
+/**
+ * Where a held row is listed (decision 8): a record that is a page, not a business (a directory or map page, a job
+ * posting, a generic or tagline title) goes under "Sources needing a business name" — by its source kind, even when a
+ * name is suggested — and everything else is a named hold. The server's heldGroup wins; else the lead review code.
+ */
+export function heldGroupOf(r: Pick<SearchResultView, "reviewReasons" | "facility"> & Partial<Pick<SearchResultView, "heldGroup">>): HeldGroup {
+  if (r.heldGroup === "named" || r.heldGroup === "needs_business_name") return r.heldGroup;
+  const codes = [...(r.reviewReasons ?? []), ...(r.facility.reviewReasons ?? [])].map((x) => x.code);
+  return codes.some((c) => NEEDS_NAME_CODES.has(c)) ? "needs_business_name" : "named";
+}
+
+/** Held rows split for the list: named holds first (in their order), then the sources needing a business name. */
+export function splitHeld<T extends Pick<SearchResultView, "reviewReasons" | "facility"> & Partial<Pick<SearchResultView, "heldGroup">>>(rows: T[]): { named: T[]; sources: T[] } {
+  const named: T[] = [];
+  const sources: T[] = [];
+  for (const r of rows) (heldGroupOf(r) === "needs_business_name" ? sources : named).push(r);
+  return { named, sources };
+}
+
+/** The one missing fact a held row states (the server's, else its lead review reason). */
+export function heldMissingFact(r: Partial<Pick<SearchResultView, "missingFact">>, held: Pick<HeldReason, "lead">): string {
+  return r.missingFact?.replace(/\s+/g, " ").trim() || held.lead;
+}
+
+/** The yes/no question to ask first (the server's, else the identity question); null when none applies. */
+export function heldVerifyQuestion(r: Partial<Pick<SearchResultView, "verifyQuestion">>, held: Pick<HeldReason, "question">): string | null {
+  return r.verifyQuestion?.replace(/\s+/g, " ").trim() || held.question || null;
+}
+
+/** A source row's headline: street and city, never the page title ("221 7th St, Oakland"), else "<city> listing". */
+export function sourceRowHeadline(r: Pick<SearchResultView, "facility">): string {
+  const street = r.facility.addressLine?.replace(/\s+/g, " ").trim();
+  const city = r.facility.city?.trim() || null;
+  return street ? [street, city].filter(Boolean).join(", ") : listingFallback(city);
+}
+
+/** The page a held identity record came from: the server's identitySource, else the source behind its claims. */
+export function identitySourceOf(
+  r: Pick<SearchResultView, "whatHappens" | "addressClaim"> & Partial<Pick<SearchResultView, "identitySource">>,
+): Pick<SourceView, "url" | "title" | "domain"> | null {
+  if (r.identitySource?.url) return r.identitySource;
+  const s = r.whatHappens?.source ?? r.addressClaim?.source ?? null;
+  return s ? { url: s.url, title: s.title, domain: s.domain } : null;
+}
+
 /** Word patterns per process (stems cover "bagged", "bakery", "roastery", "brewery", "sealed" …). */
 const PROCESS_PATTERNS: Record<ProcessFilter, RegExp> = {
   blending: /\bblend(?:s|ed|ing|er|ers)?\b/i,
@@ -399,6 +461,11 @@ export function hiddenSelectionText(n: number): string {
 
 export function toggle<T>(list: T[], value: T): T[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+}
+
+/** Chip filters on (kinds + route + processes; the always-visible text search is not counted): "Filters (2)". */
+export function activeFilterCount(f: SearchFilterState): number {
+  return f.kinds.length + f.route.length + f.processes.length;
 }
 
 export function hasActiveFilters(f: SearchFilterState): boolean {

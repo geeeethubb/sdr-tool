@@ -1,0 +1,551 @@
+{
+ "area": "Company Brief, facility record and evidence presentation (Usability prompt items 2 and 3 as rendered in the UI; Design \"Company Brief and facility · a short front page with inspectable evidence\" with the 3-part evidence redesign; Review §2, §3 and \"Facility detail on desktop\"). Repo root <repo>. Evidence comes from code, the BEFORE captures and measurements in test-results/pilot-before/ (captured from workspace-copy.sqlite, sha e807b7f0…), the API payloads in test-results/pilot-before/api/*.json, and read-only queries on a scratch copy of test-results/pilot-baseline/workspace-copy.sqlite (<scratch>/pilot-assess/db/). Real data: Mary's brief has 52 evidence rows from 9 sources. The Nevada GOED packet has 23 rows and 21 distinct excerpts: 18 saved rows and 5 live re-reads dated Nov 19. Mary's evidence includes 3 Markdown-link quotes (one of them rejected) and 1 meta-og quote; the whole workspace has 54 such scraped quotes among 269 evidence rows. 412 of the workspace's 422 sources have no page date. All three briefs are out-of-territory references: Mary's has 2 eligible and 2 held; World Pantry has 0 eligible, 0 held and 1 removed, and its site is held for review; True Story has 0 eligible, 3 held and 5 removed. Nothing was written to the repo or ./data.",
+ "items": [
+  {
+   "requirement": "Out-of-territory reference: show site, city and territory status near the title (\"Reference site · Reno, NV · Outside your territory\" / Design: \"Outside territory · Reference company\" together with the company and Reno location).",
+   "source": "Usability prompt #2; Review §2 Edit; Design · Company Brief and facility",
+   "status": "partial",
+   "evidence": "BriefView.tsx:428-458: the header shows h1 \"Mary's Gone Crackers\", the headline \"Reno, NV cracker plant operated by Rosseau Inc. …\", Live research and \"Researched Nov 19, 2026\". Territory appears only inside the Call prep Site row (BriefView.tsx:499-506: \"Outside territory · Reference company\"). Capture brief--1366x768.png puts it at y≈383, below the address and its citation.",
+   "change": "Add an identity line directly under the h1, before the provenance row: `Reference site · {site descriptor}, {City, ST} · {territoryText(status, zone)}`, for example \"Reference site · Reno plant, Reno, NV · Outside territory\". The site descriptor is the part of brief.facilityName after \" — \" (fall back to \"Site\"). City and state come from brief.city/brief.state. The rule is isReference = territoryStatus !== 'inside' (outside or unverified). Keep the vocabulary label TERRITORY_LABEL.outside (\"Outside territory\"); see conflicts. Remove the territory and \"Reference company\" spans from the Site row once the line exists. For in-territory briefs show `{City, ST} · In territory · {zone}` on the same line without \"Reference site\".",
+   "files": [
+    "src/components/research/BriefView.tsx",
+    "src/components/research/brief.module.css",
+    "src/components/research/labels.ts"
+   ],
+   "apiOrDataNeeds": "none (brief.city, brief.state, brief.facilityName and territoryStatus already exist)",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts (site row: 'Outside territory', 'Reference company')",
+    "tests/ui-brief-layout-fixtures.ts",
+    "src/components/workflow/guide.ts CONTROLS brief.outside/referenceCompany → tests/workflow-guide.test.ts"
+   ],
+   "risk": "Low. The guide's `referenceCompany` control source text moves."
+  },
+  {
+   "requirement": "Lead a reference brief with its local matches, how many are eligible or held, and the product/process that connects them (\"Review 2 eligible East Bay plants\" followed by the connecting product or process). Never hard-code East Bay.",
+   "source": "Usability prompt #2; Review §2 Edit and Pass condition; Design · Company Brief (\"Place the existing East Bay matches action there\")",
+   "status": "partial",
+   "evidence": "BriefView.tsx:589-606 renders a literal \"View East Bay matches\" button (primary when matchesPrimary) at the bottom of the Call prep panel. measurements.json brief.matchesActionY is 835 at 1366×768 and 1227 at 390×844, so the button is below the first screen at both sizes. Counts (\"2 eligible · 2 need review\") appear only inside the closed \"Similar facilities\" disclosure (BriefView.tsx:844-856). The words \"East Bay\" are hard-coded in BriefView.tsx:592 and 604 and in guide.ts:222.",
+   "change": "Right after the identity line, add `<section id=\"local-matches\" aria-labelledby=\"local-matches-h\">` with heading `Local matches` and, when known, ` · {territoryName}`. Render one row per derived search: the search name; the primary button `Review {eligible} eligible` (accessible name `Review {n} eligible in {search name}`, data-action=\"view-matches\", href=searchHref(id)); and beneath it `{review} more need review` linking to `{searchHref(id)}#needs-review` when review > 0. Add a one-line connection, `Matched on what the {site descriptor} makes and does: {basis}`, from new derivedSearches[].basis (site-scoped accepted facts, for example \"crackers, baking\"). Only one filled button per page. Drop \"Saved searches from this brief\" from the Similar facilities disclosure (it duplicates this block) and keep the peers there. Remove every literal \"East Bay\" from BriefView: the label comes from the counts and the territory/search name.",
+   "files": [
+    "src/components/research/BriefView.tsx",
+    "src/components/research/brief.module.css",
+    "src/components/research/matchFields.ts",
+    "src/lib/research/brief.ts or the BriefView read model (src/app/api/briefs/[id]/route.ts → brief store)"
+   ],
+   "apiOrDataNeeds": "BriefView.derivedSearches[] gains optional `removedCount`, `callableCount`, `territoryName` (already on SavedSearchSummary) and `basis: string[]` (the derivedFrom.facts that are site-scoped and accepted, short form). Absent fields mean the button uses the counts only.",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts (primary action regexes for 'View East Bay matches', counts in Similar facilities)",
+    "tests/ui-research-brief-layout.test.ts (keyboard order expects a:View East Bay matches; first-view assertions)",
+    "scripts/acceptance/sop.mjs:375,399-400",
+    "scripts/acceptance/capture.mjs (brief first view)",
+    "src/components/workflow/guide.ts brief.viewMatches + chapter 2 text → tests/workflow-guide.test.ts, tests/workflow-copy.test.ts"
+   ],
+   "risk": "Medium. Several tests and guide controls key on \"View East Bay matches\". Coordinate the new label with the Research analyst (\"Review 2 eligible\" / \"2 need review\") so Research and the brief use the same words."
+  },
+  {
+   "requirement": "With zero eligible matches, use the appropriate review or edit-search action (held-only → review the held list; zero-result → Edit this search).",
+   "source": "Usability prompt #2 and #5; Review §6",
+   "status": "missing",
+   "evidence": "BriefView.tsx:403-408: hasResults counts eligible + review, so True Story (0 eligible, 3 held) gets a primary \"View East Bay matches\" button to a list with nothing to call. World Pantry (0 eligible, 0 held, 1 removed) gets a plain \"View East Bay matches\" link, with \"0 matches\" only inside the disclosure (derivedCountText). The brief has no Edit this search action.",
+   "change": "In the Local matches block, render the variants from counts and status. (a) eligible > 0: `Review {n} eligible` (primary) plus `{m} more need review`. (b) eligible 0 and review > 0: `Review {m} held plants` (primary), href `{searchHref}#needs-review` (or the held-list URL agreed with the research-state analyst), with the line `None eligible yet`. (c) eligible 0, review 0, status succeeded: the text `No eligible plants{removed ? ` · ${removed} removed by validation` : ''}`, a primary `Edit this search` (URL contract from the research-state analyst, for example `/research?edit={searchId}#find-similar`, which restores query, reference and territory) and a secondary link `See what was removed` → `{searchHref}#removed`. (d) pending/running/queued: `Search running` plus a link `Open search`. (e) failed: `Search failed` plus `Open search`. (f) no derived search: `Find similar plants` → `/research?reference={briefId}#find-similar`. Never loosen counts.",
+   "files": [
+    "src/components/research/BriefView.tsx",
+    "src/components/research/matchFields.ts"
+   ],
+   "apiOrDataNeeds": "derivedSearches[].removedCount; the URL contract for the Edit this search and held-list targets (research-state analyst); ResearchTools must read `reference`/`edit` query params (research-state analyst)",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts ('outside the territory, a paired search that failed or found nothing stays a plain link…', 'once reviewed, a derived search's counts…' expects btn-primary View East Bay matches for held-only)",
+    "tests/ui-research-brief-layout.test.ts (brf_ship expects view-matches primary then verify-site)",
+    "scripts/acceptance/sop.mjs (World Pantry actions)"
+   ],
+   "risk": "Depends on item 5's edit-search route. Until it exists, the zero-result variant can link to the saved search's zero state."
+  },
+  {
+   "requirement": "Put the reference company's contact details and script in an explicitly labeled secondary section (\"Contact the reference company\").",
+   "source": "Usability prompt #2; Review §2 Edit",
+   "status": "missing",
+   "evidence": "BriefView.tsx:464-619: for Mary's, the first panel is \"Call prep\" with Site, What we know, Confirm on the call, Contact route (Dan Robinson, Dare Foods, \"Local time 1:55 AM ET\", Cambridge, ON signature block) and Say this (\"Hi, this is Nick with Formic — quick question about the Reno plant…\"). Capture brief--1366x768.png fills the first screen with it. The Review notes the parent-company contact in Eastern time and the Reno script come before the local matches.",
+   "change": "When isReference, render the current call-prep rows (site, what we know, confirm on the call, contact route, Say this/Verify first, Verify the site, Add to campaign) inside `<section id=\"reference-contact\" aria-labelledby=\"ref-contact-h\"><h2 id=\"ref-contact-h\">Contact the reference company</h2>` placed after Local matches. Add an intro line built from data: `{site descriptor} is outside your territory. Use this to learn from the reference company, not as a local prospect.` Use a white working surface, because the peach is reserved for the local-matches block. Keep DOM order equal to visual order. Keep the existing data-prep attributes so tests can find the rows. Drop \"Jump to route and opener\" on reference briefs and put an in-page link `Contact the reference company` in the header link row. Keep \"How to read this brief\" with its ?from return. The Scripts, contacts and Ownership disclosures stay below.",
+   "files": [
+    "src/components/research/BriefView.tsx",
+    "src/components/research/brief.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts ('puts the call-prep panel before every disclosure' expects id=call-prep and the Jump link; route/say rows)",
+    "tests/ui-research-brief-layout.test.ts (first view must show site, unknown and route/opener or the jump shortcut; keyboard order)",
+    "scripts/e2e-ui.mjs:201-208 (data-prep=say)",
+    "scripts/acceptance/sop.mjs:382-400",
+    "scripts/acceptance/capture.mjs:34,304,978",
+    "guide.ts brief.jump/callPrep controls → tests/workflow-guide.test.ts"
+   ],
+   "risk": "Conflicts with the prior acceptance rule (IMPLEMENTATION_PLAN \"Mary's brief: the first view shows the site, the main unknown, the route and the opener\"). See conflicts."
+  },
+  {
+   "requirement": "If the product permits adding the reference site to a campaign, keep it deliberate and identify that facility and city in the picker.",
+   "source": "Usability prompt #2; Review §2 (\"Add to campaign opens the campaign picker even though the brief labels Reno outside the territory\")",
+   "status": "partial",
+   "evidence": "The product permits it: there is no territory check in src/lib/calls/queue.ts or src/lib/campaigns/**, and the existing test 'Add to campaign stays available' asserts it. BriefView.tsx:601 renders AddToCampaign secondary when outside. The picker heading is the generic `Add {plural(count,'facility')}` (AddToCampaign.tsx:243, capture dialog lines ['Add 1 facility','New campaign','Create']). It names neither the facility nor the city.",
+   "change": "Inside \"Contact the reference company\", keep AddToCampaign secondary and pass a new optional prop `subject={{ name: brief.facilityName, place: 'Reno, NV', note: 'Outside territory · reference company' }}`. The picker then titles `Add {name} ({place})` and shows the note above the destination before commit. Never make it primary on a reference brief. In-territory briefs keep the current primary rule (addPrimary).",
+   "files": [
+    "src/components/research/BriefView.tsx",
+    "src/components/campaigns/AddToCampaign.tsx (owner: campaign analyst)"
+   ],
+   "apiOrDataNeeds": "none (an optional UI prop; backward-compatible)",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts (addButtonClass checks)",
+    "tests/ui-campaigns-add.test.ts (dialog heading, if asserted)"
+   ],
+   "risk": "Low. Needs agreement with the item 4 owner on the picker's title and button copy (\"Create campaign with 1 facility\")."
+  },
+  {
+   "requirement": "Preserve the ordinary calling path for local (in-territory) targets: normal call-prep layout first.",
+   "source": "Usability prompt #2; Review §2 (\"Apply the normal call-prep layout when the brief is for a target in the rep's territory\"); Design (\"Give a local facility a different first glance\")",
+   "status": "partial",
+   "evidence": "The fixture test 'an in-territory brief keeps Add to campaign as the primary action and View East Bay matches secondary' passes with today's layout. The real workspace has no in-territory brief (briefs.json: all three are outside), so only fixtures can check this. The current layout is Site → fact → unknown → route → say, with address and citation first.",
+   "change": "For !isReference, keep Call prep first but use the same composition as the facility record (item F2/F3). Lead with one supported fact plus its attribution; then the phone + Ask for block (number, route type, local or site time, routing instruction); then the Say callout; then Confirm on the call, with the address and its full citation in a smaller Site line below. Add to campaign stays primary for a verified, callable, unrestricted in-territory site. Factor the phone/Ask-for/Say block into a shared component used by both the brief and the facility record (for example src/components/facility/CallPrepBlock.tsx).",
+   "files": [
+    "src/components/research/BriefView.tsx",
+    "src/components/facility/CallPrepBlock.tsx (new)",
+    "src/components/research/briefContent.ts"
+   ],
+   "apiOrDataNeeds": "none for the brief (talkTrack and bestRoute exist)",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts (row order site→fact→unknown→route→say)",
+    "tests/ui-brief-facility-fixes.test.ts (brief route clock)"
+   ],
+   "risk": "Can only be checked with fixtures (no in-territory brief in the workspace). Say so in the report."
+  },
+  {
+   "requirement": "Claim attribution: at each claim show a concise linked attribution such as \"Nevada GOED · 2025\" whose link or disclosure focuses the exact supporting source and excerpt (and lets the reader return to the claim).",
+   "source": "Design · evidence redesign 1; Design · Verify (\"Follow a claim to its exact excerpt and back\")",
+   "status": "missing",
+   "evidence": "Evidence.tsx:32-76 ClaimSource renders `{domain} · {dates}` and links to the external URL in a new tab. On Mary's: \"goed.nv.gov · Documented in 2025 · Retrieved Nov 18, 2026 ↗\" (fact) and \"goed.nv.gov · Dated Aug 7, 2025 · Retrieved Nov 18, 2026 ↗\" (address). No claim links to its excerpt in the Evidence section, and excerpts have no ids.",
+   "change": "Add an optional mode to ClaimSource/CitedLine (`attribution=\"short\"` plus `focus={{ excerptId }}`); keep the current default for the match list. Visible text is `{publisherLabel(source)} · {docYear ?? 'undated'}`. The year is always the document year, never a retrieval year. The href is `#ex-{firstRowIdOfExcerptGroup}`, with an accessible name/title like `Nevada GOED board packet, dated Aug 7, 2025, retrieved Nov 18, 2026: show excerpt`. A click handler opens `details` ancestors (#sec-evidence / #evidence-h and the source's details), scrolls the excerpt below the sticky header, focuses it (tabIndex=-1) and marks it with `data-focused`/:target styling. Each cited line gets an id (`claim-{n}`), and the focused excerpt shows `Back to {claim short label}` linking to `#claim-{n}`. Use location.hash so browser Back also returns. A shared pure helper `excerptIndex(evidence)` maps evidence row id → {sourceKey, excerptId}. Apply it on the brief (site address, what we know, ownership notes, work steps) and on the facility (header fact, address).",
+   "files": [
+    "src/components/research/Evidence.tsx",
+    "src/components/research/Evidence.module.css",
+    "src/components/research/briefContent.ts (or new src/components/research/evidenceIndex.ts)",
+    "src/components/research/BriefView.tsx",
+    "src/components/facility/FacilityDetail.tsx"
+   ],
+   "apiOrDataNeeds": "Optional SourceView.publisher (for example \"Nevada GOED\"). Derive it as: explicit publisher (new optional `publisher` on corpus.json sources and the read model) → title suffix after \" | \" when ≤40 chars (\"… | World Pantry\") → domain without www. Without it the attribution reads \"goed.nv.gov · 2025\".",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts ('9480 N Virginia St., Reno, NV 89506 filing.fixture.example · Dated Aug 7, 2025 · Retrieved Nov 18, 2026')",
+    "tests/ui-research-citations.test.ts:513-545 (brief: clickable source with its original date beside the site line)",
+    "tests/ui-copy-repeats-dates.test.ts ('a source link shows an old publication year, with the kind of each date')",
+    "tests/ui-facility-detail.test.ts:261-268 (site citation)"
+   ],
+   "risk": "Conflicts with the prior rule that every visible date carries its kind (ARCHITECTURE Dates). Resolution in conflicts. Native <details> do not open on a fragment in every browser, so script the opening and test it with the keyboard."
+  },
+  {
+   "requirement": "Source index: each document is one readable row with title, publisher or domain, relevant date and excerpt count; identical sources grouped; the board packet occupies one row when collapsed; a reader scans titles without paging through 21 quotations.",
+   "source": "Design · evidence redesign 2; Design · What the live audit found (Mary's brief row); Design · Verify (\"Open Mary's nine-source list\")",
+   "status": "partial",
+   "evidence": "GroupedEvidence (Evidence.tsx:326-380) groups by URL. Each source is an h3 heading followed by every excerpt expanded. measurements.json brief.evidence: sourceRows 9, excerptsVisible 44, markdownLinks 3, metaOg 1, sectionHeight 7358 px at 1366 and 11042 px at 390. The packet heading reads \"Nevada GOED board packet — … · goed.nv.gov · Documented in 2025 · Retrieved Nov 19, 2026 · 21 excerpts\" and its 21 quotations follow inline (brief-evidence--1366x768.png). The first row is the weak \"Contact\" page (shop.marysgonecrackers.com) with a raw Markdown menu link.",
+   "change": "Render each source as `<details class=sourceRow id=\"src-{key}\">`, closed by default. The summary holds a readable title (title; when it is generic like \"Contact\"/\"FAQ\", show `{title} page · {domain}`), the publisher or domain, the document date in words (`Dated Aug 7, 2025` or `Page date unknown`), `{n} excerpts`, the provenance (`Saved public record` / `Live research`) and `Supports: {up to 3 field labels}{, +k more}` (site address, facility type, contact route, ownership…). The body is the excerpts (item E4). Order the rows as follows: sources cited by front-page claims first, then by best acceptance (accepted > weak), then site scope, then document date (newest first), then title. Sources whose every row is rejected go last under a sub-heading `Not used as support ({n})`. Keep `Every evidence row ({n})` at the end for audit. The disclosure count stays `Evidence ({n} sources)`. Target for Mary's at 1366×768 with Evidence open: 9 rows, 0 quotations visible until a source is opened, section height under about 900 px.",
+   "files": [
+    "src/components/research/Evidence.tsx",
+    "src/components/research/Evidence.module.css",
+    "src/components/research/briefContent.ts"
+   ],
+   "apiOrDataNeeds": "none (optional publisher as above)",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts:272-286 (h3 heads text, '2 saved rows', 'Every evidence row (6)')",
+    "tests/ui-research-brief-layout.test.ts:126-147 (evidence h3 heads and grouped text)",
+    "tests/ui-facility-detail.test.ts:305-320 (Evidence (2 sources), h3 count, '2 saved rows · Used in')",
+    "tests/ui-research-rows-render.test.ts and tests/ui-research-layout.test.ts (GroupedEvidence inside match Details, sourceHeading=\"p\")",
+    "scripts/acceptance/pilot-capture.mjs (AFTER metrics: sourceRows, excerptsVisible)"
+   ],
+   "risk": "GroupedEvidence is shared with the match list Details (MatchRows.tsx:218). Add a prop (`collapsedSources`) or agree on the change with the match-list analyst. Heading semantics: the summary must still be a named control. Keep an h3/h4 inside the summary, or use aria-labelledby."
+  },
+  {
+   "requirement": "Group identical sources while retaining each claim-to-excerpt relationship.",
+   "source": "Design · evidence redesign 2; Review (\"The same government packet appears in adjacent rows\")",
+   "status": "partial",
+   "evidence": "briefContent.ts:115 urlKey only trims and lowercases the URL. For Mary's 9 sources this already gives one packet row (measurements adjacentRepeatedSources 0). Workspace-wide, the same document under different URLs stays split: alamedadistributioninc.com/ vs /index.html, and leadiq employee directory with and without ?page=2. 19 titles map to more than one URL, most of them genuinely different pages.",
+   "change": "Replace urlKey with `sourceKey(url)`. It lowercases the host, strips `www.`, the fragment, `utm_*`/`fbclid` params, a trailing `/` and a trailing `index.html`/`index.htm`, and keeps meaningful query params. Do not merge by title (\"Contact\" is shared by different companies). Each excerpt keeps all of its rows, and every row id maps to its excerpt anchor (used by E1). Add unit tests with the URL pairs above (anonymized).",
+   "files": [
+    "src/components/research/briefContent.ts",
+    "tests/ui-research-brief.test.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [
+    "tests/ui-research-brief.test.ts:166-178 (grouping)"
+   ],
+   "risk": "Low"
+  },
+  {
+   "requirement": "Inside a source: label what each excerpt supports, then the quotation, then any scope or evidence caveat.",
+   "source": "Design · evidence redesign 3",
+   "status": "partial",
+   "evidence": "Evidence.tsx:354-368 renders the blockquote first, then \"Supports\" with the claims (ExcerptClaims, 287-318), with the scope chip and \"Weak evidence\" inline after each claim. Claims read verbosely, e.g. \"Product: crackers — stated by Mary's Gone Crackers company-wide (no site named on shop.marysgonecrackers.com)\".",
+   "change": "Per excerpt, in order: (1) `Supports` followed by the claim list (claim text and status). (2) The quotation as a blockquote, or the readable description from E7. (3) A caveat line: scope chip (`This site` / `Company-wide` / `Historical (2022)` / `Unverified`) and acceptance (`Weak evidence: {acceptanceReason}` / `Not used as support: {reason}`) written out in words, not tooltip-only. (4) On the facility, `Used in: {searches}`. The excerpt element carries id `ex-{firstRowId}` and tabIndex=-1.",
+   "files": [
+    "src/components/research/Evidence.tsx",
+    "src/components/research/Evidence.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts ('labels weak evidence in words' regex /Pack format: bags .*Weak evidence/)",
+    "tests/ui-facility-detail.test.ts:305-320 (regex 'Equipment: flow wrapper Published Historical (2022)')"
+   ],
+   "risk": "Low"
+  },
+  {
+   "requirement": "Distinguish document date from retrieval date inside a source, and live research runs from saved public evidence.",
+   "source": "Design · evidence redesign 3; Usability prompt #3 (\"Retain document dates separately from retrieval dates… live search runs and saved public evidence\")",
+   "status": "partial",
+   "evidence": "SourceRef (Evidence.tsx:206-245) shows `Documented in 2025 · Retrieved Nov 19, 2026` from newestRow only. The GOED packet mixes 18 saved rows (retrieved Nov 18, 2026, provenance saved) and 5 live re-reads (Nov 19, 2026, provenance live). The header hides the saved date and shows no provenance; provenance appears only in the 'Every evidence row' list.",
+   "change": "In the open source body, add a source-facts line: `Document date: Aug 7, 2025` (or `Page date unknown`) · `Retrieved: Nov 18, 2026 (saved public record)` plus `; re-read Nov 19, 2026 (live research)` when rows differ in retrieval date or provenance. Use the evidenceDates/fmtDateWithYear vocabulary. Keep \"Documented in YYYY\" wording for claims as in ARCHITECTURE Dates.",
+   "files": [
+    "src/components/research/Evidence.tsx",
+    "src/components/research/briefContent.ts (sourceDatesText → add a helper retrievalsOf(rows))",
+    "src/lib/client/vocabulary.ts"
+   ],
+   "apiOrDataNeeds": "none (EvidenceView.retrievedAt, provenance and source.retrievedAt exist)",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts ('The newest retrieval of a re-read page dates its group')"
+   ],
+   "risk": "Low"
+  },
+  {
+   "requirement": "Show the original URL and exact source text on demand.",
+   "source": "Design · evidence redesign 3",
+   "status": "partial",
+   "evidence": "The title links to the URL in a new tab, but the URL itself is never shown as text (Evidence.tsx:230-236). Plain quotes are shown verbatim. Scraped quotes have no separate exact-text view because they are shown raw.",
+   "change": "At the foot of each open source, add `Original: {url}`, the full URL as text in a wrapped mono span, linked with target=_blank rel=noopener noreferrer nofollow and labeled \"(opens in new tab)\". For excerpts rendered through E7, add `<details><summary>Exact source text</summary><pre class=quote>{original}</pre></details>`. Render as text nodes only, never HTML.",
+   "files": [
+    "src/components/research/Evidence.tsx",
+    "src/components/research/Evidence.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [],
+   "risk": "Long URLs at 390 px: use overflow-wrap:anywhere and keep the page free of horizontal scroll (existing noHorizontalScroll checks)."
+  },
+  {
+   "requirement": "Render scraped menu links or metadata with a readable description in the summary, preserve the original in details, and never silently edit a quotation.",
+   "source": "Design · What the live audit found (Mary's row: Markdown link, `meta-og:site_name`); Design · evidence redesign 3",
+   "status": "missing",
+   "evidence": "Mary's brief shows these raw: ev_54b4bda3 `- [Snack Generator](https://www.marysgonecrackers.com/pages/snack-generator)` (weak), ev_f780927e (same, FAQ, weak), ev_6227595b `…check out the [**FDA**](https://www.fda.gov/…) site.` (rejected) and ev_ace8f90e `meta-og:site_name: Mary's Gone Crackers` (weak); measurements markdownLinks 3, metaOg 1. Workspace-wide, 54 quotes use these patterns: `- / + / * [text](url)` list links, `[text](mailto:…)`, `meta-description:`, `meta-og:*:`, `#/## heading`, `![alt](url)` images and `**bold**`.",
+   "change": "Add a pure helper `readableExcerpt(quote): { kind: 'list_link'|'email_link'|'page_meta'|'page_description'|'heading'|'image'|'plain', label: string, text: string, links: {text,url}[], original: string }`. It writes descriptions such as: `Menu link on the page: “Snack Generator” (marysgonecrackers.com/pages/snack-generator)`; `Page metadata (site name): “Mary's Gone Crackers”`; `Page description (metadata): “…”`; `Page heading: “Flexibility - Support kitting…”`; `Image description: “…”`; `Email link: info@tcho.com`. A sentence with inline links becomes its plain text plus `Links: FDA (fda.gov)`. Render the label in a small caps-style kind tag, with the description *not* styled as a quotation (no blockquote, no curly quotes around the whole). The original goes under `Exact source text` (item E6). The kind label is the signal that it is a description. A plain quote is unchanged and stays a blockquote. Add unit tests covering all 7 pattern families from anonymized workspace samples, and a test that `original` always equals the stored quote byte-for-byte.",
+   "files": [
+    "src/components/research/excerptText.ts (new)",
+    "src/components/research/Evidence.tsx",
+    "src/lib/client/vocabulary.ts (kind labels)",
+    "tests/ui-evidence-excerpt.test.ts (new)"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [
+    "scripts/acceptance/pilot-capture.mjs (markdownLinkText/metaOgText counts are expected to drop to 0 in summaries)"
+   ],
+   "risk": "The descriptions must never look like the source's words. Keep them visually distinct and keep the exact text one click away."
+  },
+  {
+   "requirement": "Research questions and other non-quoted notes must not appear as source excerpts (follows from: \"Unsupported process details stay out of openers\" and \"trace every claim back to its source\").",
+   "source": "Usability prompt #3 / Verify table (Research and evidence); Design intro (\"trace every claim back to its source\")",
+   "status": "missing",
+   "evidence": "Evidence rows with field `question` are listed under their source as an excerpt with \"No excerpt saved\" plus Supports. Firebrand: \"How are bagged loaves grouped into wholesale orders?\" sits under the alameda.legistar.com agreement PDF (facility-firebrand.json, scope unverified, quote null). Mary's: \"Who owns the handoff from packaged crackers to shipping cases?\" sits under the GOED packet. measurements firebrand.openerY 'hidden': the question is only reachable inside the closed Evidence disclosure, where it reads as if the city record supports it.",
+   "change": "In the source index, leave out rows with field `question` (and any row with no quote whose field is not a fact field) from excerpts. List them after the sources under `Research notes (not quoted from a source)` with their provenance and date. `Every evidence row` still lists them. Add a test: a question row never renders inside a source group.",
+   "files": [
+    "src/components/research/Evidence.tsx",
+    "src/components/research/briefContent.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts (evidence grouping counts)",
+    "tests/ui-research-brief-callprep.test.ts (source group counts)"
+   ],
+   "risk": "Low. The opener analyst owns whether these stored questions feed openers at all."
+  },
+  {
+   "requirement": "Facility record: lead with the plant, city and a short supported fact (Firebrand: \"Baking and mixing documented here in 2022.\"), fit shown once.",
+   "source": "Design · Company Brief and facility; Review §3 (Why this site: \"Alameda records documented baking and mixing here in 2022. Current packing method unknown.\")",
+   "status": "partial",
+   "evidence": "FacilityDetail.tsx:201-236: the header holds h1, then the list Alameda, CA · In territory · Alameda Point · CRM status unknown · New lead · Saved public record. It has no fact. The fit appears only in the call-prep \"Match reason\" row (y=605 at 1366: \"Baking and mixing on site — Firebrand Artisan Breads makes bread and baked goods, with baking and mixing on site (documented in 2022).\").",
+   "change": "Header order: h1; place line `{City, ST} · {territoryText}`; fact line `{fit.text}` plus a short attribution (item E1), e.g. \"Baking and mixing documented here in 2022.\" plus \"City of Alameda · 2022\"; the caveat `Packing method unconfirmed` when fit.caveat is set. Choose the fit from the match the rep came from (?from=search:id). Otherwise use the first *eligible* match (see F13). Otherwise use the site's what-happens claim. Move CRM status \"unknown\" and \"New lead\" out of the header (keep CRM when customer/prospect, DNC, and Needs review). Keep provenance once, small. Remove the \"Match reason\" row from call prep, because the fit now leads the page.",
+   "files": [
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/facility/facilityModel.ts",
+    "src/components/facility/facility.module.css"
+   ],
+   "apiOrDataNeeds": "MatchReasonView.fit?: { text: string; year: number|null; scope: EvidenceScope|null; evidenceIds: string[]; caveat: string|null }, produced by the same server rule as the match-row fit sentence (match-list analyst). FacilityDetail.callPrep.fact (same shape) when there is no match.",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts:225-233 (header contains 'CRM status unknown', 'New lead'), :270-285 (data-prep=why row, 'Jump to next action and match reason')",
+    "tests/ui-facility-layout.test.ts:48-110 (why/next rows, jump link)",
+    "tests/ui-brief-facility-fixes.test.ts:159-185 (historical scope beside the reason in call prep)",
+    "guide.ts facility controls nextAction/why + chapter 4 → tests/workflow-guide.test.ts"
+   ],
+   "risk": "The fit text must be identical on the match row, facility and Calls. Do not compose it client-side from the long reason."
+  },
+  {
+   "requirement": "Give the phone and \"Ask for\" line a prominent shared block; put the routing instruction next to the phone (\"Company line · Ask for the production or packing manager\"); show site or contact local time as applicable.",
+   "source": "Usability prompt #3; Design · Firebrand reference row and Company Brief and facility; Review §3 (Who to ask for) and \"Facility detail on desktop\"",
+   "status": "partial",
+   "evidence": "FacilityDetail.tsx:287-333: the phone (y=371) with \"Site time 10:55 PM PT\" and \"Company line · Published · Company number (site footer)\", then the relabel note, then the source line. The routing instruction is a separate \"Next action\" row at y=520 (\"Call the company line and ask to be routed to the Alameda site, then ask for the production / packing manager.\"). At 390×844 the phone is at y=553 and the instruction at y=783.",
+   "change": "Build a shared `CallPrepBlock` used by the facility record and the local brief. Line 1: the number (big), then `{ROUTE_TYPE_LABEL}` (for example \"Company line\"), then `Site time …`/`Local time …` (routeClock rules unchanged). Line 2, \"Ask for\": the routing instruction from facilityNextAction when next.route is true, rewritten as an instruction: `Ask for {the Alameda Point bakery|the Alameda site}, then the {role spoken}`. Take the site words from the facility name suffix after \" — \" when present, else `the {city} site`. Spoken role: replace \" / \" with \" or \" for display only. Line 3, small: route origin and age `Published · firebrandbread.com · page date unknown, retrieved Nov 18, 2026`. Keep a stale or corporate caveat visible. When next.route is false (DNC, held, due callback, customer, meeting, needs number), show next.text as a toned status line at the top of the block instead. Keep the \"Next action\" wording only for those states, and update the guide control.",
+   "files": [
+    "src/components/facility/CallPrepBlock.tsx (new)",
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/facility/facilityModel.ts",
+    "src/components/facility/facility.module.css"
+   ],
+   "apiOrDataNeeds": "FacilityDetail.callPrep.askFor and routing (from the server's queue role logic, so they match QueueItem.contact). Until then, facilityModel.roleToAskFor and facilityNextAction cover Firebrand.",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts:139-160 (facilityNextAction text), :235-260, :287-290",
+    "tests/ui-facility-layout.test.ts",
+    "tests/ui-brief-facility-fixes.test.ts:116-131"
+   ],
+   "risk": "Calls uses QueueItem.contact via roleContact (brief roles included) while the facility uses contacts only, so they can disagree. Use one server source (shared need)."
+  },
+  {
+   "requirement": "Put one plain-language opener at the top of the facility call-prep view, keep it consistent with Calls, and set it as a visually distinct callout with the question on its own line (Firebrand: \"How do finished loaves get packed for wholesale orders today?\").",
+   "source": "Usability prompt #3; Design · Company Brief and facility (callout); Review §3 (What to say) and \"Facility detail on desktop\" (\"I can read the opener while dialing\")",
+   "status": "missing",
+   "evidence": "FacilityDetail.tsx renders no opener anywhere; measurements firebrand.openerY 'hidden' at all sizes. FacilityDetail (api-types.ts:363-400) has no opener field. Calls builds QueueItem.opener/followUpQuestions with the private talkTrackFor/isSwitchboardRoute in src/lib/calls/queue.ts:384-392,720-724,788. The search row uses a different builder (discovery.ts:1512 openingQuestionFor), which yields \"How are bagged loaves grouped into wholesale orders?\" for Firebrand.",
+   "change": "Add a `Say` row to the call-prep block, in a peach callout with 1.6 line height and a 60–70ch measure. It holds the reception line (`callPrep.opener`), then `Once routed, ask:` with `callPrep.question` on its own line, then `callPrep.questionCaveat` (e.g. `Packing method unconfirmed`) in amber with a text label. For an identity hold, show `callPrep.verifyQuestion` under the heading `Verify first` instead. Show no packing question then, and none for DNC (\"No call: do not contact\"). Follow-ups and voicemail stay in a closed `Scripts` disclosure under the block (same as the brief). The facility page renders the strings verbatim and never builds opener text itself.",
+   "files": [
+    "src/components/facility/CallPrepBlock.tsx (new)",
+    "src/components/facility/FacilityDetail.tsx",
+    "src/lib/calls/facility.ts (getFacilityDetail)",
+    "src/lib/calls/queue.ts (export the shared builder)",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "FacilityDetail.callPrep?: { opener: string|null; question: string|null; questionCaveat: string|null; followUps: string[]; voicemail: string|null; askFor: string|null; routing: string|null; verifyQuestion: string|null; fact: {…}|null }. It is computed by one exported server function shared with QueueItem (the opener analyst owns the content), so Calls and the facility record show the same words.",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts (new assertions)",
+    "tests/ui-facility-layout.test.ts (opener in first view at 1366×768)",
+    "tests/calls-facility.test.ts (getFacilityDetail shape)",
+    "tests/calls-queue.test.ts (if builder refactored)"
+   ],
+   "risk": "Medium. It touches the calls read model owned by another area, and the opener content belongs to the opener analyst. Add a regression test that the facility callPrep.opener/question equal QueueItem.opener/followUpQuestions[0] for the same facility and fixture."
+  },
+  {
+   "requirement": "Keep \"Packing method unconfirmed\" visible when presenting a packing-related opener; use questions for uncertain work steps.",
+   "source": "Design · Firebrand reference row; Usability prompt #3",
+   "status": "missing",
+   "evidence": "Unconfirmed steps show only as chips in \"Why it's on your list\" (FacilityParts.tsx:154-161: \"Bagging?\", \"Case packing?\", \"Manual case packing?\"). The call prep has no caveat, and there is no opener to qualify. The tags disclosure keeps \"bagging?\" and \"case packing?\" as questions, which is correct.",
+   "change": "Render `callPrep.questionCaveat` beside the question. Fallback rule while the server field is absent: if any `unconfirmed` entry of the primary match, or any hypothesis tag, is a packing step (bagging, case packing, cartoning, flow wrapping…), show `Packing method unconfirmed`. Keep the question chips as they are.",
+   "files": [
+    "src/components/facility/CallPrepBlock.tsx",
+    "src/components/facility/facilityModel.ts"
+   ],
+   "apiOrDataNeeds": "FacilityDetail.callPrep.questionCaveat (server, shared with Calls)",
+   "testsAffected": [],
+   "risk": "Low"
+  },
+  {
+   "requirement": "Show the fit once: no repeat of the match reason under \"Why it's on your list\"; let the detailed research add evidence to it.",
+   "source": "Design · What the live audit found (Firebrand row); Design · Company Brief and facility; Review §4",
+   "status": "missing",
+   "evidence": "Firebrand at 1366: the call-prep Match reason (y=605) shows \"Baking and mixing on site — Firebrand Artisan Breads makes bread and baked goods, with baking and mixing on site (documented in 2022).\" Then \"Why it's on your list\" (y=790/838) repeats \"Baking and mixing on site\" and the full reason (FacilityParts.tsx:134-135).",
+   "change": "In MatchSummary for the primary match, drop sharedWorkflow and the reason's first sentence (already in the header fact). Show only what adds information: the comparison sentence (the reason minus firstSentence(), e.g. \"Like Mary's Gone Crackers (Reno cracker plant), it makes a product in the same family (snacks & bakery) and runs baking and mixing.\"), the match-kind chip (secondary), `In {search}` and `Reference: {brief}`, the unconfirmed chips, and `Evidence for this match ({n})`. Other searches keep their full reason under `Also matched in …`. Keep the heading \"Why it’s on your list\" (guide control) or rename it to \"Match evidence\" together with the guide.",
+   "files": [
+    "src/components/facility/FacilityParts.tsx",
+    "src/components/facility/facilityModel.ts (export firstSentence split helper)"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts:292-304 ('Wrapped product into retail cases' ordering)",
+    "tests/ui-facility-layout.test.ts"
+   ],
+   "risk": "Low"
+  },
+  {
+   "requirement": "Move the historical route relabel note (\"Was labeled Facility switchboard…\") and the longer route correction into route details; keep route corrections accessible.",
+   "source": "Review §3 Edit; Design · Company Brief and facility (\"Keep the longer route correction … with the supporting record\"); Usability prompt #3 (\"Keep route corrections accessible in details\")",
+   "status": "missing",
+   "evidence": "Facility call prep shows it at y=428 at 1366 and y=657 at 390 (measurements relabelNote visible; FacilityDetail.tsx:312). It is repeated in the Contacts & routes card. The brief RouteSummary renders it too (BriefView.tsx:237).",
+   "change": "Remove routeReclassifiedText from the facility call prep and from the brief call prep. In Contacts & routes (ContactsRoutes.tsx route card), put it inside `<details><summary>Route details</summary>` along with the full source citation, the ROUTE_TYPE_HELP text and the retire/correct actions. In call prep, keep only the route type label (with its ROUTE_TYPE_HELP as title) and the short origin/age line.",
+   "files": [
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/facility/ContactsRoutes.tsx",
+    "src/components/research/BriefView.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts:247-259 (expects 'Was labeled Facility switchboard…' in data-prep=route)",
+    "tests/ui-facility-layout.test.ts:114",
+    "tests/ui-research-brief-callprep.test.ts:401-408 ('a re-typed route shows its original type' in route row)",
+    "tests/ui-brief-facility-fixes.test.ts:269-280"
+   ],
+   "risk": "Low. Reverses a wave-2 decision (see conflicts)."
+  },
+  {
+   "requirement": "Keep the detailed address citation with the supporting record; keep company line, time zone, uncertain identity, historical evidence and contact restrictions visible at the point they affect a decision.",
+   "source": "Design · Company Brief and facility; Review \"Facility detail on desktop\" (\"Firebrand's large peach call-prep card put address and long source lines above the next action\")",
+   "status": "partial",
+   "evidence": "The call-prep Site row comes first (FacilityDetail.tsx:259-285): \"707 W. Tower Avenue, Suite A, Alameda, CA 94501\" plus \"alameda.legistar.com · Dated Sep 20, 2022 · Retrieved Nov 18, 2026 ↗\" plus \"Production plant · Published\". The company line label, site time, DNC (header and next action) and historical chip are present.",
+   "change": "Move the Site row below the Say callout as a compact `Site` line: the address plus a short attribution (\"City of Alameda · 2022\" linking to the excerpt), with the facility type and status. For weak or unresolved types see F11. DNC and customer restrictions render as the toned status line at the top of CallPrepBlock (same words as siteRestriction). The historical year stays in the fact attribution. Company line and site time stay next to the number.",
+   "files": [
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/facility/CallPrepBlock.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts:235-245 (row order site→route→next), :261-268",
+    "tests/ui-facility-layout.test.ts:67-110"
+   ],
+   "risk": "Low"
+  },
+  {
+   "requirement": "Directory or unresolved identity: lead with \"Verify facility identity\" and the missing evidence; present the identity question ahead of contact data.",
+   "source": "Usability prompt #5 (\"For unresolved identities, present the identity question ahead of contact data\"); Review §3 Edit",
+   "status": "partial",
+   "evidence": "Directory record (facility-directory.json, identityBasis unresolved, suggestedName \"Fortune Cookie Factory\"): ReviewBanner (ReviewBanner.tsx:98-163) is titled \"Needs review\" and has the reasons, suggested name and Confirm / Use this name / Reject. It has no identity question; \"Is this Fortune Cookie Factory at 221 7th St in Oakland?\" exists only on the search row. The identity sentence appears 6 times on the page (measurements directory.identity y=317, 397, 806, 855, 1112, 1263: banner, next action, call-prep Match reason, why section ×2).",
+   "change": "When leadReviewReason(review.reasons) is an identity code (isIdentityReason), title the banner `Verify facility identity`. Its first line states what is missing, from the reason codes: e.g. `The listing comes from a directory page (yellowpages.com), not the business's own page. No source names one business at 221 7th St or the work done there.` Then `Ask: {callPrep.verifyQuestion}` (identityQuestion), then `Suggested name: …`, then the actions Confirm / Use this name / Reject. Show the identity sentence only here. The call-prep next-action line becomes `Verify the identity above before calling`. The why section shows only non-identity reasons (e.g. weak evidence). The phone block follows, labeled `Company line · from a yellowpages.com listing`. Duplicate and linked holds keep the \"Needs review\"/\"Same site\" title.",
+   "files": [
+    "src/components/facility/ReviewBanner.tsx",
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/facility/FacilityParts.tsx",
+    "src/components/facility/facilityModel.ts"
+   ],
+   "apiOrDataNeeds": "FacilityDetail.callPrep.verifyQuestion (server: identityQuestion with suggested_name, street, city). Today it is computed only in discovery.ts:1516.",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts:391-433 (banner text 'Needs review', next action 'Review this record before calling', held why row)",
+    "tests/ui-facility-layout.test.ts:125-170",
+    "guide.ts facility.needsReview control + chapter 4 → tests/workflow-guide.test.ts"
+   ],
+   "risk": "Medium. The guide and tests use \"Needs review\" as the heading. Keep FACILITY_REVIEW_LABEL in the header status and change only the banner title for identity holds."
+  },
+  {
+   "requirement": "Avoid an unqualified \"Production plant · Published\" headline under an unresolved identity; a name correction alone is never presented as proof of a process.",
+   "source": "Usability prompt #5; Review §3 Edit",
+   "status": "missing",
+   "evidence": "The directory record's call-prep Site row shows \"Production plant · Published\" in the desktop first view (measurements productionPlantPublishedInFirstView true at 1366, y=587). It comes from facility.facilityTypeStatus 'published', while its only facility_type evidence (\"Production plant (stated on yellowpages.com)\") has acceptance 'weak'. After \"Use this name\" the facility identity becomes rep_confirmed and eligible (ARCHITECTURE Review decisions). The page would then show the type as Published and make Add to campaign primary, even though the search result stays needs_review (weak_evidence_only, classify.ts:93-110).",
+   "change": "Render the type from evidence. When the identity is unresolved, or every facility_type evidence row is weak/rejected, show `Type unconfirmed (listing says production plant · weak evidence)` instead of `Production plant · Published`. When the facility is eligible but every match reason is needs_review or unsupported, do not make Add to campaign primary, and add `No eligible match yet: a source still has to show the work at this site.` Change DECISION_DONE.rename to `Name saved. The work at this site still needs a source before it counts as a match.`",
+   "files": [
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/facility/facilityModel.ts",
+    "src/components/facility/ReviewBanner.tsx"
+   ],
+   "apiOrDataNeeds": "none (d.evidence carries facility_type acceptance; matchReasons carry reviewStatus)",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts:261-268 ('Production plant' in site), :287-290 (Add to campaign primary)",
+    "tests/ui-copy-dedupe.test.ts:233-236"
+   ],
+   "risk": "Behavior of the single-facility picker after a rename is a product rule (see conflicts)."
+  },
+  {
+   "requirement": "Facility overlaps: a facility in several searches is shown once per search, without counting searches that removed it; with no ?from, the leading match is an eligible one.",
+   "source": "Usability prompt #1/#3 (\"Preserve facility identity across searches and avoid double-counting\"); Review (Firebrand and TCHO in more than one search)",
+   "status": "missing",
+   "evidence": "Firebrand with from=snack shows \"Also matched in 2 other searches\". The other two are \"Saved East Bay public records\" (eligible) and \"East Bay protein & chilled processors\", which has reviewStatus 'unsupported' (\"Removed by validation…\"). The snack row's alsoIn excludes removed searches (api-types.ts:483-486), so the two pages disagree. Without ?from, orderMatchReasons (facilityModel.ts:522-527) takes matchReasons[0] regardless of status, and primaryMatchLine labels any non-eligible status \"Needs review\" (facilityModel.ts:463, FacilityDetail.tsx:340).",
+   "change": "orderMatchReasons: without ?from, prefer the first eligible, then needs_review, then unsupported. Split the others into `Also matched in {n} other search(es)` (eligible or needs_review) and a separate quiet line `Removed from {k} search(es) by validation` (a link to each search's #removed). Label unsupported as RESULT_REVIEW_LABEL.unsupported, never \"Needs review\".",
+   "files": [
+    "src/components/facility/facilityModel.ts",
+    "src/components/facility/FacilityParts.tsx",
+    "src/components/facility/FacilityDetail.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts:184-190, :292-304",
+    "guide.ts facility.alsoMatched → tests/workflow-guide.test.ts"
+   ],
+   "risk": "Low"
+  },
+  {
+   "requirement": "Desktop facility: the role, number, local time and opener are at the top; evidence and contact maintenance below. Phone: name, fact and route in the first view.",
+   "source": "Review \"Facility detail on desktop\"; Design · Verify; Usability prompt #6",
+   "status": "partial",
+   "evidence": "At 1366×768 the phone is at y=371 and the opener is absent. Contacts & routes (maintenance) comes after \"Why it's on your list\" (FacilityDetail.tsx:381-386). At 390×844: the phone at y=553, the next action at 783, a jump link \"Jump to next action and match reason\" at y≈275 (firebrand--390x844.png).",
+   "change": "Final order: Back → header (name, place/territory, fact plus attribution and caveat) → identity banner (when identity held) → Call prep (peach): status line (when not callable) → phone/Ask-for block → Say callout → Site line → actions (Add to campaign, In campaign) → Why it's on your list (evidence) → Contacts & routes (with Route details) → follow-ups and history → disclosures (Evidence index last). Targets: at 1366×768 the number, Ask-for line and the routed question all sit above y=768. At 390×844 the name, fact and number sit above y=844. The jump link is renamed `Jump to number and opener` and targets the call-prep block, shown only below 1100 px when the block's opener ends below the fold.",
+   "files": [
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/facility/facility.module.css"
+   ],
+   "apiOrDataNeeds": "none beyond callPrep",
+   "testsAffected": [
+    "tests/ui-facility-layout.test.ts (all three sizes)",
+    "scripts/acceptance/pilot-capture.mjs (AFTER firebrand metrics: phoneY, askForY, openerY, whyOnListY)",
+    "scripts/acceptance/research-to-call.mjs (if it reads facility rows)"
+   ],
+   "risk": "Low"
+  },
+  {
+   "requirement": "Pass condition: from the brief's first screen a new SDR can identify which site is in Reno, where the local prospects are, and which action opens them; Firebrand within 20 seconds: 2022 site evidence vs current packing question, and the company line.",
+   "source": "Review §2 Pass condition; Review \"How I'd decide if it's ready for Nick\"; Design · Verify",
+   "status": "missing",
+   "evidence": "Mary's brief first view (brief--1366x768.png) is all Reno call prep; the matches action is at y=835 (1366) and 1227 (390). Firebrand has no opener, and the fact and question are not adjacent.",
+   "change": "Add browser checks, on fixtures plus an AFTER capture on a temp copy of the workspace. Mary-like reference at 1366×768, 840×900 and 390×844: the identity line containing the city and \"Outside territory\", plus the primary `Review {n} eligible` control, are both within the first viewport. The primary control's href is the derived search, and opening it adds or dials nothing. Firebrand-like facility: header fact with \"2022\", \"Company line\" next to the number, and the routed question visible in the first viewport at 1366×768. Evidence: open the source index, follow the \"What we know\" attribution to its excerpt (focused, the source opened) and back to the claim with the keyboard only. Check a shared source (packet supports address + fact + route), an unknown page date (bakingbusiness.com \"Page date unknown\"/\"undated\") and a company-wide claim (scope chip \"Company-wide\").",
+   "files": [
+    "tests/ui-research-brief-layout.test.ts",
+    "tests/ui-facility-layout.test.ts",
+    "tests/ui-brief-layout-fixtures.ts",
+    "scripts/acceptance/pilot-capture.mjs"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [
+    "tests/ui-research-brief-layout.test.ts",
+    "tests/ui-facility-layout.test.ts",
+    "scripts/acceptance/pilot-capture.mjs"
+   ],
+   "risk": "Browser suites must run one at a time (Vitest from PowerShell), on a temp DB copy only."
+  },
+  {
+   "requirement": "Regression check that openers and questions rendered on the brief, facility record and Calls go through the same path, including previously saved brief scripts.",
+   "source": "Usability prompt #3 (\"Include a regression check for records or previously saved scripts rendered through that path\")",
+   "status": "missing",
+   "evidence": "Three paths exist. (1) The brief renders stored content.talkTrack verbatim (BriefView via callPrepOpener, briefContent.ts:261-274). Mary's stored question is \"Who owns the handoff from packaged crackers to shipping cases?\" and Firebrand's stored question evidence is \"How are bagged loaves grouped into wholesale orders?\". (2) The queue uses talkTrackFor (queue.ts:788). (3) The search row uses openingQuestionFor (discovery.ts:1512). The facility page renders none.",
+   "change": "UI side (opener content belongs to the opener analyst): the brief's callPrepOpener and Scripts disclosure, and the facility CallPrepBlock, render only server-provided strings that went through the shared sanitizer/builder. A previously saved brief talkTrack is passed through it at read time or rebuilt by revalidation (the opener analyst decides). Add a render test with a fixture brief whose stored question presupposes an unconfirmed step: the brief call prep, its Scripts disclosure and the facility Say callout must all show the corrected question and no presupposing text.",
+   "files": [
+    "src/components/research/briefContent.ts",
+    "src/components/research/BriefView.tsx",
+    "src/components/facility/CallPrepBlock.tsx",
+    "tests/ui-research-brief-callprep.test.ts",
+    "tests/ui-facility-detail.test.ts"
+   ],
+   "apiOrDataNeeds": "Shared server builder (opener analyst); BriefView.content.talkTrack is rebuilt or filtered by it.",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts (OPERATOR/SITE_QUESTION constants)",
+    "tests/ui-copy-dedupe.test.ts:226-230",
+    "tests/review-briefs.test.ts"
+   ],
+   "risk": "Depends on the opener analyst's fix. The rendering tests should not freeze old wording."
+  },
+  {
+   "requirement": "Brief contextual help and return links keep working; Workflow examples match the implemented labels.",
+   "source": "Usability prompt #6 and Verify table (Operating guide); Review \"Workflow and navigation\"",
+   "status": "partial",
+   "evidence": "guideHref('read-a-brief', '/research/briefs/{id}') is present (BriefView.tsx:455). guide.ts:205-230 and 290-330 register brief and facility controls that this redesign changes (jump, callPrep, viewMatches \"View East Bay matches\", referenceCompany, nextAction, why). Chapter 4's Firebrand example says \"ask whether loaves are still bagged and cased by hand\", which presupposes bagging.",
+   "change": "Keep the \"How to read this brief\" link in the header of both brief variants. Hand the guide analyst the new labels: `Reference site`, `Local matches`, `Review {n} eligible`, `{n} more need review`, `Review {n} held plants`, `Edit this search`, `Contact the reference company`, `Ask for`, `Once routed, ask:`, `Packing method unconfirmed`, `Verify facility identity`, `Exact source text`, `Research notes (not quoted from a source)`, `Removed from {k} search(es) by validation`. They update CONTROLS and the chapter 2/4 text and replace the bagging presupposition in the Firebrand worked example.",
+   "files": [
+    "src/components/workflow/guide.ts (owner: guide analyst)",
+    "src/components/research/BriefView.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "testsAffected": [
+    "tests/workflow-guide.test.ts",
+    "tests/workflow-copy.test.ts",
+    "tests/workflow-facts.test.ts",
+    "tests/workflow-page-render.test.ts",
+    "scripts/acceptance/sop.mjs"
+   ],
+   "risk": "workflow-guide.test.ts fails on any removed control source text. Land the labels and guide edits in the same change."
+  }
+ ],
+ "conflicts": [
+  "Scope: the Design prompt says to keep the scope to presentation using existing records and rules. The Usability prompt asks for behavior (one shared opener path, an Edit this search flow, and a facility opener consistent with Calls). Recommendation: treat the new FacilityDetail.callPrep and BriefView.derivedSearches fields as read-model exposure of existing logic: export the queue's talk-track/role builder and reuse it, with no new business rule. Only the opener analyst changes opener content.",
+  "Prior acceptance rule (docs/audit/IMPLEMENTATION_PLAN.md Acceptance: \"Mary's brief: the first view shows the site, the main unknown, the route and the opener, or a labeled shortcut to them\") versus Usability #2 and Review §2 (lead an out-of-territory reference with local matches; move reference contact and script to a secondary section). Recommendation: apply the old rule only to in-territory briefs. For references, the first view must show the identity line and the local-matches action. Rewrite tests/ui-research-brief-layout.test.ts and the brf_long fixture expectations.",
+  "Territory wording: the Review uses \"Reference site · Reno, NV · Outside your territory\", the Design uses \"Outside territory · Reference company\", and vocabulary TERRITORY_LABEL.outside is \"Outside territory\". Recommendation: \"Reference site · Reno plant, Reno, NV · Outside territory\", using the vocabulary label. Avoid \"your\" until territory settings are confirmed to be per rep (the Review's workspace note says it is unknown whether settings are shared).",
+  "Date wording: ARCHITECTURE Dates and wave-1 tests require that every visible date state its kind and year (\"Documented in 2025 · Retrieved Nov 18, 2026\"). The Design asks for a concise claim attribution, \"Nevada GOED · 2025\". Recommendation: the attribution shows the publisher and the document year only (\"undated\" when unknown, never a retrieval year). The accessible name and title carry the full kinds, and the source index shows document date and retrieval date in words. Update ui-research-citations, ui-copy-repeats-dates and the brief tests deliberately.",
+  "Wave-2 decision to show the route re-type note in call prep (ui-facility-detail test 'the original type when re-typed', brief test 'a re-typed route shows its original type') versus Review §3 and Design (move it into route details). Recommendation: follow the pilot docs. Keep the note in Contacts & routes under a \"Route details\" disclosure and update the tests.",
+  "\"Use this name\" versus process proof: ARCHITECTURE Review decisions says a facility renamed by a rep gets identity rep_confirmed and stays eligible. The Review says a name correction alone must never be presented as proof of a process. The search-result classification stays needs_review on weak evidence (good), but the facility page and the single-facility picker would treat the renamed record as eligible. Recommendation: UI changes in this area (type shown as unconfirmed while evidence is weak; Add to campaign not primary while no match is eligible; new rename confirmation copy). Raise as a pilot or product question for the campaign owner whether AddMembers should hold a facility whose every search result is held.",
+  "Hard-coding: BriefView.tsx:592/604 and guide.ts:222 contain the literal \"View East Bay matches\", which breaks Usability #2 (\"Never hard-code … East Bay geography … into new reusable components\"). Recommendation: derive the label from counts and the territory or search name, and update the guide control to a pattern (name regex), as already done for other count-bearing controls.",
+  "Workflow guide chapter 4's Firebrand worked example (\"ask whether loaves are still bagged and cased by hand\") presupposes bagging, which conflicts with Usability #3 (a question that assumes bagging is not acceptable). Recommendation: the guide analyst rewrites it to the agreed question (\"How do finished loaves get packed for wholesale orders today?\") and the \"Packing method unconfirmed\" caveat.",
+  "Stored research questions (evidence field 'question') are attached to real sources (Firebrand: the alameda.legistar.com PDF; Mary's: the GOED packet) and render as source excerpts. This conflicts with the evidence rules (only quoted text supports a line). Recommendation: exclude them from source groups and list them as \"Research notes (not quoted from a source)\". The opener analyst decides whether they may feed openers.",
+  "Visual tokens: IMPLEMENTATION_PLAN §6 sets page titles at 24 px and \"links always underlined\", while the Design wants 28–32 px titles and \"one cue per action\" (today's source chips have an underline, an external icon and a chevron). Recommendation: the visual-system analyst settles the tokens. Evidence attribution links keep the underline (text link) and drop the external icon once they become in-page focus links."
+ ],
+ "sharedNeeds": [
+  "Opener analyst + Calls analyst: one exported server builder (refactor queue.ts talkTrackFor/roleContact/isSwitchboardRoute, e.g. `callPrepFor(db, facilityId, { searchId? })` in src/lib/calls/) that returns {opener (reception line), question, questionCaveat, followUps, voicemail, askFor, routing, verifyQuestion}. It is used by QueueItem, the new FacilityDetail.callPrep and SearchResultView.askFor/openingQuestion, so Calls, the match row and the facility record show the same words.",
+  "Match-list analyst: one fit sentence produced server-side (SearchResultView.fit and MatchReasonView.fit = {text, year, scope, evidenceIds, caveat}, e.g. \"Baking and mixing documented here in 2022.\" with caveat \"Packing method unconfirmed\"). The facility header and Calls reuse it verbatim.",
+  "Match-list analyst: Evidence.tsx is shared (MatchRows.tsx uses ClaimLine/ClaimSource/GroupedEvidence with sourceHeading=\"p\"). Agree that new behavior arrives through optional props (attribution=\"short\", focus anchors, collapsedSources) so the match-row Details keep working, and agree on excerpt anchor ids `ex-{firstRowId}` and source ids `src-{sourceKey}`.",
+  "Campaign analyst (item 4): an optional AddToCampaign `subject` prop {name, place, note} so the picker names the facility and city (reference sites: \"Outside territory · reference company\"). Share the commit copy (\"Create campaign with 1 facility\") and success action (\"Open call queue\").",
+  "Research-state analyst (item 5): the URL contracts for \"Edit this search\" (restores query, reference and territory, for example /research?edit={searchId}#find-similar) and \"Find similar plants\" with a preselected reference (/research?reference={briefId}#find-similar). Also the held-list target (current anchor `#needs-review` on /research/searches/{id}) and the removed-list anchor (`#removed`).",
+  "API/read-model owners: BriefView.derivedSearches[] gains optional removedCount, callableCount, territoryName and basis (connecting site-scoped facts). FacilityDetail gains optional callPrep. SourceView gains optional publisher (from a new optional `publisher` key on src/lib/saved/corpus.json sources, e.g. \"Nevada GOED\", else a title suffix, else the domain). All fields are optional, and absent means the current rendering.",
+  "Vocabulary (src/lib/client/vocabulary.ts): new shared labels: Reference site, Local matches, Contact the reference company, Ask for, Once routed, ask:, Packing method unconfirmed, Verify facility identity, Type unconfirmed, Exact source text, Original, Document date, Retrieved, undated, Research notes (not quoted from a source), excerpt kinds (Menu link, Page metadata, Page description, Page heading, Image description, Email link), Not used as support, Removed from N searches by validation.",
+  "Guide analyst: update CONTROLS (brief.viewMatches → count-based pattern, brief.jump, brief.referenceCompany, new brief.referenceContact, facility.nextAction/why/needsReview/alsoMatched, new facility.verifyIdentity) and the chapter 2/4 text and worked examples in the same change as the UI. Keep the ?from return links on \"How to read this brief\".",
+  "Visual-system analyst: tokens for the Say callout (peach, 1.6 line height, 60–70ch measure), amber caveat with a text label, the collapsed source-row style, a :target/focused-excerpt highlight with visible focus, the 28–32 px page title, and a single cue per link.",
+  "QA/capture: extend scripts/acceptance/pilot-capture.mjs AFTER metrics with the brief identity line and matches-action Y, evidence sourceRows/excerptsVisible/markdown/meta-og counts (target 9/0/0/0 in summaries), Firebrand phoneY/askForY/openerY and whyOnList duplication, and the directory productionPlantPublishedInFirstView and identity-text occurrences (target 1). Run against a temp copy of test-results/pilot-baseline/workspace-copy.sqlite only."
+ ]
+}

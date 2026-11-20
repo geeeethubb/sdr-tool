@@ -96,5 +96,107 @@ describe("rows held for an unresolved identity lead with the identity problem", 
     const ok = row(listing.facilityId);
     expect(ok.reviewStatus).toBe("eligible");
     expect(ok.shortReason).toBe("Bakes crackers and packs bags into cases at this site.");
+
+    // Pilot pass BP4 (decision 8, C22): a page that lists several businesses groups under "Sources needing a business
+    // name" by source kind — even with a suggested name, which is only asked about — with the missing fact and the
+    // question to ask first; the page it came from is kept. A named business held for another reason is "named".
+    const dir = row(directory.facilityId);
+    const directoryCodes = (dir.reviewReasons ?? []).map((x) => x.code);
+    if (directoryCodes.includes("directory_or_map_page")) {
+      expect(dir.heldGroup).toBe("needs_business_name");
+      expect(dir.missingFact).toBe("Business name at 530 Test Water Street, Oakland");
+    } else {
+      expect(dir.heldGroup).toBe("named");
+      expect(dir.missingFact).toMatch(/^(Who operates|Street address)/);
+    }
+    expect(dir.verifyQuestion).toBe(dir.openingQuestion);
+    expect(dir.identitySource?.url).toBe("https://www.yellowpages.com/testville-ca/wholesale-bakeries");
+    const ret = row(returns.facilityId);
+    expect(ret.heldGroup).toBe("named");
+    expect(ret.missingFact).toMatch(/^(Who operates 77 Test Returns Way, Union City|Street address for this site)$/);
+    expect(ret.verifyQuestion).toMatch(IDENTITY_QUESTION);
+    expect(ret.identitySource?.domain).toBe("harborpantry.example");
+    // An eligible row has none of the held fields, and its route line comes from the shared call prep.
+    expect(ok).toMatchObject({ heldGroup: null, missingFact: null, verifyQuestion: null, identitySource: null });
+    expect(ok.routeLine).toMatch(/^Company line · Ask for /);
+    expect(ok.askForKind).toBe("role");
+  });
+
+  it("a directory with a suggested name is still grouped by its source kind; the suggestion is asked about, never headlined", () => {
+    const directory = seedSite(db, {
+      name: "Best 30 Wholesale Bakeries in Testville, CA with Reviews — Oakland site",
+      org: { name: "Best 30 Wholesale Bakeries in Testville, CA with Reviews" },
+      address: "221 Test 7th St",
+      zip: "94607",
+      source: { url: "https://www.yellowpages.com/testville-ca/wholesale-bakeries-2", title: "Best 30 Wholesale Bakeries in Testville, CA with Reviews" },
+      addressQuote: "Fortune Test Factory 221 Test 7th St Oakland, CA 94607",
+      phone: { raw: "510-555-0133", routeType: "company_line", label: "Listed number" },
+    });
+    const search = savedList([directory.facilityId]);
+    revalidateWorkspace(db, NOW);
+    db.prepare(`UPDATE facilities SET suggested_name = 'Fortune Test Factory', review_status = 'needs_review', review_reasons_json = ? WHERE id = ?`).run(
+      JSON.stringify([{ code: "directory_or_map_page", text: "Identity unresolved: a directory page lists several businesses." }]),
+      directory.facilityId,
+    );
+    const r = getSavedSearchView(db, search)!.results[0];
+    expect(r.reviewStatus).toBe("needs_review");
+    expect(r.heldGroup).toBe("needs_business_name");
+    expect(r.missingFact).toBe("Business name at 221 Test 7th St, Oakland");
+    expect(r.verifyQuestion).toBe("Is this Fortune Test Factory at 221 Test 7th St in Oakland?");
+    expect(r.openingQuestion).toBe(r.verifyQuestion);
+  });
+
+  it("weak evidence and a possible duplicate: the missing fact and a yes/no question about it", () => {
+    const weak = seedSite(db, {
+      name: "Test Salumi Co — Oakland site",
+      org: { name: "Test Salumi Co", domain: "testsalumi.example" },
+      address: "12 Test Market St",
+      zip: "94607",
+      website: "https://testsalumi.example",
+      source: { url: "https://testsalumi.example/contact", title: "Contact — Test Salumi Co" },
+      addressQuote: "Test Salumi Co, 12 Test Market St, Oakland, CA 94607",
+    });
+    const dup = seedSite(db, {
+      name: "Harbor Test Snacks — Oakland site",
+      org: { name: "Harbor Test Snacks", domain: "harborsnacks.example" },
+      address: "40 Test Embarcadero",
+      zip: "94607",
+      website: "https://harborsnacks.example",
+      source: { url: "https://harborsnacks.example/contact", title: "Contact — Harbor Test Snacks" },
+      addressQuote: "Harbor Test Snacks, 40 Test Embarcadero, Oakland, CA 94607",
+    });
+    const other = seedSite(db, {
+      name: "Harbor Test Snacks Warehouse — Oakland site",
+      org: { name: "Harbor Test Snacks Warehouse", domain: "harborwarehouse.example" },
+      address: "42 Test Embarcadero",
+      zip: "94607",
+      website: "https://harborwarehouse.example",
+      source: { url: "https://harborwarehouse.example/contact", title: "Contact — Harbor Test Snacks Warehouse" },
+      addressQuote: "Harbor Test Snacks Warehouse, 42 Test Embarcadero, Oakland, CA 94607",
+    });
+    const search = savedList([weak.facilityId, dup.facilityId]);
+    revalidateWorkspace(db, NOW);
+    db.prepare(`INSERT INTO facility_tags (facility_id, kind, value, status, created_at) VALUES (?, 'product', 'sausages', 'hypothesis', ?)`).run(weak.facilityId, NOW.toISOString());
+    db.prepare(`UPDATE facilities SET review_status = 'needs_review', review_reasons_json = ? WHERE id = ?`).run(
+      JSON.stringify([{ code: "weak_evidence_only", text: "The match rests only on weak evidence. Confirm it before calling." }]),
+      weak.facilityId,
+    );
+    db.prepare(`UPDATE facilities SET review_status = 'needs_review', review_reasons_json = ? WHERE id = ?`).run(
+      JSON.stringify([{ code: "possible_duplicate", text: "Possibly the same site as another record." }]),
+      dup.facilityId,
+    );
+    db.prepare(
+      `INSERT INTO facility_links (id, facility_id, canonical_facility_id, relation, origin, created_at, updated_at) VALUES ('fl_dup', ?, ?, 'possible_duplicate', 'auto', ?, ?)`,
+    ).run(dup.facilityId, other.facilityId, NOW.toISOString(), NOW.toISOString());
+    const view = getSavedSearchView(db, search)!;
+    const w = view.results.find((r) => r.facility.id === weak.facilityId)!;
+    expect(w.heldGroup).toBe("named");
+    expect(w.missingFact).toBe("Evidence that sausages are made here");
+    expect(w.verifyQuestion).toBe("Do you make sausages at the Oakland site?");
+    expect(w.identitySource).toBeNull();
+    const d = view.results.find((r) => r.facility.id === dup.facilityId)!;
+    expect(d.heldGroup).toBe("named");
+    expect(d.missingFact).toBe("Whether this is the same site as Harbor Test Snacks Warehouse — Oakland site");
+    expect(d.verifyQuestion).toBe("Is Harbor Test Snacks at 40 Test Embarcadero the same site as Harbor Test Snacks Warehouse — Oakland site?");
   });
 });

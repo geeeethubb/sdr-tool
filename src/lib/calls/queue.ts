@@ -16,11 +16,12 @@
 import { z } from "zod";
 import type { DB } from "../db";
 import type { FollowUpView, QueueItem, QueueRoute, QueueView, RouteView } from "../api-types";
-import type { BriefContent, CallOutcome, CrmStatus, FacilityType, LeadStatus, Provenance, TerritoryStatus } from "../types";
+import type { CallOutcome, CrmStatus, FacilityType, LeadStatus, Provenance, TerritoryStatus } from "../types";
 import { ROUTE_TYPE_LABEL } from "../types";
 import { bestRoutes, canonicalOf, contactDisplayName, followUpViews, reviewReasons, routeLabel, routeViews } from "../read";
-import { buildTalkTrack, type TalkTrack } from "../talktrack";
 import { routeDateWords } from "../research/brief";
+import { EvidenceJudge } from "../review/evidence";
+import { buildCallPrepWithInputs, pickRoute, roleContact } from "./prep";
 import { telUri } from "../util/phone";
 import { normalizeDomain } from "../util/text";
 import { newId, nowIso } from "../util/ids";
@@ -45,14 +46,11 @@ import {
   optId,
   outcomeLabel,
   queryIn,
-  sdrCallbackNumber,
   sdrName,
-  storedQuestions,
   tagsFor,
   upperFirst,
   type BriefRef,
   type ContactRow,
-  type TagRow,
 } from "./common";
 
 /* ------------------------------------------------------------------ */
@@ -152,12 +150,12 @@ export function computeQueue(db: DB, opts: QueueOptions): QueueView {
   /* ---------- universe ---------- */
   const memberships = db
     .prepare(
-      `SELECT cm.facility_id, cm.campaign_id, cm.position, c.created_at AS c_created, c.status AS c_status
+      `SELECT cm.facility_id, cm.campaign_id, cm.position, cm.added_from_search_id, c.created_at AS c_created, c.status AS c_status
        FROM campaign_members cm JOIN campaigns c ON c.id = cm.campaign_id
        WHERE cm.status = 'active'
        ORDER BY c.created_at, c.id, cm.position`,
     )
-    .all() as { facility_id: string; campaign_id: string; position: number; c_created: string; c_status: string }[];
+    .all() as { facility_id: string; campaign_id: string; position: number; added_from_search_id: string | null; c_created: string; c_status: string }[];
 
   // One actionable facility per site (spec §3): a record linked to another as the same site is queued as that canonical
   // facility, with the routes, contacts, call history, follow-ups and referrals of every record of the site.
@@ -167,6 +165,8 @@ export function computeQueue(db: DB, opts: QueueOptions): QueueView {
 
   const campaignIdsByFacility = new Map<string, string[]>();
   const positionKey = new Map<string, [string, number]>();
+  // The search the in-scope membership was added from: it supplies the call prep's fit (null = the first eligible match).
+  const addedFromSearch = new Map<string, string | null>();
   const universe = new Set<string>();
   for (const m of memberships) {
     const fid = toSite(m.facility_id);
@@ -179,6 +179,7 @@ export function computeQueue(db: DB, opts: QueueOptions): QueueView {
     if (!inScope) continue;
     universe.add(fid);
     if (!positionKey.has(fid)) positionKey.set(fid, [opts.campaignId ? "" : m.c_created, m.position]);
+    if (!addedFromSearch.get(fid)) addedFromSearch.set(fid, m.added_from_search_id ?? null);
   }
   // Only callbacks cross scope; a referral at a facility outside the scope (or no longer in any campaign) does not.
   for (const fid of openFuFacilities) universe.add(toSite(fid));
@@ -258,11 +259,10 @@ export function computeQueue(db: DB, opts: QueueOptions): QueueView {
 
   const tags = tagsFor(db, ids);
   const briefs = latestBriefs(db, ids);
-  const questions = storedQuestions(db, ids);
   const matches = matchReasonsFor(db, ids);
 
   const sdr = sdrName();
-  const callbackNumber = sdrCallbackNumber();
+  const judge = new EvidenceJudge(db);
 
   /* ---------- evaluate each facility ---------- */
   const excluded: QueueView["excluded"] = { futureCallbacks: [], needsContactRoute: [], closed: 0, dnc: 0, customers: [], needsReview: [] };
@@ -344,7 +344,7 @@ export function computeQueue(db: DB, opts: QueueOptions): QueueView {
       contact = contactById.get(pendingRef.ref.referred_contact_id) ?? null;
       route = pendingRef.route;
     } else {
-      route = bestRoutes(routes, statusOf).best;
+      route = pickRoute(routes, statusOf);
       contact = route?.contactId ? (contactById.get(route.contactId) ?? null) : null;
     }
 
@@ -380,16 +380,17 @@ export function computeQueue(db: DB, opts: QueueOptions): QueueView {
       contactOut = roleContact(f.facility_type, facContacts, brief, wrongHere);
     }
 
-    /* script */
-    const tt = talkTrackFor(f, facTags, brief, questions.get(id) ?? null, contactOut.targetRole, sdr, callbackNumber);
+    /* script: the shared call prep (decision 6), built live — a stored brief opener or question is never reused */
+    const built = buildCallPrepWithInputs(db, id, { now, sdr, searchId: addedFromSearch.get(id) ?? null, judge }, { brief, contacts: facContacts, routes });
+    const prep = built?.view ?? null;
+    // A personal opener (callbacks, referrals) names the area from the site's confirmed tags only (C28).
     const personal =
       bucket === "due_callback" || (bucket === "warm" && pendingRef)
-        ? personalOpener(sdr, contact, referral, dueCallback, areaPhrase(f.facility_type, f.city, facTags), f.timezone)
+        ? personalOpener(sdr, contact, referral, dueCallback, areaPhrase(f.facility_type, f.city, built?.inputs.tags ?? []), f.timezone)
         : null;
-    const viaSwitchboard = isSwitchboardRoute(route);
-    const opener = personal ?? (viaSwitchboard ? tt.switchboardOpener : tt.operatorOpener);
-    const followUpQuestions =
-      personal || viaSwitchboard ? dedupe([tt.question, ...tt.followUps]).slice(0, 2) : dedupe(tt.followUps.filter((q) => !opener.includes(q))).slice(0, 2);
+    const opener = personal ?? prep?.opener ?? "";
+    const ask = prep?.question ?? (prep && !prep.siteVerified ? prep.verifyQuestion : null);
+    const followUpQuestions = dedupe([...(ask && !opener.includes(ask) ? [ask] : []), ...(prep?.followUps ?? [])]).slice(0, 2);
 
     /* reasons */
     const facMatches = matches.get(id) ?? [];
@@ -434,7 +435,7 @@ export function computeQueue(db: DB, opts: QueueOptions): QueueView {
       fallbackRoute: fallback ? queueRoute(db, fallback) : null,
       opener,
       followUpQuestions,
-      voicemail: tt.voicemail || null,
+      voicemail: prep?.voicemail ?? null,
       lastTouch: lastAct
         ? { at: lastAct.occurred_at, outcome: lastAct.outcome, notes: lastAct.notes, campaignName: lastAct.campaign_name }
         : null,
@@ -452,6 +453,7 @@ export function computeQueue(db: DB, opts: QueueOptions): QueueView {
       campaignIds: campaignIdsByFacility.get(id) ?? [],
       crm: { status: f.eff_crm, owner: f.eff_owner },
       blockState: "pending",
+      callPrep: prep,
     };
 
     const name = f.name.toLowerCase();
@@ -631,7 +633,7 @@ function campaignRow(db: DB, id: string): { id: string; name: string } | null {
 
 /**
  * Apply a block's skip / manual order / done state to the deterministic order. A callback that became due after
- * Nick's last block action on that facility (reorder, skip, or a saved call) surfaces as pending in its
+ * the rep's last block action on that facility (reorder, skip, or a saved call) surfaces as pending in its
  * deterministic slot: due callbacks always come back.
  */
 function applyBlock(db: DB, blockId: string, ordered: QueueItem[]): QueueItem[] {
@@ -717,12 +719,6 @@ function queueRoute(db: DB, r: RouteView): QueueRoute {
   };
 }
 
-function isSwitchboardRoute(r: RouteView): boolean {
-  if (r.routeType === "direct_line") return false;
-  if (r.routeType === "facility_switchboard" || r.routeType === "corporate_office" || r.routeType === "referral") return true;
-  return r.phone?.kind !== "direct" && r.phone?.kind !== "mobile";
-}
-
 /**
  * The route words inside the queue's reason, from the same labels as the route pill (ROUTE_TYPE_LABEL), so the sentence
  * and the pill never disagree about whether the number reaches the site: a facility switchboard is the site's line, a
@@ -754,68 +750,6 @@ export function routeWording(r: Pick<RouteView, "routeType" | "provenance">, con
 /* ------------------------------------------------------------------ */
 /* Contacts and script                                                 */
 /* ------------------------------------------------------------------ */
-
-const ROLE_PRIORITY_PLANT = ["packaging", "plant_ops", "engineering", "warehouse", "fulfillment", "other", "executive", "receptionist"];
-const ROLE_PRIORITY_FULFILL = ["fulfillment", "warehouse", "packaging", "plant_ops", "engineering", "other", "executive", "receptionist"];
-
-function roleContact(type: FacilityType, contacts: ContactRow[], brief: BriefRef | null, excluded: Set<string>): QueueItem["contact"] {
-  const excludedRoles = new Set(
-    contacts.filter((c) => excluded.has(c.id)).map((c) => (c.full_name ?? c.target_role ?? c.title ?? "").toLowerCase()),
-  );
-  const candidateRole = clean(brief?.content?.whoKnowsTheWork?.targetRoles?.[0] ?? null);
-  const briefRole = candidateRole && !excludedRoles.has(candidateRole.toLowerCase()) ? candidateRole : null;
-  // A contact whose name the review held or rejected and that has no role either gives the rep nothing to ask for.
-  const active = contacts.filter((c) => c.status === "active" && c.role_category !== "receptionist" && !excluded.has(c.id) && !!(c.full_name || c.title || c.target_role));
-  if (briefRole) {
-    const norm = briefRole.toLowerCase();
-    const hit = active.find((c) => !c.full_name && (c.target_role ?? c.title ?? "").toLowerCase() === norm);
-    if (hit) return { id: hit.id, name: null, title: hit.title, targetRole: hit.target_role ?? briefRole };
-    return { id: null, name: null, title: null, targetRole: briefRole };
-  }
-  const prio = type === "fulfillment_center" || type === "distribution_center" ? ROLE_PRIORITY_FULFILL : ROLE_PRIORITY_PLANT;
-  const ranked = [...active].sort(
-    (a, b) =>
-      prio.indexOf(a.role_category) - prio.indexOf(b.role_category) ||
-      Number(!!a.full_name) - Number(!!b.full_name) ||
-      a.created_at.localeCompare(b.created_at) ||
-      a.id.localeCompare(b.id),
-  );
-  const c = ranked.find((x) => x.role_category !== "executive" || !x.full_name) ?? null;
-  if (!c) return { id: null, name: null, title: null, targetRole: null };
-  return { id: c.id, name: c.full_name, title: c.title, targetRole: c.target_role };
-}
-
-function talkTrackFor(
-  f: FacRow,
-  tags: TagRow[],
-  brief: BriefRef | null,
-  question: string | null,
-  targetRole: string | null,
-  sdr: string,
-  callbackNumber: string | null,
-): TalkTrack {
-  const t = brief?.content?.talkTrack as Partial<BriefContent["talkTrack"]> | undefined;
-  const built = buildTalkTrack({
-    sdrName: sdr,
-    callbackNumber,
-    city: f.city,
-    facilityType: f.facility_type,
-    operatorName: f.operator_name,
-    products: tags.filter((x) => x.kind === "product").map((x) => x.value),
-    packFormats: tags.filter((x) => x.kind === "pack_format").map((x) => x.value),
-    workSteps: tags.filter((x) => x.kind === "work_step").map((x) => x.value),
-    targetRole,
-    operatingQuestion: clean(t?.question ?? null) ?? question,
-  });
-  if (!t) return built;
-  return {
-    switchboardOpener: clean(t.switchboardOpener ?? null) ?? built.switchboardOpener,
-    operatorOpener: clean(t.operatorOpener ?? null) ?? built.operatorOpener,
-    followUps: Array.isArray(t.followUps) && t.followUps.length ? t.followUps.filter((x) => typeof x === "string" && x.trim()).slice(0, 2) : built.followUps,
-    voicemail: clean(t.voicemail ?? null) ?? built.voicemail,
-    question: clean(t.question ?? null) ?? built.question,
-  };
-}
 
 function referrerPhrase(name: string | null, text: string | null): string | null {
   if (name) return name;

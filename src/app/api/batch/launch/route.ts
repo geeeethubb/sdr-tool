@@ -1,6 +1,6 @@
 /**
  * POST /api/batch/launch -> BatchView (202 while the batch is running).
- * Idempotent: the first call launches the six runs (company briefs, then East Bay searches); later calls never
+ * Idempotent: the first call launches the six runs (company briefs, then the territory searches); later calls never
  * duplicate runs and only re-run work left pending for a search provider once one is configured.
  */
 import { appDb } from "@/lib/server";

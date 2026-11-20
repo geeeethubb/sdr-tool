@@ -23,13 +23,14 @@ import type { EvidenceStatus, Provenance } from "@/lib/types";
 import type { SourceView } from "@/lib/api-types";
 import { fmtSourceDate } from "@/lib/client/format";
 import { PROVENANCE_LABEL, ROUTE_BASIS_LABEL, evidenceDates, scopeLabel } from "@/lib/client/vocabulary";
+import { ICON, ICON_LG as ICON_LG_SIZE, Icons } from "./icons";
 
 export type Tone = "ok" | "warn" | "bad" | "info" | "accent" | "neutral" | "outline";
 
 export function Pill({ tone = "neutral", icon: Icon, children, title }: { tone?: Tone; icon?: LucideIcon; children: ReactNode; title?: string }) {
   return (
     <span className={`pill pill-${tone}`} title={title}>
-      {Icon ? <Icon size={13} aria-hidden /> : null}
+      {Icon ? <Icon size={ICON} aria-hidden /> : null}
       {children}
     </span>
   );
@@ -47,19 +48,30 @@ const PROVENANCE_LOOK: Record<Provenance, { icon: LucideIcon; tone: Tone }> = {
 };
 
 /**
- * Where data came from ("Live research", "Saved public record", …). Saved research shows its original date, with the
- * year when it is not this year. Fixtures are always labeled. `demo` is accepted for compatibility: a saved demo
- * record is a saved public record and reads the same.
+ * Where data came from ("Live research", "Saved public record", …), as plain metadata (icon + words, no pill:
+ * decision 10 keeps pills for selectable filters and consequential status). Fixtures keep the warn pill, so test data
+ * is never mistaken for research. Saved research shows its original date, with the year when it is not this year.
+ * `demo` is accepted for compatibility: a saved demo record is a saved public record and reads the same.
  */
 export function ProvenanceBadge({ provenance, date }: { provenance: Provenance; date?: string | null; demo?: boolean }) {
   const p = PROVENANCE_LOOK[provenance] ?? PROVENANCE_LOOK.saved;
   const label = PROVENANCE_LABEL[provenance] ?? provenance;
   const shown = date ? fmtSourceDate(date) : null;
+  const title = shown ? `${label} · ${shown}` : label;
+  if (provenance === "fixture")
+    return (
+      <Pill tone={p.tone} icon={p.icon} title={title}>
+        {label}
+        {shown ? <span className="tnum"> · {shown}</span> : null}
+      </Pill>
+    );
+  const Icon = p.icon;
   return (
-    <Pill tone={p.tone} icon={p.icon} title={shown ? `${label} · ${shown}` : label}>
+    <span className="meta inline provenance" title={title} style={{ gap: 4, display: "inline-flex", flexWrap: "nowrap" }}>
+      <Icon size={ICON} aria-hidden />
       {label}
       {shown ? <span className="tnum"> · {shown}</span> : null}
-    </Pill>
+    </span>
   );
 }
 
@@ -71,12 +83,24 @@ const EVIDENCE: Record<EvidenceStatus, { label: string; icon: LucideIcon; tone: 
   hypothesis: { label: scopeLabel("unverified"), icon: CircleHelp, tone: "warn" },
 };
 
+/**
+ * Evidence status as plain metadata text (decision 10): published / rep- or call-confirmed read as words; a hypothesis
+ * reads in amber with its label and icon (Uncertain), never color alone.
+ */
 export function EvidenceBadge({ status }: { status: EvidenceStatus }) {
   const e = EVIDENCE[status];
+  if (status === "hypothesis") return <Uncertain>{e.label}</Uncertain>;
+  return <span className="meta evidence-status">{e.label}</span>;
+}
+
+/** Amber uncertainty with a visible text label ("Packing method unconfirmed", "Site unverified", "Page date unknown"). */
+export function Uncertain({ children, title, tint }: { children: ReactNode; title?: string; tint?: boolean }) {
+  const Icon = Icons.uncertain;
   return (
-    <Pill tone={e.tone} icon={e.icon}>
-      {e.label}
-    </Pill>
+    <span className={`uncertain${tint ? " uncertain--tint" : ""}`} title={title}>
+      <Icon size={ICON} aria-hidden />
+      <span>{children}</span>
+    </span>
   );
 }
 
@@ -134,7 +158,7 @@ export function SourceLink({
     <span className="inline small" style={{ gap: 4, minWidth: 0 }}>
       <a href={source.url} target="_blank" rel="noopener noreferrer nofollow" className="inline" style={{ gap: 4, flexWrap: "nowrap", minWidth: 0 }}>
         <span className="truncate">{label}</span>
-        <ExternalLink size={12} aria-hidden />
+        <ExternalLink size={ICON} aria-hidden />
         <span className="sr-only">(opens in new tab)</span>
       </a>
       {when}
@@ -151,12 +175,53 @@ export function Spinner({ label = "Loading", size = 16 }: { label?: string; size
   );
 }
 
-export function EmptyState({ children, action }: { children: ReactNode; action?: ReactNode }) {
+/**
+ * Page-level empty state (decision 12): heading, at most one sentence, the action row (one primary at most) and a
+ * secondary links row, start-aligned with the h1 (class .empty-page, no panel). Without `title` it renders the legacy
+ * panel, so old callers keep working. The root carries data-empty-state (and data-state when given).
+ */
+export function EmptyState({
+  title,
+  children,
+  action,
+  secondary,
+  icon: Icon,
+  headingLevel = 2,
+  state,
+}: {
+  title?: ReactNode;
+  /** The sentence (page) or legacy body (panel). */
+  children?: ReactNode;
+  /** One primary at most. */
+  action?: ReactNode;
+  /** Secondary links row. */
+  secondary?: ReactNode;
+  /** Only when it identifies the state. */
+  icon?: LucideIcon;
+  headingLevel?: 2 | 3;
+  /** → data-state. */
+  state?: string;
+}) {
+  if (title == null || title === false) {
+    return (
+      <div className="empty" data-empty-state="" data-state={state}>
+        <p>{children}</p>
+        {action ? <div style={{ marginTop: 12 }}>{action}</div> : null}
+        {secondary ? <div style={{ marginTop: 8 }}>{secondary}</div> : null}
+      </div>
+    );
+  }
+  const Heading = headingLevel === 3 ? "h3" : "h2";
   return (
-    <div className="empty">
-      <p>{children}</p>
-      {action ? <div style={{ marginTop: 12 }}>{action}</div> : null}
-    </div>
+    <section className="empty-page" data-empty-state="" data-state={state}>
+      <Heading className="empty-page-title inline" style={{ gap: 8 }}>
+        {Icon ? <Icon size={ICON_LG_SIZE} aria-hidden /> : null}
+        {title}
+      </Heading>
+      {children ? <p className="empty-page-text">{children}</p> : null}
+      {action ? <div className="empty-page-actions">{action}</div> : null}
+      {secondary ? <div className="empty-page-secondary">{secondary}</div> : null}
+    </section>
   );
 }
 

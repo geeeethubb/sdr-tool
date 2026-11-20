@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import type { CampaignSummary } from "../src/lib/api-types";
+import { CAMPAIGN_NAME_MAX } from "../src/lib/types";
 import { addedMessage, cleanCampaignName, sortCampaigns } from "../src/components/campaigns/messages";
 import { fmtMinutes, metricsPath, pct } from "../src/components/calls/metricsFormat";
+import { tsxRenderer } from "./workflow-render-tsx";
+
+const read = (rel: string) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
 function camp(over: Partial<CampaignSummary>): CampaignSummary {
   return {
@@ -37,10 +44,35 @@ describe("Add to campaign confirmation", () => {
     expect(list.map((c) => c.id)).toEqual(["called", "new", "old"]);
   });
 
-  it("cleans campaign names", () => {
-    expect(cleanCampaignName("  East   Bay  ")).toBe("East Bay");
+  it("cleans campaign names to the one limit the server enforces (K26: 80 characters)", () => {
+    expect(CAMPAIGN_NAME_MAX).toBe(80);
+    expect(cleanCampaignName("  Harbor   snacks  ")).toBe("Harbor snacks");
     expect(cleanCampaignName("   ")).toBeNull();
-    expect(cleanCampaignName("x".repeat(200))?.length).toBe(120);
+    expect(cleanCampaignName(null)).toBeNull();
+    expect(cleanCampaignName("x".repeat(200))?.length).toBe(CAMPAIGN_NAME_MAX);
+    // A cut never leaves a trailing space.
+    expect(cleanCampaignName(`${"x".repeat(79)} yz`)).toBe("x".repeat(79));
+  });
+
+  it("the picker, the Campaigns form and the name helper all use CAMPAIGN_NAME_MAX (no other client limit)", () => {
+    for (const rel of ["src/components/campaigns/AddToCampaign.tsx", "src/components/campaigns/CampaignList.tsx", "src/components/campaigns/messages.ts"]) {
+      const src = read(rel);
+      expect(src, rel).toContain("CAMPAIGN_NAME_MAX");
+      expect(src, rel).not.toMatch(/maxLength=\{1[0-9]{2}\}|slice\(0, 1[0-9]{2}\)/);
+    }
+    const picker = tsxRenderer("src/components/campaigns/AddToCampaign.tsx")("CampaignPicker", {
+      titleId: "t",
+      nameId: "n",
+      count: 1,
+      preview: { suggestedName: "X", fromSearch: null, newCampaign: { campaignId: null, willAdd: 1, alreadyPresent: 0, alreadyPresentFacilityIds: [], held: [], mapped: [], facilities: [], unknown: [], noted: {} }, campaigns: [] },
+      name: "X",
+      onName: () => {},
+      busy: null,
+      onAdd: () => {},
+      onCreate: () => {},
+      onCancel: () => {},
+    });
+    expect(picker).toMatch(/<input[^>]*maxLength="80"|<input[^>]*maxlength="80"/i);
   });
 });
 
@@ -65,5 +97,24 @@ describe("metrics formatting", () => {
     expect(metricsPath("all", now)).toBe("/api/metrics");
     expect(metricsPath("7d", now)).toBe(`/api/metrics?from=${encodeURIComponent("2026-11-11T17:00:00.000Z")}`);
     expect(metricsPath("today", now)).toMatch(/^\/api\/metrics\?from=/);
+  });
+});
+
+describe("Campaigns list: callbacks due (K11)", () => {
+  const table = (list: CampaignSummary[]) => tsxRenderer("src/components/campaigns/CampaignList.tsx")("CampaignTable", { list });
+
+  it("2 due: a Callbacks due column with the count, linking to that campaign's queue", () => {
+    const html = table([camp({ id: "c_due", name: "Bakeries", dueCallbackCount: 2 }), camp({ id: "c_none", name: "Coffee", dueCallbackCount: 0 })]);
+    expect(html).toMatch(/<th scope="col"[^>]*>Callbacks due<\/th>/);
+    const cell = html.match(/<a [^>]*data-field="callbacks-due"[^>]*>[\s\S]*?<\/a>/g) ?? [];
+    expect(cell).toHaveLength(1);
+    expect(cell[0]).toContain('href="/campaigns/c_due"');
+    expect(text(cell[0] ?? "")).toBe("2 callbacks due in Bakeries");
+  });
+
+  it("0 due anywhere: no column, nothing shown", () => {
+    const html = table([camp({ id: "c1", dueCallbackCount: 0 }), camp({ id: "c2" })]);
+    expect(html).not.toContain("Callbacks due");
+    expect(html).not.toContain('data-field="callbacks-due"');
   });
 });

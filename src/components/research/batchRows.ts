@@ -1,16 +1,26 @@
 /**
- * Pure view model for the Research tab's three reference-company rows (no React, unit-tested).
+ * Pure view model for the Research tab's reference-company rows (no React, unit-tested).
  *
  * Row n pairs company-research slot n with the discovery run that depends on it (slot n + 3).
  * Each cell is an icon + short state that stays recognizable without color, and opens its target:
  * the brief cell -> /research/briefs/[outputBriefId], the matches cell -> /research/searches/[savedSearchId].
- * When a cell opens something it also carries the action ("Open brief", "View 4 matches"); `label` stays the state.
- * Once the credibility review has run, the matches cell counts eligible facilities and the ones held for review
- * separately ("4 eligible · 2 need review"); "0 matches" only when both are 0 after a successful run.
+ * When a cell opens something it also carries the action ("Open brief", "View 2 eligible"); `label` stays the state.
+ * Once the credibility review has run, the matches action follows the shared count builder (vocabulary
+ * researchMatchAction, decision 2): "View N eligible" with "M need review" beneath, "Review M held" (lands on the held
+ * list), or "0 matches" with "Edit this search" — "0 matches" only when nothing is eligible or held after a successful
+ * run. A finished cell's provenance ("Live research · Nov 19, 2026") is kept apart from its other qualifiers, so the
+ * reference section can say it once when every finished cell shares it (sharedProvenance).
  */
 import type { BatchView, BriefSummary, RunView, SavedSearchSummary } from "@/lib/api-types";
 import type { RunStatus } from "@/lib/types";
-import { PROVENANCE_LABEL } from "@/lib/client/vocabulary";
+import {
+  OPEN_BRIEF_TO_CONFIRM,
+  PROVENANCE_LABEL,
+  ZERO_MATCHES,
+  matchActionHref,
+  researchMatchAction,
+  sharedProvenanceLabel,
+} from "@/lib/client/vocabulary";
 import { shortDate } from "./labels";
 
 export type CellTone = "ok" | "warn" | "bad" | "info" | "neutral" | "accent" | "outline";
@@ -33,13 +43,22 @@ export interface CellState {
   /** Short state of the run, e.g. "Ready", "3 matches", "4 eligible · 2 need review", "Setup needed". */
   label: string;
   /**
-   * Visible text of the cell's link when the cell opens a finished result: "Open brief", "View 4 matches",
-   * "Review 2 matches", "Open search". Absent: the state itself is the link text ("Pick a site", "Setup needed").
+   * Visible text of the cell's link when the cell opens a finished result: "Open brief", "View 2 eligible",
+   * "Review 3 held", "0 matches". Absent: the state itself is the link text ("Pick a site", "Setup needed").
    */
   actionLabel?: string | null;
-  /** Eligible vs needs-review counts in words, shown under the action ("4 eligible · 2 need review"). */
+  /** Eligible vs needs-review counts in words for saved matches while live work waits ("2 eligible · 1 needs review"). */
   counts?: string | null;
-  /** Optional short qualifier, e.g. "Setup needed", "Fixture (test data)", "Saved public record · Nov 18". */
+  /** Plain line under the action: "0 eligible", "2 removed by validation". */
+  beneath?: string | null;
+  /** Second link under the action: "2 need review" (→ the held list) or "Edit this search" (→ the edit form). */
+  secondary?: { label: string; href: string } | null;
+  /**
+   * Where a finished result came from, with its date: "Live research · Nov 19, 2026", "Saved public record · Nov 18,
+   * 2026", "Fixture (test data)". Null once the reference section states it for every cell (sharedProvenance).
+   */
+  provenance?: string | null;
+  /** Optional short qualifier, e.g. "Setup needed", "Gaps", "Live pending". */
   detail: string | null;
   icon: CellIcon;
   tone: CellTone;
@@ -80,7 +99,7 @@ export interface RowContext {
 
 export interface ResearchRow {
   slot: number;
-  /** Reference company name, e.g. "Mary’s Gone Crackers". */
+  /** Reference company name, e.g. "Harbor Crackers". */
   name: string;
   /** Verified place of the brief's site when known ("Reno, NV"), else null. */
   place: string | null;
@@ -101,7 +120,7 @@ export function batchActive(batch: Pick<BatchView, "runs"> | null | undefined): 
   return !!batch?.runs.some(isRunActive);
 }
 
-/** Reference company name from a run label ("Mary’s Gone Crackers — company brief") or its query. */
+/** Reference company name from a run label ("Harbor Crackers — company brief") or its query. */
 export function referenceName(run: Pick<RunView, "label" | "input">): string {
   const fromLabel = run.label.split(" — ")[0]?.trim();
   if (fromLabel) return fromLabel;
@@ -155,11 +174,6 @@ function modeDetail(mode: RunView["mode"], date: string | null): string | null {
   return null;
 }
 
-/** "1 match" / "3 matches". */
-function nounMatches(n: number): string {
-  return n === 1 ? "match" : "matches";
-}
-
 /**
  * Eligible vs needs-review counts in words: "4 eligible · 2 need review", "0 eligible · 1 needs review",
  * "3 eligible". Null when the credibility review has not produced counts yet.
@@ -204,7 +218,7 @@ export function briefCell(run: RunView, ctx: RowContext): CellState {
     case "running":
       return cell({ label: "Running", icon: "running", tone: "info", busy: true });
     case "succeeded":
-      return cell({ label: "Ready", actionLabel: openBrief, icon: "brief", tone: "ok", href, detail: modeDetail(run.mode, asOf) });
+      return cell({ label: "Ready", actionLabel: openBrief, icon: "brief", tone: "ok", href, provenance: modeDetail(run.mode, asOf) });
     case "partial":
       return cell({ label: "Ready", actionLabel: openBrief, icon: "brief", tone: "warn", href, detail: "Gaps", reason: reasonOf(run) });
     case "needs_selection":
@@ -239,7 +253,7 @@ function countLabel(n: number, saved = false): string {
   return saved ? `${n} saved ${noun}` : `${n} ${noun}`;
 }
 
-/** State of the "East Bay matches" cell for a discovery run, given the brief run it depends on. */
+/** State of the "Matches" cell for a discovery run, given the brief run it depends on. */
 export function matchesCell(run: RunView | null, dep: RunView | null, ctx: RowContext): CellState {
   if (!run) return cell({ label: "Not defined", icon: "blocked" });
   const href = run.savedSearchId ? searchHref(run.savedSearchId) : null;
@@ -249,6 +263,7 @@ export function matchesCell(run: RunView | null, dep: RunView | null, ctx: RowCo
   // Distinct facilities after the credibility review (absent until computed → the plain result count).
   const eligible = run.eligibleCount ?? info?.eligibleCount ?? null;
   const review = run.reviewCount ?? info?.reviewCount ?? null;
+  const removed = info?.removedCount ?? null;
   const reviewed = eligible != null || review != null;
 
   const depStatus = dep?.status ?? null;
@@ -287,32 +302,22 @@ export function matchesCell(run: RunView | null, dep: RunView | null, ctx: RowCo
     case "running":
       return cell({ label: "Running", icon: "running", tone: "info", busy: true });
     case "succeeded": {
-      const detail = modeDetail(run.mode, date);
-      if (reviewed) {
-        const e = Math.max(0, eligible ?? 0);
-        const r = Math.max(0, review ?? 0);
-        // "0 matches" only when nothing is eligible and nothing waits for review after a successful run.
-        if (e === 0 && r === 0) {
-          return cell({ label: "0 matches", actionLabel: href ? "Open search" : null, counts: "0 matches", icon: "empty", tone: "neutral", href, detail });
-        }
-        return cell({
-          label: eligibilityText(e, r)!,
-          actionLabel: href ? (e > 0 ? `View ${e} ${nounMatches(e)}` : `Review ${r} ${nounMatches(r)}`) : null,
-          counts: eligibilityText(e, r),
-          icon: "matches",
-          tone: e > 0 ? "ok" : "warn",
-          href,
-          detail,
-        });
-      }
+      // One builder for the action words and where they land (decision 2), so Research, the brief and Calls agree.
+      // "0 matches" only when nothing is eligible and nothing waits for review after a successful run.
+      const action = researchMatchAction({ eligible, review, removed, resultCount: count, status: "succeeded" });
+      const e = Math.max(0, eligible ?? 0);
+      const r = Math.max(0, review ?? 0);
+      const empty = action.label === ZERO_MATCHES;
+      const id = run.savedSearchId;
       return cell({
-        label: countLabel(count),
-        actionLabel: href ? (count > 0 ? `View ${countLabel(count)}` : "Open search") : null,
-        counts: count > 0 ? null : "0 matches",
-        icon: count > 0 ? "matches" : "empty",
-        tone: count > 0 ? "ok" : "neutral",
-        href,
-        detail,
+        label: empty ? ZERO_MATCHES : reviewed ? eligibilityText(e, r)! : countLabel(count),
+        actionLabel: id ? action.label : null,
+        beneath: id ? action.beneath : null,
+        secondary: id && action.secondary ? { label: action.secondary.label, href: matchActionHref(id, action.secondary.target) } : null,
+        icon: empty ? "empty" : "matches",
+        tone: empty ? "neutral" : !reviewed || e > 0 ? "ok" : "warn",
+        href: id ? matchActionHref(id, action.target) : null,
+        provenance: modeDetail(run.mode, date),
       });
     }
     case "partial":
@@ -320,8 +325,19 @@ export function matchesCell(run: RunView | null, dep: RunView | null, ctx: RowCo
     case "pending":
       if (run.hasSavedOutput && href) return savedPartial(reasonOf(run));
       return notReady(reasonOf(run), partialLink);
-    case "blocked":
-      return cell({ label: "Blocked", icon: "blocked", tone: "bad", reason: reasonOf(run), retryRunId: run.canRetry ? run.id : null });
+    case "blocked": {
+      // Its next step (R7): the brief whose evidence the search needs, when that brief exists.
+      const briefId = dep?.outputBriefId ?? null;
+      return cell({
+        label: "Blocked",
+        icon: "blocked",
+        tone: "bad",
+        reason: reasonOf(run),
+        retryRunId: run.canRetry ? run.id : null,
+        href: briefId ? briefHref(briefId) : null,
+        actionLabel: briefId ? OPEN_BRIEF_TO_CONFIRM : null,
+      });
+    }
     case "failed":
       return cell({
         label: "Retry",
@@ -339,8 +355,8 @@ export function matchesCell(run: RunView | null, dep: RunView | null, ctx: RowCo
 }
 
 /**
- * Territory named in the batch's searches ("East Bay waterfront"), for the line that explains how a reference
- * seeds local searches. Null when no search carries one (the UI then says "the configured territory").
+ * Territory named in the batch's searches (their territory snapshot): the fallback for the intro line when the
+ * workspace does not name the active territory. Null when no search carries one (the line then says "the territory").
  */
 export function batchTerritoryName(batch: Pick<BatchView, "runs"> | null | undefined, searches: RowContext["searches"]): string | null {
   for (const r of batch?.runs ?? []) {
@@ -375,7 +391,7 @@ export type PrimaryAction =
 
 /**
  * The one orange action under the Research title. Before launch: "Run first research batch". Afterwards only
- * when something needs Nick: pick a site, retry a failed run, or run work left pending once search is configured.
+ * when something needs the rep: pick a site, retry a failed run, or run work left pending once search is configured.
  */
 export function primaryAction(batch: BatchView, rows: ResearchRow[], ctx: Pick<RowContext, "searchConfigured">): PrimaryAction | null {
   if (!batch.launchedAt) return { kind: "launch", label: "Run first research batch" };
@@ -400,6 +416,19 @@ export function batchProgress(batch: BatchView): { done: number; total: number; 
     total: batch.runs.length,
     active: batchActive(batch),
   };
+}
+
+/**
+ * R3: when every finished cell (brief and matches) states the same provenance and date, the reference section says it
+ * once ("All briefs and searches · Live research · Nov 19, 2026") and the cells drop it; otherwise each cell keeps its
+ * own. Qualifiers that are not provenance ("Gaps", "Setup needed", "Live pending") stay on their cells either way, and
+ * unfinished cells are never covered by the shared line. Needs at least two finished cells.
+ */
+export function sharedProvenance(rows: ResearchRow[]): { line: string | null; rows: ResearchRow[] } {
+  const values = rows.flatMap((r) => [r.brief.provenance, r.matches.provenance]).filter((p): p is string => !!p);
+  if (values.length < 2 || new Set(values).size !== 1) return { line: null, rows };
+  const strip = (c: CellState): CellState => (c.provenance ? { ...c, provenance: null } : c);
+  return { line: sharedProvenanceLabel(values[0]), rows: rows.map((r) => ({ ...r, brief: strip(r.brief), matches: strip(r.matches) })) };
 }
 
 /** Replace one run inside a batch (after a retry returns its RunView). */

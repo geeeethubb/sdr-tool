@@ -8,7 +8,7 @@
 // What it does:
 //  - refuses to run without ANTHROPIC_API_KEY (from the shell or .env.local); ANTHROPIC_MODEL is passed through when set
 //  - starts the production server on an isolated temporary database (./data is never touched) with only the Anthropic
-//    key: BRAVE_*, OPENAI_*, APOLLO_API_KEY and SEARCH_PROVIDER are unset; ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN
+//    key: BRAVE_* and other vendors' keys, APOLLO_API_KEY and SEARCH_PROVIDER are unset; ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN
 //    are forced empty, also over .env.local (real API only)
 //  - launches the first batch (Mary's Gone Crackers, World Pantry, True Story Foods → three East Bay searches), waits
 //  - prints per seed: whether a live search ran (searches executed), brief status, qualified East Bay facility count

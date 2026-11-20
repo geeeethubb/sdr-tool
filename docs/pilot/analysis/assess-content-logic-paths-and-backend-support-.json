@@ -1,0 +1,599 @@
+{
+ "area": "Content/logic paths and backend support: opener and question presupposition, call-prep text, and the read models and APIs the UI areas need (Calls empty state, reference brief, campaign add and preview, Edit this search, held rows, evidence source index, rep name)",
+ "items": [
+  {
+   "requirement": "Use questions for uncertain work steps. A question that assumes bagging or manual case packing is not acceptable. Fix the shared logic or content path that produces unsupported presuppositions. For Firebrand, \"How do finished loaves get packed for wholesale orders today?\" is acceptable.",
+   "source": "Usability prompt item 3; Review priority 3 (rep cue table); Design · Company Brief and facility (Firebrand callout)",
+   "status": "missing",
+   "evidence": "ROOT CAUSE (Firebrand): the question is hand-written README text, src/lib/saved/corpus.json:242 (\"question\": \"How are bagged loaves grouped into wholesale orders?\"). The same record's tags mark bagging and case packing as status \"hypothesis\" with no evidence (corpus.json:258-259). src/lib/saved/load.ts:341-355 stores the question as evidence field 'question', status hypothesis, cited to facts[0]'s source (the 2022 loan agreement, observed 2022-09-20). In the workspace this is row ev_34b7d57f7dc245568ea4. Every consumer then uses a stored question VERBATIM, with no check against the site's tags. (1) discovery.openingQuestionFor (src/lib/research/discovery.ts:1518 and 1555) passes it as operatingQuestion. The verified+accepted tag filter at :1530 applies only to the generated fallback. (2) buildTalkTrack (src/lib/talktrack.ts:111-112) returns question = operatingQuestion unchanged, and in the unverified-site branch at :95 it copies it into the follow-ups. (3) In the queue, storedQuestions (src/lib/calls/common.ts:306-322) feeds talkTrackFor (src/lib/calls/queue.ts:808), and the question lands in followUpQuestions[0] in Calls. (4) buildBrief (src/lib/research/brief.ts:994) uses hints.operatingQuestion ?? storedQuestion(facEv). Result on the same row: openingQuestion is 'How are bagged loaves grouped into wholesale orders?' while unconfirmed is ['Bagging?','Case packing?','Manual case packing?'] (test-results/pilot-before/api/search-snack.json results[0]). It also appears in search-protein.json and in the Calls follow-ups. A prototype guard run on a scratch copy of test-results/pilot-baseline/workspace-copy.sqlite found that 7 of the 8 stored questions presuppose a step the site does not confirm: Mary's (shipping cases), World Pantry (variety packs/assortment), Courage (sealing, case packing), Firebrand (bagging), Almanac (cases), McLaughlin (bags), TCHO (retail cases). Only Peerless passes. The guard is scratchpad/pilot-assess/content-logic/guard.ts.",
+   "change": "Add a pure, client-safe module src/lib/questions.ts. (a) unsupportedPresuppositions(question, confirmed: Iterable<string>): string[]. Run findTaxonomyHits(question) from src/lib/research/taxonomy.ts and keep hits of kind work_step, pack_format and process, plus product hits. Also treat a bare /\\bcases?\\b/ as 'shipping cases', excluding 'in case', 'use case' and 'case study'. A hit is supported when its canonical value is in `confirmed`, or its STEP_EQUIV partner is: bagging↔bags, case packing↔shipping cases, canning↔cans, cartoning↔cartons, kitting↔kits/variety packs, palletizing↔pallets, sealing↔sealed retail packs. Reuse matching.ts STEP_EQUIV. A yes/no check (starts with Is/Are/Do/Does) may name at most ONE unconfirmed term, the one it asks about, so 'Is bagging done at this site?' is allowed. Generic words (pack, packed, packing, packaging, shipping, orders, wholesale, line, finished) are never checked. (b) usableQuestion(q, confirmed): string|null returns null when presuppositions are non-empty. (c) packingQuestion({product, plural, channel}) returns 'How do finished {p} get packed for {wholesale orders|shipping} today?' Use channel 'wholesale orders' only when site or company evidence or a route/email label matches /wholesale|retail partners/. `confirmed` is the canonical values of verified-status facility tags whose evidence the review ACCEPTS (src/lib/review/content.ts acceptedFacilityTags). Company-wide-only evidence is unconfirmed. In buildTalkTrack, use operatingQuestion only if usableQuestion() passes; otherwise fall back. Replace the product-only fallback 'Once the {p} come off the line, how do they get into shipping cases?', which presupposes cases, with packingQuestion(). Keep the case, kit and pallet branches, but ONLY for confirmed steps (callers pass confirmed steps only). Add optional TalkTrack.unconfirmedNote: 'Packing method unconfirmed' when no site-scoped confirmed packing step exists. With the new rule, Firebrand's stored question is rejected. After the corpus fix (separate item) the stored question becomes exactly 'How do finished loaves get packed for wholesale orders today?', which passes (only the product 'loaves' is named, and bread is confirmed). Without the corpus fix the fallback yields 'How does finished bread get packed for wholesale orders today?'.",
+   "files": [
+    "src/lib/questions.ts (new)",
+    "src/lib/talktrack.ts",
+    "src/lib/research/taxonomy.ts (read-only use)",
+    "src/lib/research/matching.ts (export STEP_EQUIV)",
+    "src/lib/review/content.ts (acceptedFacilityTags reuse)"
+   ],
+   "apiOrDataNeeds": "No API change for the rule itself. Optional field: TalkTrack/BriefContent.talkTrack.unconfirmedNote?: string | null. No DB change.",
+   "risk": "Taxonomy matching is plural-tolerant, and a few words ('wrapped', 'sealed', 'cans') map to steps, so a legitimate confirmed step must be in `confirmed` or the question is dropped. That is the safe direction: the fallback is always neutral. Keep product checks lenient: if a product hit is unconfirmed, fall back to 'finished product', never to an empty question.",
+   "testsAffected": [
+    "tests/review-briefs.test.ts:62-86 (verb-agreement fallback 'Once the crackers come off the line…' changes to packingQuestion; 'Once … are packed …' stays as the positive control when case packing is confirmed)",
+    "tests/discovery-saved.test.ts:147 (Firebrand openingQuestion)",
+    "tests/calls-queue.test.ts:168-212",
+    "tests/discovery-claude-status.test.ts:281,579, tests/discovery-fixture.test.ts:181 and tests/discovery-matching.test.ts:361 should stay green (Bayline has published bagging and case packing: positive control)",
+    "NEW tests/questions-presupposition.test.ts: a table of the 8 corpus questions × their confirmed tags (7 rejected, Peerless ok); the Firebrand acceptable question passes; 'Is bagging done at this site?' passes; Bayline positive control"
+   ]
+  },
+  {
+   "requirement": "Unsupported process details stay out of openers (Calls opener and follow-ups use only supported facts; keep consistent with facility call prep).",
+   "source": "Usability prompt item 3 + UI verification 'Research and evidence'; Review priority 3",
+   "status": "missing",
+   "evidence": "src/lib/calls/queue.ts:788-818 talkTrackFor passes ALL facility tags to buildTalkTrack, including hypothesis-status and weak/rejected-evidence tags (:806 workSteps, products, packFormats). It also lets the stored brief talkTrack win verbatim (:808 question, :812-816 openers, followUps, voicemail). It drops siteVerified/verifyQuestion. On the scratch copy with all facilities in a temp campaign, computeQueue emitted: Meatco follow-up 'Once the ecommerce orders come off the line, how do they get into shipping cases?' ('ecommerce orders' evidence acceptance = rejected); Fra' Mani 'Once the sausages come off the line…' (sausages acceptance = weak); Firebrand 'How are bagged loaves grouped into wholesale orders?'; TCHO 'Who handles the step from wrapped bars to retail cases?'; Almanac 'Who owns case handling after a canning run?'; McLaughlin 'Which bag sizes repeat most often across wholesale orders?'. facilityDescriptor/areaPhrase (src/lib/calls/common.ts:357-390) also read unfiltered tags (for example, 'end-of-line packaging' from a hypothesis pallet step). The stored brief openers carry 'Nick' baked in at research time, so they go stale if SDR_NAME changes.",
+   "change": "Have talkTrackFor and prospect descriptors read acceptedFacilityTags(db, id, judge), keeping only verified+accepted tags, for products, workSteps, packFormats, facilityDescriptor and areaPhrase. Rebuild the talk track LIVE every time with the current sdrName(). From a stored brief take only whoKnowsTheWork.targetRoles[0] and talkTrack.siteVerified/verifyQuestion. Never take its question or opener strings verbatim. If they are reused at all, pass them through usableQuestion() first. Change storedQuestions() to return all stored questions newest-first, and pick the first that passes usableQuestion(). Implement this through the shared call-prep builder (see the facility call-prep item) so Calls and the facility page produce identical text.",
+   "files": [
+    "src/lib/calls/queue.ts",
+    "src/lib/calls/common.ts",
+    "src/lib/callprep.ts (new, shared builder)"
+   ],
+   "apiOrDataNeeds": "QueueItem gains optional fields filled by the shared builder: question?: string (the routed question), routingInstruction?: string | null, whyThisSite?: FitLine | null, caveats?: string[]. Existing opener, followUpQuestions and voicemail stay.",
+   "risk": "A personal opener (callback or referral) must still win over the generic one. Keep personalOpener, but build its areaPhrase from confirmed tags only.",
+   "testsAffected": [
+    "tests/calls-queue.test.ts:162-212 (the 'brief talk track wins' test; it must now assert that the stored brief opener and question are NOT used verbatim and the opener carries the current SDR_NAME)",
+    "tests/calls-queue.test.ts:219-231 (direct line; ok only if seeded case packing tags count as accepted)",
+    "tests/review-contact-names-queue.test.ts (check)",
+    "tests/ui-fixtures.ts / tests/ui-queue-empty.test.ts:213-226 (fixture opener text only)"
+   ]
+  },
+  {
+   "requirement": "No presupposition in brief scripts, open questions or next step (previously saved briefs rendered through the brief path).",
+   "source": "Usability prompt item 3 (regression for previously saved scripts); Review priority 2/3",
+   "status": "missing",
+   "evidence": "src/lib/research/brief.ts:994-1006: the question is hints.operatingQuestion (the run input) ?? storedQuestion. workSteps/packFormats come from `tags`, which is accepted-strength but INCLUDES hypothesis-status tags. So the generated question can say 'Once the crackers are packed…' when case packing is only a hypothesis. :902 handlingTag is chosen from stepTags including hypotheses, which gives 'Is case packing done by hand today?' next to 'Is case packing done at this site?' (:929). :1069 nextStep embeds talk.question. Stored briefs in the workspace: Mary's question and operator opener are 'Who owns the handoff from packaged crackers to shipping cases?' (case packing and shipping cases are hypotheses at the site; company-wide only), and nextStep is 'Call Dan Robinson … and ask: “Who owns the handoff from packaged crackers to shipping cases?”'. True Story's question is 'Which sealed deli products are packed in Fairfield, and who owns getting them into cases?' (sealed retail packs and case packing are hypotheses). World Pantry's followUps[0] is 'Who oversees packing when the same assortment runs for several customers?' (kitting and variety packs are hypotheses). Open questions include 'Is kitting done by hand today?' and 'How do sealed retail packs get filled and into cases today…'. The launched runs (slots 1-3) keep the presupposing hints.operatingQuestion in runs.input_json. bootstrap.ensureFirstBatch only re-syncs status='defined' slots, so editing definitions.ts does not fix stored runs.",
+   "change": "In buildBrief: (1) question = the first usableQuestion() of [hints.operatingQuestion, …stored questions newest-first], computed against verifiedTag() values (verified status + accepted). (2) Pass buildTalkTrack only verified steps and formats (verifiedTag('work_step'), verifiedTag('pack_format')) and confirmed products. (3) handlingQuestion() only for a VERIFIED handling tag. For an unverified one, emit one combined question, 'Is {step} done at this site — and if so, by hand or on a machine?', and skip that tag's separate siteStepQuestion so there is no duplicate. (4) nextStep keeps embedding talk.question, which is now guarded. (5) Expose talkTrack.unconfirmedNote. The World Pantry follow-up path (talktrack.ts:95) must also apply usableQuestion().",
+   "files": [
+    "src/lib/research/brief.ts",
+    "src/lib/talktrack.ts"
+   ],
+   "apiOrDataNeeds": "None beyond the optional talkTrack.unconfirmedNote. Stored brief content must be rebuilt (see the rebuild item).",
+   "risk": "openQuestions wording changes for Mary's, True Story and World Pantry. Keep the expectGrammaticalQuestions regex (starts with Is/Are/How/What/Who/Which/Does) satisfied.",
+   "testsAffected": [
+    "tests/company-brief.test.ts:97,101 (Mary's question and nextStep)",
+    "tests/discovery-saved.test.ts:84",
+    "tests/review-briefs.test.ts:309 (World Pantry hint) and the openQuestions assertions",
+    "tests/acceptance-data-saved.test.ts:243-244 ('Is case packing done by hand today?')",
+    "tests/acceptance-data-new.test.ts:491-492, 517-518 (follow-ups /packing/ still match), 582-584",
+    "tests/ui-copy-dedupe.test.ts (QUESTION constant is fixture-only; check showAskLine dedupe still works)"
+   ]
+  },
+  {
+   "requirement": "Fix the CONTENT path too: the saved research questions and batch hints that assume unconfirmed steps.",
+   "source": "Usability prompt item 3 ('Fix the shared logic or content path'); Review priority 3",
+   "status": "missing",
+   "evidence": "src/lib/saved/corpus.json lines 64, 104, 165, 242, 286, 323 and 356 hold 7 presupposing 'question' values. src/lib/batch/definitions.ts:40, 66 and 93 hold operatingQuestion hints with the same Mary's, World Pantry and True Story wording. Wholesale is documented for Firebrand, Peerless, McLaughlin and World Pantry (wholesale email/phone labels and facts). 'bars' is mentioned in TCHO's facts.",
+   "change": "Replace the question texts so they pass the guard and still read naturally. firebrand_alameda: 'How do finished loaves get packed for wholesale orders today?' (spec-acceptable). marys_reno and definitions slot 1: 'How do finished crackers get packed for shipping today?'. worldpantry_newark and slot 2: 'What gets packed and shipped from the Newark site today?'. courage_fairfield and slot 3: 'How do sliced deli products get packed for shipping in Fairfield today?' (slicing and deli meats are confirmed). almanac_alameda: 'What happens to cans after a canning run — how do they get packed for shipping?' (canning and cans are confirmed). mclaughlin_emeryville: 'How does roasted coffee get packed for wholesale orders today?'. tcho_berkeley: 'How do wrapped bars get packed for shipping today?' (wrapping is confirmed). peerless_oakland: unchanged. The corpus hash change makes loadSavedCorpus reload once and force revalidation. addEvidence's dedupe key includes the value text (src/lib/repo.ts:122), so the new question becomes a NEW evidence row (newer created_at, same observed_at) and the old row stays, consistent with decision 3. The read-time guard makes the old row harmless, and the newest-first pick-first-usable rule selects the new one. Optionally stop citing a source for 'question' rows in load.ts:343 (README text is not a claim). That only affects new rows.",
+   "files": [
+    "src/lib/saved/corpus.json",
+    "src/lib/batch/definitions.ts",
+    "src/lib/saved/load.ts (optional: question rows without sourceId)"
+   ],
+   "apiOrDataNeeds": "No schema change. A saved-corpus reload happens once on the next start (hash change). Never write ./data from tests.",
+   "risk": "Launched runs keep the old hint in runs.input_json, so the read-time guard is required, not optional. Tests that pin the corpus hash or count evidence rows per facility may shift.",
+   "testsAffected": [
+    "tests/discovery-saved.test.ts:84,147",
+    "tests/acceptance-data-saved.test.ts (corpus hash / evidence counts if asserted)",
+    "tests/batch-bootstrap.test.ts (definitions sync)",
+    "tests/company-brief.test.ts:97,101"
+   ]
+  },
+  {
+   "requirement": "Include a regression check for records or previously saved scripts rendered through that path; decide whether stored content must be rebuilt.",
+   "source": "Usability prompt item 3; IMPLEMENTATION_PLAN decision 3 (revalidation)",
+   "status": "missing",
+   "evidence": "GET /api/briefs/[id] renders content_json verbatim (src/lib/research/briefStore.ts:216-248). The 3 stored briefs hold the presupposing question, operator opener, nextStep and open questions, and bake in 'Nick'. search_results store no question (openingQuestion is computed at read time in discovery.callSheetFor), but they do store next_action. 'question' evidence rows are immutable under decision 3. src/lib/review/version.ts: CREDIBILITY_RULES_VERSION = 2. bootstrap.ensureWorkspace (src/lib/batch/bootstrap.ts:30-43) runs revalidateIfOutdated(force when the corpus reloaded), and rebuildBriefs (src/lib/review/content.ts:893-945) rewrites content_json with the previous content audited ('credibility_rebuild'). Rep decisions are applied, and a second run returns 0.",
+   "change": "YES, rebuild. Bump CREDIBILITY_RULES_VERSION to 3 with the comment '3: questions never presuppose an unconfirmed step (stored/hint questions guarded; generated questions from confirmed steps only); routing-instruction wording; queue/facility call prep built live'. On the next start, revalidateWorkspace (full) rebuilds every brief and re-runs revalidateSearchResults, which rewrites next_action if its wording changed; original_json keeps the first-seen text. It never changes evidence, ids, names, routes, review_decisions, campaign members or calls. Immutable rows ('question' evidence, run hints) are handled by the read-time guard. Regression tests: (1) unit: the guard table. (2) Path test with a seeded Firebrand-like facility (stored question evidence 'How are bagged loaves grouped into wholesale orders?', bagging and case packing hypothesis tags): getSavedSearchView().results[].openingQuestion, computeQueue().items[].opener and followUpQuestions, buildBrief().talkTrack.{question, operatorOpener, followUps} and nextStep, and getFacilityDetail().callPrep.question must all have unsupportedPresuppositions(..) == []. (3) Legacy content: insert a brief whose content_json talkTrack has the old presupposing question and openers, with the rules version set to 2. Then (a) computeQueue does not use them verbatim, (b) ensureWorkspace rewrites content_json, audit_log has credibility_rebuild with the previous content, the brief id and evidence ids are unchanged, and a second revalidateWorkspace returns total 0. (4) In tests/acceptance-data-saved.test.ts and acceptance-data-new.test.ts, assert the invariant over EVERY brief talk track, every search-row openingQuestion and every queue item opener/follow-up, checked against that facility's acceptedFacilityTags. (5) Optional local dry run (not vitest): copy test-results/pilot-baseline/workspace-copy.sqlite via the backup API to a temp file, run ensureWorkspace, and assert the same invariant. Never open ./data read-write.",
+   "files": [
+    "src/lib/review/version.ts",
+    "src/lib/review/content.ts (rebuildBriefs unchanged; nextActionText wording)",
+    "tests/questions-presupposition.test.ts (new)",
+    "tests/review-briefs.test.ts",
+    "tests/acceptance-data-saved.test.ts",
+    "tests/acceptance-data-new.test.ts",
+    "tests/helpers/acceptance-legacy.ts (legacy talk-track input already present at :255,:298)"
+   ],
+   "apiOrDataNeeds": "A settings.credibility_rules_version write (3) by the normal bootstrap. No migration.",
+   "risk": "Bump only once for this pass: every content-wording change that is stored (brief content, next_action) must land before the bump ships, or a second bump is needed. Version tests are parametric (acceptance-data-persistence.test.ts:333), so the bump is safe.",
+   "testsAffected": [
+    "tests/acceptance-data-saved.test.ts",
+    "tests/acceptance-data-new.test.ts",
+    "tests/acceptance-data-persistence.test.ts:333-335 (parametric; should pass)",
+    "tests/review-revalidate.test.ts (idempotency)",
+    "tests/batch-bootstrap.test.ts"
+   ]
+  },
+  {
+   "requirement": "The source index and evidence lists must not present a README question as sourced evidence (a claim must trace to its exact source).",
+   "source": "Design · Company Brief and facility (evidence redesign, claim→excerpt); Usability prompt item 3 (retain document vs retrieval dates)",
+   "status": "conflict",
+   "evidence": "The facility API returns the question as evidence: facility-firebrand.json evidence[5] {field:'question', claim:'How are bagged loaves grouped…', status:'hypothesis', source: 'Business Development Financial Assistance Agreement…' published 2022-09-20}. brief-mary.json evidence also has 1 'question' row cited to the GOED packet. The loader attaches facts[0]'s source (load.ts:343).",
+   "change": "Exclude field 'question' from FacilityDetail.evidence, BriefView.evidence and MatchReasonView.evidence (filter in getFacilityDetail, briefStore.briefEvidence and matchReasonsForFacility). If kept anywhere, add EvidenceView.kind = 'research_question' and render it as 'Saved research question (not a sourced claim)'. Optionally drop sourceId for new question rows in load.ts.",
+   "files": [
+    "src/lib/calls/facility.ts",
+    "src/lib/research/briefStore.ts",
+    "src/lib/research/discovery.ts (matchReasonsForFacility)",
+    "src/lib/saved/load.ts (optional)"
+   ],
+   "apiOrDataNeeds": "Optional EvidenceView.kind?: 'claim' | 'research_question' (absent = claim).",
+   "risk": "Source counts ('Evidence (9 sources)') drop if a source only backs the question row. That is correct.",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts / tests/ui-research-citations.test.ts (evidence counts if asserted)",
+    "tests/discovery-saved.test.ts (fire.evidence.length > 0 still true)"
+   ]
+  },
+  {
+   "requirement": "Put the number, site or contact local time, routing instruction and one plain-language opener at the top of the facility call-prep view and keep them consistent with Calls.",
+   "source": "Usability prompt item 3; Review 'Design edits · Facility detail on desktop'; Design · Company Brief and facility",
+   "status": "missing",
+   "evidence": "FacilityDetail.tsx renders Site, Contact route, Next action and Match reason. It has no opener (no 'opener' or 'question' anywhere in src/components/facility). The facility API (src/lib/api-types.ts FacilityDetail) has no talk-track field. The next action comes from the client function facilityNextAction (src/components/facility/facilityModel.ts:337-378). Calls builds its own opener on the server (queue.ts:384-392): 'Hi, this is Nick with Formic. Who oversees packaging at the Alameda plant?' plus the bagged question as a follow-up (test-results/pilot-before/populated/05-call-queue.png). Local time is already computed on the client (routeClock/clockLabel, facilityModel.ts:148-159).",
+   "change": "Add a shared server builder buildCallPrep(db, facilityId, {now, sdr, route?, contact?}) in src/lib/callprep.ts. It returns: opener (switchboard or person, current sdrName), question (guarded), followUps, voicemail, routingInstruction, askFor, whyThisSite (FitLine), caveats, siteVerified, and the route ref. Use it in getFacilityDetail (→ FacilityDetail.callPrep) and in queue item construction, so the texts are identical. For held or unverified sites the opener is the identity/verify question (identityQuestion / siteVerify) and caveats include 'Identity unresolved'. Recommended opener wording, taken from the review and fixed in ONE place: 'Hi, this is {rep} with Formic. I'm trying to reach whoever oversees packing at the {City} {siteNoun}. Are you the right person?'. siteNoun comes from a confirmed-tag descriptor: Production bakery→'bakery', Coffee roastery→'roastery', Brewery→'brewery', Chocolate factory→'chocolate factory', else SITE_WORD. The current 'Who oversees packaging at the Alameda plant?' is also acceptable if the lead prefers less churn.",
+   "files": [
+    "src/lib/callprep.ts (new)",
+    "src/lib/calls/facility.ts",
+    "src/lib/calls/queue.ts",
+    "src/lib/api-types.ts",
+    "src/lib/talktrack.ts"
+   ],
+   "apiOrDataNeeds": "FacilityDetail.callPrep?: CallPrepView | null, where CallPrepView = { siteVerified: boolean; whyThisSite: FitLine | null; route: { routeId: string; routeType: RouteType; phoneDisplay: string | null; telUri: string | null; dates: string | null; timeZone: string | null; timeScope: 'route' | 'site' | null } | null; routingInstruction: string | null; askFor: string | null; opener: string; question: string; followUps: string[]; voicemail: string | null; caveats: string[] }. FitLine = { text: string; year: number | null; scope: EvidenceScope | null; evidenceIds: string[]; caveat: string | null }. Null for do-not-contact. For a Formic customer, routingInstruction says to route through the owner. QueueItem gets the matching optional fields question, routingInstruction, whyThisSite and caveats.",
+   "risk": "Duplicate logic remains if facilityNextAction (client) is not reduced to reading callPrep.routingInstruction. The time zone stays a client concern (routeClock), but the server must pass timeScope so both screens agree.",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts",
+    "tests/ui-facility-layout.test.ts",
+    "tests/calls-facility.test.ts",
+    "tests/calls-queue.test.ts:191",
+    "tests/workflow-copy.test.ts:115 (SAMPLE_OPENER, if the opener wording changes)",
+    "tests/review-briefs.test.ts:63-67,246,423 (switchboard wording, if changed)",
+    "tests/ui-queue-empty.test.ts:220"
+   ]
+  },
+  {
+   "requirement": "Routing instruction next to the number: 'Company line · Ask for the production or packing manager' / 'Company line. Ask for the Alameda bakery, then the production or packing manager.' Move the historical relabel note into route details. Show the age of a dated route beside it.",
+   "source": "Review priority 3 (Who to ask for); Design · Match list (Firebrand reference row; TCHO dated route); Usability prompt item 3",
+   "status": "partial",
+   "evidence": "Three server builders and one client builder produce different wording. review/content.ts:639-659 nextActionText (stored search_results.next_action) gives 'Company line · page date unknown, retrieved Nov 18, 2026 — ask for the production / packing manager'. discovery.ts:570-582 nextActionFor and saved/load.ts:642 nextActionFor are copies used at write time. queue.ts routeWording gives '… company line (ask to be routed to the site)'. facilityModel.ts:362-372 facilityNextAction gives 'Call the company line and ask to be routed to the Alameda site, then ask for the production / packing manager.' Dates already exist separately in SearchResultView.bestRoute.dates and QueueRoute.dates ('Dated Sep 30, 2021 · Retrieved Nov 18, 2026'). The relabel note comes from RouteView.routeTypeOriginal/routeTypeReason (facilityModel.ts:67 routeReclassifiedText).",
+   "change": "Add one pure routingInstruction({routeType, city, siteNoun, role, contactName, referrer}) in src/lib/callprep.ts (client-safe). Outputs: company_line 'Company line. Ask for the {City} {siteNoun}, then the {role}.'; corporate_office 'Corporate office. Ask who runs the {City} {siteNoun}, then for the {role}.'; facility_switchboard 'Site switchboard. Ask for the {role}.'; direct_line 'Direct line for {name}.'; referral 'Referral. Ask for {name or role}{, referred by X}.'. Role normalization: 'Production / packing manager' → 'production or packing manager'. Use it in nextActionText (stored), discovery and load nextActionFor (delete the copies and call the shared one), queue and callPrep, and facilityNextAction on the client. Keep dates out of the instruction; the UI shows bestRoute.dates next to the route.",
+   "files": [
+    "src/lib/callprep.ts (new)",
+    "src/lib/review/content.ts",
+    "src/lib/research/discovery.ts",
+    "src/lib/saved/load.ts",
+    "src/lib/calls/queue.ts",
+    "src/components/facility/facilityModel.ts"
+   ],
+   "apiOrDataNeeds": "No new field on search rows: nextAction changes wording through revalidation (needs the rules bump). QueueItem.routingInstruction? and CallPrepView.routingInstruction as above.",
+   "risk": "nextAction is used as the route note in matchFields.routeCell and in withoutShownPhone. Keep the phone number out of the text.",
+   "testsAffected": [
+    "tests/discovery-saved.test.ts (fire.nextAction /^Company line · page date unknown, retrieved /)",
+    "tests/review-held-rows.test.ts",
+    "tests/ui-research-rows*.test.ts (route note)",
+    "tests/ui-facility-detail.test.ts (facilityNextAction text)",
+    "tests/review-contacts-routes.test.ts"
+   ]
+  },
+  {
+   "requirement": "On each eligible row show one supported reason with its source year when known ('Baking and mixing documented here in 2022.'), and keep 'Packing method unconfirmed' visible when presenting a packing-related opener.",
+   "source": "Usability prompt item 3; Design · Match list (Firebrand reference row); Review priority 3/4",
+   "status": "partial",
+   "evidence": "There is no structured fit field. Firebrand row: matchReason 'Firebrand Artisan Breads makes bread and baked goods, with baking and mixing on site (alameda.legistar.com, documented in 2022). Like Mary's…'; sharedWorkflow 'Baking and mixing on site'; shortReason is the first sentence. The row evidence already carries what is needed: bread and baked goods (scope site), baking and mixing (scope historical), all accepted, source publishedAt 2022-09-20; unconfirmed ['Bagging?','Case packing?','Manual case packing?']. TCHO is product_comparison with matchReason '… (tcho.com, dated Sep 30, 2021) … no shared work step is documented'.",
+   "change": "Add a read-time pure fitLine(rowEvidence, matchKind, unconfirmed) in src/lib/callprep.ts, called in getSavedSearchView, matchReasonsForFacility and buildCallPrep. Steps = accepted, verified overlap evidence with field process, work_step or pack_format; else products. Text: '{Cap list} documented here in {YYYY}.' when every supporting source shares a publishedAt year; ' ({Y1}–{Y2})' when mixed; no year when the page date is unknown. For scope 'company' use 'stated company-wide' instead of 'documented here'. For product_comparison: '{Products} documented here in {YYYY}; no shared work step documented.' caveat is 'Packing method unconfirmed' when unconfirmed contains any packing step (bagging, case packing, cartoning, wrapping, sealing, kitting, palletizing, filling, canning, bottling). Firebrand gives 'Baking and mixing documented here in 2022.' with caveat 'Packing method unconfirmed'.",
+   "files": [
+    "src/lib/callprep.ts (new)",
+    "src/lib/research/discovery.ts",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "SearchResultView.fit?: FitLine | null; MatchReasonView.fit?: FitLine | null; QueueItem.whyThisSite?: FitLine | null. No DB change (derived from the stored evidence ids).",
+   "risk": "evidence_ids_json also includes address evidence, so filter by field. The match reason text is unchanged, so the fit line is purely additive.",
+   "testsAffected": [
+    "tests/ui-research-rows*.test.ts (if rows switch to fit)",
+    "tests/discovery-matching.test.ts (new assertions)",
+    "tests/ui-research-matches-fixtures.ts (fixture additions)"
+   ]
+  },
+  {
+   "requirement": "Rep name in openers comes from configuration (SDR_NAME). Never hard-code Nick's name in new reusable components.",
+   "source": "Usability prompt item 2 (never hard-code Nick/East Bay/seed companies); Review rep cue 'Hi, this is Nick…' (example only)",
+   "status": "partial",
+   "evidence": "sdrName() defaults to 'Nick' in src/lib/calls/common.ts:19-21 and src/lib/research/providers.ts:135. .env.example:25 SDR_NAME=Nick. ProviderStatus.sdrName is exposed through /api/workspace. Stored briefs bake the name into content_json at research or rebuild time (brief.ts:996 providers.sdrName). The queue then reuses the stored openers verbatim (queue.ts:812), so changing SDR_NAME leaves old briefs and Calls saying 'Nick' until a rebuild. Literal: src/components/workflow/samples.ts:44 SAMPLE_OPENER uses sdrName 'Nick'.",
+   "change": "Keep the env-driven default as configuration (tests rely on it). Build every opener live with sdrName(): the queue and callPrep stop reusing stored brief opener strings, and BriefView can show the rebuilt brief content, which is current after rebuild. New UI components must read the name from ProviderStatus.sdrName or the server-built text, never a literal. Workflow samples should take providers.sdrName where available, or stay a clearly labeled 'Example'. Report SDR_NAME and SDR_CALLBACK_NUMBER as workspace defaults to test with a second SDR.",
+   "files": [
+    "src/lib/calls/queue.ts",
+    "src/lib/callprep.ts",
+    "src/components/workflow/samples.ts"
+   ],
+   "apiOrDataNeeds": "None new (ProviderStatus.sdrName exists).",
+   "risk": "Brief content still stores a name. If SDR_NAME changes, a brief page shows the old name until the next rebuild. Acceptable, or have getBriefView rebuild only the talk track at read time.",
+   "testsAffected": [
+    "tests/review-briefs.test.ts:416-424 (SDR_NAME=Dana rebuild)",
+    "tests/workflow-copy.test.ts:115",
+    "tests/calls-queue.test.ts (opener uses current name)"
+   ]
+  },
+  {
+   "requirement": "Connect empty Calls to eligible research: one action naming current-scope saved research with eligible facilities (e.g. 'Review 2 snack & bakery matches'), other saved lists and Find plants as secondary, provenance visible for curated public records. Opening a result never adds or dials.",
+   "source": "Usability prompt item 1; Review priority 1 (Build your first call list)",
+   "status": "missing",
+   "evidence": "Calls shows two panels, 'Nothing to call' and 'No campaigns yet' + 'Find facilities in Research' (test-results/pilot-before/calls--1366x768.png; src/components/calls/queue.ts:243-245 queueEmptyState). There is no read model for eligible research: GET /api/searches returns SavedSearchSummary with per-search eligibleCount/callableCount (stored distinct-canonical counts, read.ts:623-681) but no territory id and no facility ids. Real data: snack search eligible 2 / callable 2 (live); 'Saved East Bay public records' eligible 5 (provenance saved, isDemo 1, input_kind saved_records); fulfillment 0 eligible / 1 removed; protein 0 eligible / 3 review / 5 removed; all territory_id east-bay-waterfront; 0 campaigns.",
+   "change": "Add a read-only GET /api/calls/start backed by src/lib/calls/start.ts getCallsStart(db, now). Sources are saved searches whose territory_id is the active territory (getActiveTerritory) and that have eligible > 0. For each source, compute the distinct canonical eligible facility ids with the same rule as read.searchCounts: result and facility eligible, inside the territory, not DNC, linked rows folded to canonical. Order live discovery searches first (provenance live, not demo; eligible desc, executedAt desc), then curated saved lists, labeled with their provenance ('Saved public record'). shortLabel strips leading territory-name words and the trailing generic noun, so 'East Bay snack & bakery plants' becomes 'snack & bakery'. Never use literals. Also return due-callback counts so a returning rep resumes directly, and a state value. Opening a source is a plain link to /research/searches/{id}. No writes, no block start.",
+   "files": [
+    "src/lib/calls/start.ts (new)",
+    "src/app/api/calls/start/route.ts (new)",
+    "src/lib/api-types.ts",
+    "src/lib/read.ts (export a searchEligibleIds helper alongside searchCounts)"
+   ],
+   "apiOrDataNeeds": "CallsStartView = { territory: { id: string; name: string } | null; dueCallbacks: number; campaigns: { active: number; withMembers: number }; sources: { searchId: string; name: string; shortLabel: string; kind: 'discovery' | 'saved_records'; provenance: Provenance; isDemo: boolean; referenceOrgName: string | null; executedAt: string | null; eligibleCount: number; callableCount: number; reviewCount: number; notInCampaignCount: number; facilityIds: string[] }[]; distinctEligible: number; distinctNotInCampaign: number; state: 'callbacks_due' | 'eligible_research' | 'no_eligible' | 'no_research' }. Expected on the baseline: sources = [snack (2), saved records (5)], distinctEligible = 5 (Firebrand and TCHO counted once).",
+   "risk": "The Calls page currently POSTs /api/queue/block on load. The new endpoint must stay GET-only so 'opening never adds or dials' holds. Run eligibility through the same function as the counts so the label and the list agree.",
+   "testsAffected": [
+    "tests/ui-queue-empty.test.ts:60-68 ('No campaigns yet' / 'Find facilities in Research')",
+    "tests/ui-browser.test.ts:308",
+    "scripts/e2e-ui.mjs:124-125",
+    "NEW tests/calls-start.test.ts (distinct union, provenance ordering, territory scope, read-only)"
+   ]
+  },
+  {
+   "requirement": "Preserve facility identity across searches and avoid double-counting aliases (Firebrand and TCHO appear in more than one search).",
+   "source": "Usability prompt item 1; Review 'What I found' (adding counts would overstate pipeline)",
+   "status": "partial",
+   "evidence": "Within one search, counts are distinct canonical facilities (read.ts:623-681, decision 4). Across searches no union exists. The TCHO 'Berkeley site' record is linked same_site to 'Berkeley factory' (search-snack.json shows reviewStatus 'linked'). Firebrand and TCHO are eligible in both the snack search and the saved list.",
+   "change": "Compute the union through canonicalOf() on eligible ids from every in-scope search (getCallsStart.distinctEligible). Any UI total across searches must use it, never a sum of eligibleCount.",
+   "files": [
+    "src/lib/calls/start.ts",
+    "src/lib/read.ts"
+   ],
+   "apiOrDataNeeds": "CallsStartView.distinctEligible, distinctNotInCampaign and sources[].facilityIds (canonical).",
+   "risk": "A facility outside the territory never counts. If the territory is edited, eligibility follows the re-checked facility territory_status.",
+   "testsAffected": [
+    "NEW tests/calls-start.test.ts"
+   ]
+  },
+  {
+   "requirement": "Handle no research, no eligible results, empty campaign, finished queue, empty filter and callbacks due with appropriate existing actions; an existing rep with due calls resumes directly.",
+   "source": "Usability prompt item 1; Review priority 1 ('Handle the other mornings')",
+   "status": "partial",
+   "evidence": "queueEmptyState (src/components/calls/queue.ts:193-257) already distinguishes a filter hiding pending calls (Show all), a due callback needing a number, an empty campaign ('Add from Research'), a worked-through block and held items. Due callbacks lead the queue as bucket 'due_callback' and cross campaign scope (queue.ts:174-176). Missing: 'no research' and 'no eligible results' states, which are lumped into 'No campaigns yet' → Research.",
+   "change": "Feed CallsStartView.state into queueEmptyState for the unscoped, no-campaign case. no_research → scoped 'Find plants' (Research #find-similar). no_eligible → the review-only search's held list. eligible_research → 'Review N {shortLabel} matches'. Keep the existing branches for the other states.",
+   "files": [
+    "src/components/calls/queue.ts (UI area)",
+    "src/lib/calls/start.ts"
+   ],
+   "apiOrDataNeeds": "CallsStartView.state and sources (above).",
+   "risk": "None for data. Test each state with fixtures.",
+   "testsAffected": [
+    "tests/ui-queue-empty.test.ts"
+   ]
+  },
+  {
+   "requirement": "Distinguish a reference brief from a local target: site, city and territory status near the title; lead with local matches and how many are eligible or held; with zero eligible use review or edit-search; reference contact and script in a labeled secondary section. Never hard-code East Bay.",
+   "source": "Usability prompt item 2; Review priority 2; Design · Company Brief and facility",
+   "status": "partial",
+   "evidence": "BriefView detects a reference on the client: outside = territoryStatus !== 'inside' and primarySearch has results (src/components/research/BriefView.tsx:397-408). BriefSummary has city, state and territoryStatus (Mary: Reno, NV, outside). derivedSearches has only {id, name, resultCount, status, eligibleCount, reviewCount} (briefStore.ts:225-247): no territory name, removed or callable counts, and no 'what connects them'. The label is hard-coded 'View East Bay matches' (BriefView.tsx:592, 604; guide.ts:222; asserted in scripts/acceptance/sop.mjs:375, 399-400). The connecting product/process is available only in SavedSearchView.criteria.derivedFrom.facts and productTerms.",
+   "change": "In getBriefView: add role ('reference' when the site is not inside AND the brief seeds at least one saved search; 'local_target' when inside; 'needs_site' when status is needs_site_selection). For each derived search, add territoryName (from territory_snapshot_json), removedCount and callableCount (searchCounts already computes them), and connects. connects = the reference's surviving product family label (TAXONOMY_FAMILIES) + up to 2 shared verified processes from the effective criteria, e.g. 'snacks & bakery · baking, mixing'. Mark derivedSearches with an editable flag when the run input exists (for Edit this search). The UI builds 'Review 2 eligible plants in {territoryName}' and '2 need review'.",
+   "files": [
+    "src/lib/research/briefStore.ts",
+    "src/lib/research/discovery.ts (effectiveCriteria reuse)",
+    "src/lib/api-types.ts",
+    "src/components/research/BriefView.tsx and src/components/workflow/guide.ts (UI areas; remove the 'East Bay' literal)"
+   ],
+   "apiOrDataNeeds": "BriefView.role?: 'reference' | 'local_target' | 'needs_site'; derivedSearches[].territoryName?: string | null; .removedCount?: number | null; .callableCount?: number | null; .connects?: string | null.",
+   "risk": "Mary's Reno facility can still be added to a campaign today (see the out-of-territory item). The role flag must not change what can be added, only what leads.",
+   "testsAffected": [
+    "tests/ui-research-brief*.test.ts",
+    "tests/ui-research-brief-callprep.test.ts",
+    "scripts/acceptance/sop.mjs:375,399-400 ('View East Bay matches')",
+    "tests/discovery-saved.test.ts:79 (territoryLabel unchanged)"
+   ]
+  },
+  {
+   "requirement": "If the product permits adding the reference site, identify that facility and city in the picker; support out-of-territory references according to current rules and communicate the effect before committing.",
+   "source": "Usability prompt items 2 and 4; Review priority 2 ('Add to campaign opens the picker even though the brief labels Reno outside the territory')",
+   "status": "partial",
+   "evidence": "addMembers (src/lib/campaigns/campaigns.ts:274-381) holds only needs_review/linked facilities. It does NOT check territory, DNC or customer status, so the brief's Add to campaign adds Mary's Reno plant. On the scratch copy, Reno and Courage Fairfield (both outside) were added and queued with the Reno opener. BriefView makes Add secondary for references ('deliberate choice', BriefView.tsx:411-413). The picker title is just 'Add 1 facility' (AddToCampaign.tsx:243-245) and never names the site. Decision 4 counts eligible = inside territory, so campaign callableCount (callableEligible, campaigns.ts:251-253) would still count an outside member.",
+   "change": "Keep the current rule (outside-territory adds allowed from a deliberate single-facility action), but report it everywhere. AddMembersResponse.outsideTerritory and the add-preview list each facility with its name, city, state and territoryStatus, so the picker can say 'Mary's Gone Crackers — Reno plant · Reno, NV · Outside your territory' before commit. Recommend that the lead decide whether to require an explicit allowOutsideTerritory flag (see conflicts).",
+   "files": [
+    "src/lib/campaigns/campaigns.ts",
+    "src/lib/api-types.ts",
+    "src/components/campaigns/AddToCampaign.tsx (UI area)"
+   ],
+   "apiOrDataNeeds": "AddMembersResponse.outsideTerritory?: { facilityId: string; name: string; city: string | null; state: string | null }[]; AddPreview.facilities[].territoryStatus (below).",
+   "risk": "Silent adds of out-of-territory sites inflate campaign callable counts. Consider aligning callableEligible with decision 4 (inside territory).",
+   "testsAffected": [
+    "tests/campaigns-members.test.ts",
+    "tests/ui-campaigns-add.test.ts"
+   ]
+  },
+  {
+   "requirement": "Suggest an editable campaign name from the source search (e.g. 'East Bay snack & bakery').",
+   "source": "Usability prompt item 4; Review priority 5",
+   "status": "missing",
+   "evidence": "The AddToCampaign name field starts blank with placeholder 'Campaign name' (AddToCampaign.tsx:270-284). The component receives fromSearchId but not the search name. Campaign names are not unique in the DB (migrations.ts:376-383).",
+   "change": "Add a pure suggestCampaignName(searchName, existingNames). Strip a trailing /\\s+(plants|facilities|sites|matches|results)$/i and a leading 'Saved '. If the name collides, append ' 2', ' 3', and so on. 'East Bay snack & bakery plants' becomes 'East Bay snack & bakery'. Return it from the add-preview using fromSearchId. On the facility page, take the search name from ?from=search:ID through matchReasons. With no source, return null (blank field).",
+   "files": [
+    "src/components/campaigns/messages.ts or src/lib/campaigns/names.ts (pure)",
+    "src/lib/campaigns/campaigns.ts (preview)"
+   ],
+   "apiOrDataNeeds": "AddPreview.suggestedName: string | null.",
+   "risk": "No geography is hard-coded: the name is taken from the stored search name.",
+   "testsAffected": [
+    "NEW unit test for suggestCampaignName",
+    "tests/ui-campaigns-add.test.ts"
+   ]
+  },
+  {
+   "requirement": "Show the destination and the number of eligible facilities to add before committing; explicit button copy ('Create campaign with 1 facility'); name an existing campaign and the count that will actually be added; mixed destinations.",
+   "source": "Usability prompt item 4; Review priority 5",
+   "status": "missing",
+   "evidence": "There is no preview. The dialog lists campaigns with their member counts. The commit button says 'Create' (AddToCampaign.tsx:286-289). Counts appear only after commit (AddResultNote: added, alreadyPresent, held, mapped). SearchResultView.campaignIds and reviewStatus would allow a partial client estimate, but a linked→canonical mapping into an existing membership cannot be computed from the row alone.",
+   "change": "Refactor addMembers into planAdd(db, campaignId | null, facilityIds) (read-only, same canonical mapping, hold and dedupe rules) plus apply(plan) in a transaction. Add POST /api/campaigns/add-preview (read-only) that returns the plan for a NEW campaign and for each active campaign. Button copy comes from newCampaign.willAdd ('Create campaign with 1 facility') or campaigns[i].willAdd ('Add 1 to East Bay snack & bakery · 1 already there').",
+   "files": [
+    "src/lib/campaigns/campaigns.ts",
+    "src/app/api/campaigns/add-preview/route.ts (new)",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "AddPreviewRequest = { facilityIds: string[]; fromSearchId?: string | null }. AddPreview = { suggestedName: string | null; facilities: { facilityId: string; name: string; city: string | null; state: string | null; territoryStatus: TerritoryStatus; status: 'addable' | 'held' | 'mapped'; reason?: string | null; mappedTo?: { facilityId: string; name: string } | null; heldInSearch?: string | null }[]; newCampaign: { willAdd: number; held: number; outsideTerritory: number }; campaigns: { campaignId: string; name: string; willAdd: number; alreadyPresent: number; alreadyPresentFacilityIds: string[]; held: number; outsideTerritory: number }[] }.",
+   "risk": "The preview and the commit must share planAdd, or the counts can disagree. Re-plan inside the commit transaction, never trust the preview.",
+   "testsAffected": [
+    "tests/campaigns-members.test.ts",
+    "tests/campaigns-routes.test.ts",
+    "tests/ui-campaigns-add.test.ts",
+    "scripts/acceptance/research-to-call.mjs:151, scripts/acceptance/sop.mjs:448, scripts/e2e-ui.mjs:161 (button name 'Create')"
+   ]
+  },
+  {
+   "requirement": "Handle duplicate membership, held records, double submission and failure without ghost campaigns or misleading counts; reuse 'Open call queue' after success; preserve filters and selection on cancel.",
+   "source": "Usability prompt item 4; Review priority 5",
+   "status": "partial",
+   "evidence": "addMembers is idempotent (alreadyPresent), holds needs_review/linked facilities and maps duplicates (decision 5). Creating a campaign takes TWO requests: POST /api/campaigns, then POST members (AddToCampaign.tsx:184-200). If the add fails and the rep cancels, or edits the name (onChange resets `created`, :278-281) and retries, an empty or second campaign is left behind (a ghost). There is no idempotency key on create (CreateCampaignRequest = {name, description}). 'Open call queue' already exists in AddResultNote (ui-campaigns-add.test.ts:59).",
+   "change": "Extend POST /api/campaigns: when facilityIds is present, create and add in ONE db.transaction using planAdd. If willAdd = 0, throw 409 {code: 'nothing_to_add', details: plan} and create nothing. Add optional idempotencyKey: look up audit_log (entity_type='campaign', action='create', json_extract(detail_json,'$.idempotencyKey')) and return the existing result on retry (no migration). Return AddMembersResponse plus created: true.",
+   "files": [
+    "src/lib/campaigns/campaigns.ts",
+    "src/app/api/campaigns/route.ts",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "CreateCampaignRequest += facilityIds?: string[]; fromSearchId?: string | null; idempotencyKey?: string | null. Response with facilityIds: AddMembersResponse & { created: true }. Without facilityIds: unchanged CampaignView (back-compatible).",
+   "risk": "The audit_log lookup by JSON is unindexed but tiny in a single-user pilot. Alternatively, add a nullable unique campaigns.idempotency_key column in migration 4.",
+   "testsAffected": [
+    "tests/campaigns-routes.test.ts:79-140",
+    "tests/campaigns-members.test.ts",
+    "tests/ui-campaigns-add.test.ts:87-92"
+   ]
+  },
+  {
+   "requirement": "An already-added facility should take the rep back to the relevant queue entry without creating a second one.",
+   "source": "Review priority 5; Usability prompt item 4 + verification 'Repeat the add. One facility membership remains.'",
+   "status": "partial",
+   "evidence": "AddMembersResponse.alreadyPresent is only a count. Membership is unique per (campaign_id, facility_id), so it never duplicates. There are no facility ids, so the UI cannot link /calls?campaign={id}&f={facilityId}. CallWorkbench supports ?f= (CallWorkbench.tsx hrefFor).",
+   "change": "Return alreadyPresentFacilityIds (canonical ids) in AddMembersResponse and in each AddPreview campaign entry. The UI links to /calls?campaign={campaignId}&f={facilityId}.",
+   "files": [
+    "src/lib/campaigns/campaigns.ts",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "AddMembersResponse.alreadyPresentFacilityIds?: string[].",
+   "risk": "None.",
+   "testsAffected": [
+    "tests/campaigns-members.test.ts"
+   ]
+  },
+  {
+   "requirement": "Give each research state a next step: replace 'View 2 matches' when there are held results; distinguish eligible for campaign, usable phone route and evidence for workflow fit.",
+   "source": "Usability prompt item 5; Review priority 4; Design · Research ('View 2 eligible' / '2 need review')",
+   "status": "partial",
+   "evidence": "RunView.eligibleCount/reviewCount and SavedSearchSummary eligibleCount, reviewCount, removedCount and callableCount exist and use distinct canonical facilities (read.ts searchCounts). The Research cells say 'View N matches' (batchRows.ts:7,36; guide.ts:172). Workflow-fit evidence has no field: Firebrand's overlap is processes (baking, mixing) while its packing steps are unconfirmed, and TCHO is product_comparison.",
+   "change": "Add a per-row workflowFit: 'documented' | 'process_only' | 'product_only'. documented = an accepted, verified site work_step or pack_format in the search's workSteps. process_only = only process overlap. product_only = matchKind product_comparison. Add a per-search workflowDocumentedCount (distinct canonical eligible rows with workflowFit 'documented'). Compute both in getSavedSearchView and searchCounts. The labels ('Review 2 eligible', '2 more need review') are UI.",
+   "files": [
+    "src/lib/research/discovery.ts",
+    "src/lib/read.ts",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "SearchResultView.workflowFit?: 'documented' | 'process_only' | 'product_only' | null; SavedSearchSummary.workflowDocumentedCount?: number | null.",
+   "risk": "Keep this as a label, never a score (Review: 'without an invented fit score').",
+   "testsAffected": [
+    "tests/ui-research-lists.test.ts",
+    "tests/ui-research-layout.test.ts (cell labels)",
+    "tests/workflow-facts.test.ts (guide label 'View N matches')"
+   ]
+  },
+  {
+   "requirement": "On a zero-result run, 'Edit this search' restores the original query, reference and territory; a new run is created only on submission; the original history is preserved.",
+   "source": "Usability prompt item 5; Review priority 6 + readiness task 'Recover from World Pantry's zero results … in at most two actions'",
+   "status": "partial",
+   "evidence": "POST /api/discover (src/app/api/discover/route.ts) accepts only {query, kind, referenceBriefId?, name?} and always uses the active territory. It drops the original run's criteriaHint (README product and step hints; the fulfillment search run input has criteriaHint with workSteps kitting, variety packs, bundling, order fulfillment, co-packing). Each run creates its own saved_search (persistSavedSearch, discovery.ts:690-700: one saved search per run), so the history is preserved. POST /api/runs/[id]/retry REPLACES the same search's results and must not be used for edits. GET /api/searches/[id] already returns run.input (query, kind, name, criteriaHint), referenceBriefId and the territory snapshot, enough to restore the form. queryText carries a derived ' · from brief: …' tail that must not be pre-filled. discovery.territoryFor (discovery.ts:539-545) already honors input.territoryId.",
+   "change": "Extend the discover schema with optional criteriaHint (validated: arrays of strings, facilityTypes enum), territoryId (must exist in territories) and editedFromSearchId (must exist). Store them in the run input (DiscoveryInput.editedFromSearchId). Add SavedSearchView.editDraft, computed server-side: query = run.input.query, or queryText without the ' · from brief:' tail; kind; referenceBriefId; referenceOrgName; name; territoryId and territoryName from the snapshot; criteriaHint. It is null for saved_records searches. Add SavedSearchSummary.editedFrom from the run input so history shows 'Edited from …'. The form creates nothing until submit.",
+   "files": [
+    "src/app/api/discover/route.ts",
+    "src/lib/types.ts (DiscoveryInput.editedFromSearchId)",
+    "src/lib/research/discovery.ts (editDraft, editedFrom)",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "DiscoverRequest += criteriaHint?: DiscoveryInput['criteriaHint']; territoryId?: string | null; editedFromSearchId?: string | null. SavedSearchView.editDraft?: { query: string; kind: DiscoveryInput['kind']; referenceBriefId: string | null; referenceOrgName: string | null; name: string; territoryId: string | null; territoryName: string | null; criteriaHint: DiscoveryInput['criteriaHint'] | null } | null. SavedSearchSummary.editedFrom?: { id: string; name: string } | null.",
+   "risk": "If the original territory no longer exists, fall back to the active territory and say so. Never loosen eligibility to make the empty state disappear.",
+   "testsAffected": [
+    "tests/company-routes.test.ts or the discovery route tests (schema)",
+    "NEW test: an edit creates a new run and saved search, and the original row and results are unchanged"
+   ]
+  },
+  {
+   "requirement": "Review-only runs go straight to the held list; show named facilities with an actionable verification question first; group directories and maps under 'Sources needing a business name'; keep source URLs and the human review path; show the missing fact in the row.",
+   "source": "Usability prompt item 5; Review priority 6",
+   "status": "partial",
+   "evidence": "Held rows carry reviewReasons with codes: directory_or_map_page, job_posting_address, generic_page_title, tagline_title, unresolved_identity, publisher_page, operator_conflict, returns_or_policy_address, event_or_post_address, site_unverified, weak_evidence_only, possible_duplicate (src/lib/review/identity.ts:320-445; classify.ts). Identity-held rows already get identityQuestion (discovery.ts:1515-1516): 'Is this Fortune Cookie Factory at 221 7th St in Oakland?' and 'Who operates the site at 530 Water Street in Oakland…'. Weak-evidence rows (Fra' Mani, Meatco, Somersault) get the generic 'What happens to finished product between the end of the line and the shipping dock?', which is not a verification question. There is no group or missing-fact field. The directory's URL is available only through addressClaim.source or evidence[].source. Protein search: 3 held = Fra' Mani (weak), Interactive Properties Map (directory/map), Meatco (weak).",
+   "change": "Add three fields in getSavedSearchView. (1) heldGroup: 'needs_business_name' when the facility's reason codes include directory_or_map_page, job_posting_address, generic_page_title or tagline_title (whether or not a suggested name exists), else 'named'. (2) missingFact, by first reason: needs_business_name → 'Business name at {street or city}'; unresolved_identity, publisher_page, operator_conflict, returns or event → 'Who operates {street or city}'; site_unverified → 'Street address for this site'; weak_evidence_only → 'Evidence that {term} {is|are} made here' (product) or 'Evidence of {step} at this site' (step); possible_duplicate → 'Whether this is the same site as {other}'. (3) verifyQuestion: identity → identityQuestion; weak product → 'Do you make {term} at the {City} site?'; weak step → siteStepQuestion(t); duplicate → 'Is {name} at {street} the same site as {other}?'. Take the weak term from the facility's weak tags (tagStrength) that overlap the search criteria. Also add identitySource ({url, title, domain}), the primary page for identity holds. Review decisions stay on POST /api/review-decisions (unchanged).",
+   "files": [
+    "src/lib/research/discovery.ts",
+    "src/lib/client/vocabulary.ts (code sets: NEEDS_NAME_CODES)",
+    "src/lib/talktrack.ts (identityQuestion reuse)",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "SearchResultView.heldGroup?: 'named' | 'needs_business_name' | null; missingFact?: string | null; verifyQuestion?: string | null; identitySource?: { url: string; title: string | null; domain: string | null } | null.",
+   "risk": "A directory with a suggested name (Fortune Cookie Factory) could be read as 'named'. The recommended rule groups it by source kind and puts the suggestion in the question (see conflicts).",
+   "testsAffected": [
+    "tests/review-held-rows.test.ts",
+    "tests/ui-eligibility.test.ts",
+    "tests/acceptance-data-new.test.ts:147-160",
+    "tests/acceptance-data-saved.test.ts:109"
+   ]
+  },
+  {
+   "requirement": "For unresolved identities, present the identity question ahead of contact data and avoid an unqualified 'Production plant · Published' headline; a name correction alone is never proof of a process.",
+   "source": "Usability prompt item 5; Review priority 3 (directory result)",
+   "status": "partial",
+   "evidence": "The directory facility (facility-directory.json) has review needs_review/directory_or_map_page and suggestedName 'Fortune Cookie Factory'. But facility.facilityTypeStatus = 'published' while its facility_type evidence has acceptance 'weak'. FacilityDetail.tags show cookies, crackers and baking as 'published' although every one rests on weak evidence. FacilityDetail.tsx:276-281 renders FACILITY_TYPE_LABEL + EvidenceBadge(facilityTypeStatus), which gives 'Production plant · Published'. The brief already has the correct rule (typeVerified, brief.ts:740-741). EvidenceJudge already keeps rep-chosen display names from upgrading evidence (decision 1, content.ts revalidateEvidence displayNames).",
+   "change": "Add facility.typeConfirmed and typeBasis to FacilityDetail, computed with the brief's typeVerified rule plus identity: confirmed only if the status is verified AND (no type evidence OR some accepted type evidence) AND the identity is not unresolved. Add tags[].acceptance from tagStrength(). callPrep for a held identity puts the identity question first (siteVerified false).",
+   "files": [
+    "src/lib/calls/facility.ts",
+    "src/lib/research/brief.ts (export the typeVerified helper)",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "FacilityDetail.facility.typeConfirmed?: boolean; facility.typeBasis?: 'accepted' | 'weak_only' | 'identity_unresolved' | 'rep' | null; FacilityDetail.tags[].acceptance?: 'accepted' | 'weak' | 'rejected' | null.",
+   "risk": "The stored facility_type_status is never changed (decision 3), so the derived value is read-only.",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts",
+    "tests/calls-facility.test.ts"
+   ]
+  },
+  {
+   "requirement": "Evidence source index: one row per document with readable title, publisher or domain, relevant date and excerpt count; group identical sources while keeping each claim-to-excerpt relationship; attribution at the claim (e.g. 'Nevada GOED · 2025') that focuses the exact excerpt.",
+   "source": "Design · Company Brief and facility (evidence redesign 1-3); Design verification (nine-source list, shared source, unknown page date, company-wide claim)",
+   "status": "partial",
+   "evidence": "BriefView.evidence returns 52 EvidenceView rows for Mary across 9 sources. Each row has {id, field, claim, value, status, quote, observedAt, retrievedAt, provenance, source:{title, domain, url, publishedAt, retrievedAt}, acceptance, scope}. The GOED packet has 23 rows and 21 unique quotes. Claim→evidence ids exist in BriefContent CitedText.evidenceIds (strongestEvidence, whatHappensHere, workSteps, relationshipNotes) and in SearchResultView.evidence and CitedClaim.source. The client groupEvidence (src/components/research/briefContent.ts:285-300) groups by (url + quote), not by source. There is no publisher field: saved source titles carry it ('Nevada GOED board packet — …'), and live ones usually end in '| Site' or '– Site'.",
+   "change": "No API change required. Add pure client helpers (shared module, e.g. src/lib/client/sources.ts): sourceIndex(evidence) returns [{sourceKey: url, title, domain, publisher, publishedAt, retrievedAt, excerptCount (unique quotes), claims: [{evidenceId, claim, field, scope, status, quote}]}], ordered by first appearance. publisherOf(source) uses the title segment before ' — ' for saved .gov sources, else the segment after the last ' | ' or ' – ' when it is 40 characters or less, else the domain without 'www.'. claimAttribution(evidenceIds, byId) returns '{publisher} · {YYYY}', or '{publisher} · page date unknown'. Exclude field 'question' rows (see the earlier item).",
+   "files": [
+    "src/lib/client/sources.ts (new, pure)",
+    "src/components/research/briefContent.ts (UI area)"
+   ],
+   "apiOrDataNeeds": "None required. Optional SourceView.publisher?: string | null computed in read.sourceView() if the evidence area prefers it on the server.",
+   "risk": "Title parsing is heuristic. Always keep the domain and URL visible on demand.",
+   "testsAffected": [
+    "tests/ui-research-citations.test.ts",
+    "tests/ui-research-brief.test.ts (evidence grouping)"
+   ]
+  },
+  {
+   "requirement": "Render scraped menu links or metadata (literal Markdown, 'meta-og:site_name') with a readable description in the summary and preserve the original in details; never silently edit a quotation.",
+   "source": "Design · audit table (Mary's brief) + evidence redesign step 3",
+   "status": "missing",
+   "evidence": "brief-mary.json quotes: ev_54b4bda3039a4096ba6f and ev_f780927e3df34d09aa34 '- [Snack Generator](https://www.marysgonecrackers.com/pages/snack-generator)'; ev_ace8f90eaad044ca8976 'meta-og:site_name: Mary's Gone Crackers'; ev_6227595bdf894e78a6c3 '…check out the [**FDA**](https://www.fda.gov/…) site.' Quotes are untrusted text rendered as text (CitedClaim doc comment).",
+   "change": "Add a pure readableExcerpt(quote) returning {text, kind: 'text' | 'menu_link' | 'page_metadata' | 'markdown', changed: boolean, original: string}. Cases: a bullet link becomes 'Menu link: “Snack Generator”'. 'meta-og:X: Y' becomes 'Page metadata ({X with _ as space}): Y'. Inline [**x**](url) becomes 'x' with emphasis stripped. When changed, the UI labels it 'Shown without formatting' and keeps the exact original plus its URL in details. Never alter the stored quote.",
+   "files": [
+    "src/lib/client/sources.ts (new, pure)"
+   ],
+   "apiOrDataNeeds": "None (client-side). Optional EvidenceView.quoteKind if the server should classify.",
+   "risk": "This is display only. The weak/rejected verdicts on these rows stay from EvidenceJudge.",
+   "testsAffected": [
+    "NEW unit tests for readableExcerpt (all 4 real quotes)"
+   ]
+  },
+  {
+   "requirement": "Retain document dates separately from retrieval dates, site-specific vs corporate lines, and live search runs vs saved public evidence; make dates attributable to the correct record.",
+   "source": "Usability prompt items 3 and 6; Design · Research (one provenance line only when shared)",
+   "status": "done",
+   "evidence": "SourceView.publishedAt and retrievedAt, EvidenceView.retrievedAt and scope (site, company, historical, unverified), RouteView.basis and routeType company_line, QueueRoute.dates and bestRoute.dates ('Page date unknown · Retrieved Nov 18, 2026', 'Dated Sep 30, 2021 · Retrieved …'), and provenance on briefs, searches and runs are all in the API (api-types.ts 92-125, 593-606, 520-521). BriefSummary.asOf and SavedSearchSummary.executedAt are separate per record.",
+   "change": "None in data. The new FitLine.year must come from source.publishedAt only, never retrievedAt. Research-home shared-line logic is UI, using existing fields.",
+   "files": [],
+   "apiOrDataNeeds": "none",
+   "risk": "FitLine must not turn a retrieval date into a document year.",
+   "testsAffected": [
+    "tests/review-date-wording.test.ts",
+    "tests/ui-copy-repeats-dates.test.ts (unchanged)"
+   ]
+  },
+  {
+   "requirement": "Bind the territory to the displayed scope (e.g. 'Use a reference company to find similar plants in the East Bay'); use existing territory settings; never hard-code East Bay.",
+   "source": "Design · Research composition; Usability prompt items 2 and 6",
+   "status": "partial",
+   "evidence": "WorkspaceView (api-types.ts:73-86) has no territory. The name is available through GET /api/settings/territory or SavedSearchSummary.territoryName (from the snapshot). Hard-coded 'East Bay' appears in BriefView.tsx:592,604, guide.ts:222 and the Previews.tsx:148,202 example labels.",
+   "change": "Add WorkspaceView.territory from getActiveTerritory(db) so Research, Calls and Brief bind copy to it without an extra request.",
+   "files": [
+    "src/app/api/workspace/route.ts (or its lib builder)",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "WorkspaceView.territory?: { id: string; name: string; zoneCount: number }.",
+   "risk": "None.",
+   "testsAffected": [
+    "tests/batch-runs.test.ts:968 area (workspace shape, additive)"
+   ]
+  },
+  {
+   "requirement": "Returning rep: for an agreed callback show person, referrer, promised time and time zone together; surface the prior note before a generic opener; one saved attempt per outcome.",
+   "source": "Review 'Design edits · Calls, referrals and callbacks'; Usability verification 'Returning rep'",
+   "status": "done",
+   "evidence": "QueueItem.dueFollowUp (FollowUpView with dueAt, dueTimezone, referrer, priorNotes, contactLabel, owner), QueueItem.referral, lastTouch.notes, and personalOpener for due callbacks and referrals ('Hi Jo, this is … — calling back as we agreed on …', queue.ts:835-860). SaveCallRequest.idempotencyKey prevents duplicate attempts. The populated captures 06-08 show the flow.",
+   "change": "None in data. Only make sure personalOpener's area phrase uses confirmed tags (queue item). Verify with a disposable campaign per the prompt.",
+   "files": [
+    "src/lib/calls/queue.ts (areaPhrase input only)"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "None.",
+   "testsAffected": [
+    "tests/calls-queue.test.ts",
+    "tests/calls-save.test.ts"
+   ]
+  },
+  {
+   "requirement": "The handoff draft carries facility, contact, owner, next commitment and the unverified workflow.",
+   "source": "Review 'Design edits · Handoffs and metrics'",
+   "status": "partial",
+   "evidence": "buildHandoffFields (src/lib/calls/handoffs.ts:94-140) fills the site, contact, phone, territoryRep (else the account owner) and notes. confirmedLines lists only rep- or call-confirmed tags. Nothing records which workflow is still unverified (for example 'Packing method unconfirmed; bagging and case packing unconfirmed').",
+   "change": "Append to notes, or a dedicated line, 'Unverified before the meeting: {unconfirmed steps}', using the same caveat source as FitLine/callPrep (hypothesis plus published-but-not-call-confirmed packing steps).",
+   "files": [
+    "src/lib/calls/handoffs.ts"
+   ],
+   "apiOrDataNeeds": "None (text inside the existing HandoffFields.notes), or optional HandoffFields.unverifiedWorkflow if the handoffs area wants a separate field.",
+   "risk": "This is mainly the Calls/Handoffs area. Listed here because it uses the same caveat logic.",
+   "testsAffected": [
+    "tests/calls-handoffs.test.ts",
+    "tests/ui-handoff*.test.ts"
+   ]
+  },
+  {
+   "requirement": "Update affected Workflow examples to match the implementation (guide labels and dynamic counts or clearly labeled examples).",
+   "source": "Usability prompt item 6; Review 'Workflow and navigation'; Design · Workflow",
+   "status": "partial",
+   "evidence": "src/components/workflow/guide.ts:635 tells the rep to 'ask whether loaves are still bagged and cased by hand', which presupposes bagging and casing. Previews.tsx:254 shows the sample row workflow 'Bagged loaves into wholesale cases'. samples.ts:44 SAMPLE_OPENER is built with the literal 'Nick'. guide.ts:222 has the control label 'View East Bay matches' and guide.ts:172 has 'View N matches'.",
+   "change": "Change guide.ts:635 to '…then ask how finished loaves get packed for wholesale orders today.' Change the Previews sample workflow to the fit-line form ('Baking and mixing documented here in 2022'). Build SAMPLE_OPENER through the same callprep/talktrack builder with a labeled example name or providers.sdrName. Update control labels once the UI area finalizes 'Review N eligible' and the territory-bound match label.",
+   "files": [
+    "src/components/workflow/guide.ts",
+    "src/components/workflow/Previews.tsx",
+    "src/components/workflow/samples.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "The guide's control registry is checked against the live UI by scripts/acceptance/sop.mjs. Change both together.",
+   "testsAffected": [
+    "tests/workflow-copy.test.ts:115",
+    "tests/workflow-facts.test.ts",
+    "scripts/acceptance/sop.mjs:375,399-400"
+   ]
+  }
+ ],
+ "conflicts": [
+  "Scope: the design prompt limits changes to 'presentation, UI copy, layout and disclosure… existing records, actions and business rules', while the usability prompt asks for behavior: the opener rule fix, a Calls start read model, atomic create-with-members, an add preview and Edit this search. RESOLUTION: the usability prompt is the behavioral spec and the design prompt governs visuals. Change content rules and add read-only read models and request options, but leave the business rules unchanged: eligibility (decision 4), review holds (decision 5), territory checks and distinct canonical counts. The presupposition fix is required by both documents (the design prompt itself gives the Firebrand question).",
+  "Decision 3 (revalidation never changes quotes or evidence) vs. the 7 stored 'question' evidence rows that presuppose unconfirmed steps. RESOLUTION: do not edit or delete them. Guard at read time (usableQuestion, newest-first, first usable), fix corpus.json text so a new row is added on reload, exclude field 'question' from evidence lists, and bump CREDIBILITY_RULES_VERSION to 3 so stored brief content_json is rebuilt (audited, repeatable).",
+  "Firebrand fit wording: the review writes 'Alameda records documented baking and mixing here in 2022. Current packing method unknown.'; the design prompt writes 'Baking and mixing documented here in 2022.' + 'Packing method unconfirmed'. RESOLUTION: use the design prompt's form (shorter, generated from data, no hand-built publisher phrase) and show the source attribution separately at the claim.",
+  "Opener wording: the review's example 'I'm trying to reach whoever oversees packing at the Alameda bakery. Are you the right person?' vs. the current shipped 'Who oversees packaging at the Alameda plant?' (pinned by ~8 tests and the guide sample). RESOLUTION: the question fix is required. The opener wording change is optional: if adopted, make it once in the shared builder and update the listed tests together.",
+  "Out-of-territory reference: the usability prompt says 'No reference company … enters the list by accident' and decision 4 counts eligible only inside the territory, but addMembers adds out-of-territory facilities (BriefView treats it as a 'deliberate choice') and campaign callableCount counts them. RESOLUTION: keep it permitted (the prompt says to respect current product rules), report outsideTerritory in the preview and response, and name the site and city in the picker. Ask the lead whether to require an explicit allowOutsideTerritory flag and whether callableEligible should require inside-territory.",
+  "Result-level vs facility-level holds: rows held only at the search level (weak_evidence_only for Fra' Mani, Meatco and Somersault) have facility review_status 'eligible', so the facility-page Add to campaign adds them and the queue builds prospect openers for them. RESOLUTION: keep decision 5's facility-level rule, but surface heldInSearch in the add preview. With the opener fix, those facilities get only neutral questions. Pilot question for the lead: should a facility held in every search it appears in be held for campaigns too?",
+  "Directory with a suggested name (Fortune Cookie Factory on a yellowpages list): 'show named facilities with an actionable verification question first' vs. 'group directories and maps as Sources needing a business name'. RESOLUTION: group by source kind (directory_or_map_page, job_posting_address, generic_page_title, tagline_title) whether or not a suggestion exists, and put the suggestion in the row's verifyQuestion ('Is this Fortune Cookie Factory at 221 7th St in Oakland?').",
+  "'Never hard-code Nick' vs. SDR_NAME defaulting to 'Nick' (providers.ts:135, common.ts:20, .env.example) and the stored brief openers that bake the name in. RESOLUTION: keep the env default as configuration (the pilot is Nick's, and tests rely on it), build every opener live from sdrName(), never take a literal in new components, and report SDR_NAME as a workspace default to test with a second SDR.",
+  "Hard-coded geography: the shipped 'View East Bay matches' (BriefView.tsx:592,604; guide.ts:222) is asserted by scripts/acceptance/sop.mjs, which conflicts with 'never hard-code … East Bay geography'. RESOLUTION: bind it to the search's territoryName and update the guide label and sop.mjs together.",
+  "'Edit this search' vs. the existing Retry (POST /api/runs/[id]/retry), which replaces the same saved search's results. RESOLUTION: Edit must create a new run through POST /api/discover with editedFromSearchId and never call retry, so the original history is preserved."
+ ],
+ "sharedNeeds": [
+  "Shared pure module src/lib/questions.ts (unsupportedPresuppositions, usableQuestion, packingQuestion). It is the only place that decides whether a question may name a step. Used by talktrack, brief, discovery, queue and facility call prep, and safe to import in Workflow samples.",
+  "Shared pure module src/lib/callprep.ts (routingInstruction, siteNoun, roleText, fitLine, packingCaveat) plus a server builder buildCallPrep(db, facilityId, …). Calls (QueueItem), the facility page (FacilityDetail.callPrep), match rows (nextAction and fit) and the client facilityNextAction must all use it so the wording is identical.",
+  "One CREDIBILITY_RULES_VERSION bump (2 → 3) for this pass. Every area that changes stored-derived text (brief content, search_results.next_action) must land before release. Tests stay parametric.",
+  "API contract additions (all optional, absent = old behavior): QueueItem.{question, routingInstruction, whyThisSite, caveats}; FacilityDetail.callPrep, facility.typeConfirmed, facility.typeBasis, tags[].acceptance; SearchResultView.{fit, workflowFit, heldGroup, missingFact, verifyQuestion, identitySource}; MatchReasonView.fit; SavedSearchSummary.{workflowDocumentedCount, editedFrom}; SavedSearchView.editDraft; BriefView.role and derivedSearches[].{territoryName, removedCount, callableCount, connects}; WorkspaceView.territory; AddMembersResponse.{alreadyPresentFacilityIds, outsideTerritory}; CreateCampaignRequest.{facilityIds, fromSearchId, idempotencyKey}; DiscoverRequest.{criteriaHint, territoryId, editedFromSearchId}; new GET /api/calls/start → CallsStartView; new POST /api/campaigns/add-preview → AddPreview; optional EvidenceView.kind.",
+  "Vocabulary (src/lib/client/vocabulary.ts) for the new labels so the UI, the guide and the tests share one string: 'Packing method unconfirmed', 'Sources needing a business name', 'Verify facility identity', 'Edit this search', 'Contact the reference company', 'Outside your territory', 'Reference site', 'Create campaign with {n} {facility|facilities}', 'Review {n} eligible', '{n} more need review', 'Evidence & details', and the NEEDS_NAME_CODES reason-code set.",
+  "The territory name always comes from the active territory or the search's territory snapshot. No 'East Bay' literals in components, the guide or new copy, and scripts/acceptance/sop.mjs must be updated together.",
+  "The rep name comes only from ProviderStatus.sdrName or server-built text. Components never build openers with a literal name.",
+  "Evidence and source-index helpers (src/lib/client/sources.ts: sourceIndex, publisherOf, claimAttribution, readableExcerpt) are shared by the Brief, Facility and match-row evidence disclosures. All of them exclude field 'question'.",
+  "The add preview and the commit must share one planAdd() function so the counts shown before commit equal the counts applied. The Campaigns/AddToCampaign UI area consumes AddPreview and must keep selection and filters on cancel (existing SavedSearchView restore).",
+  "The Calls UI calls GET /api/calls/start only for the unscoped empty state. It must stay read-only, separate from the existing POST /api/queue/block on load.",
+  "Tests and scripts that pin the current copy need coordinated updates: tests/calls-queue.test.ts, discovery-saved.test.ts, company-brief.test.ts, review-briefs.test.ts, acceptance-data-{saved,new}.test.ts, workflow-copy.test.ts, ui-queue-empty.test.ts, ui-campaigns-add.test.ts, campaigns-routes.test.ts, scripts/acceptance/{research-to-call,sop}.mjs, scripts/e2e-ui.mjs (button 'Create', 'No campaigns yet', 'View East Bay matches'). Run Vitest from PowerShell. Run browser suites one at a time."
+ ]
+}

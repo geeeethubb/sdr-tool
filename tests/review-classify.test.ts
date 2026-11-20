@@ -248,7 +248,8 @@ describe("revalidateSearchResults", () => {
     expect(strong).toMatchObject({ review_status: "eligible", match_kind: "workflow_comparison" });
     expect(strong.match_reason).toContain("strong Foods makes crackers, with case packing on site (strong.test, page date unknown).");
     expect(strong.shared_workflow).toBe("Packed product into shipping cases");
-    expect(strong.next_action).toMatch(/^Facility switchboard \(510\) 555-0110 · page date unknown, retrieved Nov 18, 2026 — ask for the packaging manager$/);
+    // One stored next-action format (callprep.nextActionLine): routing instruction, then the kind of date; no number.
+    expect(strong.next_action).toMatch(/^Site switchboard · Ask for the packaging manager · page date unknown, retrieved Nov 18, 2026$/);
     expect(JSON.parse(strong.original_json!)).toEqual({ match_kind: "company_peer", match_reason: "Original reason", shared_workflow: "Original workflow", next_action: "Original next action" });
 
     const menu = resultOf(db, searchId, ids.menu);

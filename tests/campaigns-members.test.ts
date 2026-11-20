@@ -243,7 +243,7 @@ describe("counts and last activity come from stored records", () => {
 
     const list = listCampaigns(db);
     const summary = list.find((s) => s.id === c.id)!;
-    expect(summary).toMatchObject({ memberCount: 2, callableCount: 1, attemptCount: 4, lastActivityAt: "2026-11-12T17:00:00.000Z" });
+    expect(summary).toMatchObject({ memberCount: 2, callableCount: 1, attemptCount: 4, lastActivityAt: "2026-11-12T17:00:00.000Z", dueCallbackCount: 0 });
     expect(list.find((s) => s.id === otherCampaign.id)).toMatchObject({ memberCount: 2, callableCount: 2, attemptCount: 1 });
 
     // Removing a member drops it from counts; its history stays.
@@ -266,6 +266,8 @@ describe("counts and last activity come from stored records", () => {
     const m = getCampaignView(db, c.id, NOW)!.members[0];
     expect(m.openFollowUp?.id).toBe("fu_early");
     expect(m.openFollowUp?.isDue).toBe(true);
+    // Pilot pass K11: the list counts the callbacks due now (the late one is not due yet; the done one is closed).
+    expect(listCampaigns(db, NOW).find((x) => x.id === c.id)?.dueCallbackCount).toBe(1);
   });
 
   it("returns null for an unknown campaign", () => {

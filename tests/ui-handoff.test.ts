@@ -11,7 +11,16 @@ describe("handoff editor fields", () => {
     const shown = HANDOFF_GROUPS.flatMap((g) => g.keys);
     expect(new Set(shown).size).toBe(shown.length);
     expect(shown.slice().sort()).toEqual(Object.keys(HANDOFF_FIELD_LABELS).sort());
-    expect(ALL_HANDOFF_KEYS.length).toBe(shown.length);
+    expect(ALL_HANDOFF_KEYS.length).toBe(Object.keys(HANDOFF_FIELD_LABELS).length);
+  });
+
+  it("groups the agreed next step and the research to verify on their own (K41, K42)", () => {
+    expect(HANDOFF_GROUPS.find((g) => g.title === "Agreed next step")?.keys).toEqual(["nextStep"]);
+    expect(HANDOFF_GROUPS.find((g) => g.title === "Research to verify")?.keys).toEqual(["researchToVerify"]);
+    // The next step sits before what was confirmed on the call; the research to verify after it.
+    const titles = HANDOFF_GROUPS.map((g) => g.title);
+    expect(titles.indexOf("Agreed next step")).toBeLessThan(titles.indexOf("Confirmed on the call"));
+    expect(titles.indexOf("Research to verify")).toBeGreaterThan(titles.indexOf("Confirmed on the call"));
   });
 
   it("formats the meeting in its own zone, or leaves it blank", () => {

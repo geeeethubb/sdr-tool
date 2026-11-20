@@ -21,7 +21,10 @@
     "acceptance:visual": "node scripts/acceptance/capture.mjs --scenario observed --out test-results/after",
     "acceptance:flow": "node scripts/acceptance/research-to-call.mjs",
     "acceptance:sop": "node scripts/acceptance/sop.mjs",
-    "acceptance:data": "vitest run tests/acceptance-data"
+    "acceptance:data": "vitest run tests/acceptance-data",
+    "acceptance:first-use": "node scripts/acceptance/first-use.mjs",
+    "acceptance:interrupted": "node scripts/acceptance/interrupted.mjs",
+    "pilot:capture": "node scripts/acceptance/pilot-capture.mjs"
   },
   "engines": {
     "node": ">=20.9"

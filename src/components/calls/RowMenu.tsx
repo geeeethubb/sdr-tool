@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Ellipsis, type LucideIcon } from "lucide-react";
 import s from "./calls.module.css";
+import { ICON } from "@/components/ui/icons";
 
 export interface MenuItemDef {
   label: string;
@@ -136,7 +137,7 @@ export function RowMenu({ label, items, disabled }: { label: string; items: Menu
                 it.onSelect();
               }}
             >
-              {it.icon ? <it.icon size={15} aria-hidden /> : null}
+              {it.icon ? <it.icon size={ICON} aria-hidden /> : null}
               {it.label}
             </button>
           ))}

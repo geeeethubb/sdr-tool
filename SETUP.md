@@ -61,12 +61,25 @@ again. A second start changes nothing. How it works: `docs/ARCHITECTURE.md`
 | `ANTHROPIC_MODEL` | Optional. Model used for research; default `claude-opus-5-5`. Settings → Providers shows the model in use. |
 | `APOLLO_API_KEY` | Optional contact lookup: people search, plus enrichment of one selected person, from a facility page. Research and calling work without it. `APOLLO_REVEAL_PHONE=1` also requests direct or mobile numbers, which costs Apollo credits. |
 | `GEOCODER=census` | Optional. Geocodes street addresses with the US Census geocoder (no key) for polygon territory checks. Otherwise the check falls back to ZIP and neighborhood rules. |
-| `SDR_NAME`, `SDR_CALLBACK_NUMBER` | Name and callback number used in openers and voicemail scripts. |
+| `SDR_NAME`, `SDR_CALLBACK_NUMBER` | The rep's name and callback number used in every opener ("Hi, this is {SDR_NAME} with Formic. …") and voicemail script. No screen has the name built in: change the variable and restart to test with another rep. |
 | `SEARCH_PROVIDER=fixture` | Swaps in the labeled offline fixture corpus (test data) for demos and tests. Use it only with a separate `SDR_DB_PATH`, so fixture records never mix into Nick's workspace. `SEARCH_PROVIDER=none` turns live research off. |
 | `SDR_DB_PATH` | Location of the SQLite database (default `./data/sdr.sqlite`). |
 | `SDR_RUN_TIMEOUT_MS` | Per-run time limit for research and discovery (default 15 min). |
 
 Keys are read only on the server. They are never sent to the browser and never appear in responses or logs.
+
+### Testing with a second SDR (workspace defaults)
+
+The pilot workspace is set up for one rep. Before a second SDR tests it, check these defaults (they are reported, not
+built into the screens):
+- **`SDR_NAME`** — the name in every opener and voicemail script. It defaults to the first rep's name when unset, so set
+  it for each person (one server per rep, each with its own `SDR_DB_PATH`).
+- **`SDR_CALLBACK_NUMBER`** — the number read out in voicemail scripts; it is omitted when unset or invalid.
+- **Callback owner** — each callback (`follow_ups.owner`) is stamped with `SDR_NAME` when it is saved (the column default is the first rep's name); there is no per-rep
+  assignment yet, so two reps sharing one database see each other's callbacks.
+- **Territory scope** — the saved searches, the Calls start shortcut and the Research intro use the active territory in
+  **Settings → Territory** (the first rep's saved scope). A second rep with another territory needs that territory set
+  as the default first; searches keep the territory they ran with and say so when it differs.
 No other research provider is used: there is no fallback to another search API.
 
 ### Anthropic account
@@ -127,6 +140,25 @@ commit. Importing the same export again keeps one copy of each row. An account m
 Imported sites count as curated records in the credibility review. The duplicate rules link a CRM site at a researched
 site's address to that site; the two records are never merged. Files and notes stay on this machine.
 
+### Handoff CSV (Salesforce mapping)
+
+The handoff CSV (Download CSV on a handoff, Export CSV on Handoffs) keeps its earlier columns in the same order and
+appends two at the END: **Agreed next step** (the next step agreed on the call, separate from the automation interest)
+and **Unverified from research** (facts from research the rep still has to verify). The header ends
+"…, Handoff status, Handoff ID, Agreed next step, Unverified from research". A blank territory rep stays blank in the
+CSV (the app shows "Unassigned"). Map the two new columns in the Salesforce import, or ignore them.
+
+## Pilot questions for the lead
+
+Open product questions from the pilot pass (docs/pilot), to settle before a wider rollout:
+1. Should a facility that is held for review in **every** search it appears in also be held from campaigns? Today only
+   the search's own hold applies; the add preview names it ("Held for review in this search").
+2. Should **do not contact** be enforced server-side when adding to a campaign? Today the add preview and the queue
+   report it and the queue never calls it, but the member is added.
+3. Should a **reference site** (the brief's own plant, usually outside the territory) need an explicit confirmation
+   before it enters a campaign? Today it stays addable deliberately and the picker names it ("Reference site — outside
+   the territory").
+
 ## Checks
 
 Offline checks (no Anthropic calls, no cost). The tests and e2e scripts use temporary databases, never `./data`. Any
@@ -157,8 +189,28 @@ npm run acceptance:data      # every credibility fixture on saved-shaped and new
 npm run acceptance:flow      # research to call: filters and hidden selections, add to a campaign twice, referral +
                              # callback, reload, meeting, handoff and CSV, metrics
 npm run acceptance:sop       # brief → operating-guide chapter → back, in a fresh and a completed workspace
+npm run acceptance:first-use # pilot: first use from empty Calls to a call-ready queue entry, at 1366×768 and 390×844,
+                             # plus the keyboard-only pass (select, create, cancel)
+npm run acceptance:interrupted # pilot: retry after a failed save, return to the match list, campaign scope switching,
+                             # a returned search keeping its scope
 npm run acceptance           # all of the above
 ```
+
+The two pilot suites, `tests/acceptance-data-rebuild.test.ts` and the pilot capture run on a TEMP COPY of
+`test-results/pilot-baseline/workspace-copy.sqlite` (a snapshot of the rep's workspace; not in git). The copy is made
+from a read-only connection, so the snapshot and `./data` are never written. Without the snapshot the rebuild test
+skips with a message and the two suites stop with exit code 2.
+
+Pilot capture (docs/pilot/IMPLEMENTATION_PLAN.md E2), view-only, after a build:
+
+```sh
+npm run acceptance:flow      # regenerates test-results/acceptance/r2c (populated Calls at the pilot sizes)
+node scripts/acceptance/pilot-capture.mjs --db test-results/pilot-baseline/workspace-copy.sqlite --out test-results/pilot-after --sizes 1366x768,840x900,390x844 --populated-from test-results/acceptance/r2c --check
+node scripts/acceptance/pilot-capture.mjs --db test-results/pilot-baseline/workspace-copy.sqlite --out test-results/pilot-after/zoom --sizes 1366x768 --zoom 125 --long-names --check
+```
+
+`--check` writes `targets.json` next to the screenshots and exits 1 on any missed target; the first run also writes
+`comparison.html` (BEFORE | AFTER first views, a local file).
 
 Each e2e run starts its own production server against a temporary database, and so does each acceptance script that
 needs a server. Those servers set `SDR_ALLOW_CLOCK_OVERRIDE=1`, which lets the `x-sdr-now` header fast-forward to a

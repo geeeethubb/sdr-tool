@@ -1,11 +1,26 @@
-/* Research tab and East Bay Matches (the brief uses brief.module.css). Tokens come from globals.css :root.
-   Type: 24px page title, 20px section titles, 16px body, 14px metadata. Tiers: wide >=1100, side panel 721–1099,
-   phone <=720. Orange (--accent / --link) only on the one primary action and actionable links. */
+/* Research tab and the match list (the brief uses brief.module.css). Tokens come from globals.css :root (decision 10):
+   page titles from the global h1 (--fs-title), 20px section titles, 16px working text, 14px metadata, 13px tags;
+   prose capped at --measure; row padding --pad-row. Tiers: wide >=1100, side panel 721–1099, phone <=720. Orange
+   (--accent / --link) only on the one primary action and actionable links; amber uncertainty always with words. */
 
-/* ---------- Page head + batch action ---------- */
+/* ---------- Page head: title, shortcuts, batch action ---------- */
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+}
 .head {
-  font-size: 24px;
-  margin-bottom: 4px;
+  margin: 0 auto 0 0;
+}
+/* "Find plants" · "Research a company": secondary outlined links (never filled), beside the title. */
+.shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+.shortcut {
+  font-size: var(--fs-meta);
 }
 .actionBar {
   display: flex;
@@ -27,7 +42,7 @@
   border-radius: var(--radius);
   background: var(--warn-bg);
   color: var(--warn);
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -44,14 +59,23 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--text-2);
+}
+@media (max-width: 720px) {
+  .titleRow {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .shortcut {
+    min-height: 44px;
+  }
 }
 
 /* Section titles (sentence case, 20px). */
 .sectionTitle {
-  font-size: 20px;
+  font-size: var(--fs-section);
   font-weight: 650;
   line-height: 1.25;
   margin: 0;
@@ -65,14 +89,21 @@
   padding: 20px 16px 8px;
 }
 .refNote {
-  margin: 6px 0 8px;
-  font-size: 14px;
+  margin: 6px 0 4px;
+  font-size: var(--fs-meta);
   line-height: 1.5;
   color: var(--text-2);
-  max-width: 70ch;
+  max-width: var(--measure);
+}
+/* "All briefs and searches · Live research · Nov 19, 2026": said once when every result shares it. */
+.sharedProvenance {
+  margin: 0 0 8px;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Batch rows (table on desktop, stacked on phone) ---------- */
+/* ---------- Batch rows (table on desktop, two short lines on phone) ---------- */
 .batch {
   width: 100%;
   border-collapse: collapse;
@@ -80,7 +111,7 @@
 }
 .batch th {
   text-align: left;
-  font-size: 13px;
+  font-size: var(--fs-tag);
   font-weight: 600;
   color: var(--text-2);
   padding: 8px 12px;
@@ -98,7 +129,7 @@
   border-bottom: 0;
 }
 .batch .rowHead {
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 400;
   color: var(--text);
 }
@@ -114,18 +145,15 @@
 }
 .companyName {
   display: block;
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 650;
   letter-spacing: -0.01em;
 }
 .companyPlace {
   display: block;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
-  margin-top: 2px;
-}
-.cellLabel {
-  display: none;
+  margin-top: var(--space-xs);
 }
 .cell {
   display: flex;
@@ -142,7 +170,7 @@
   padding: 6px 10px;
   margin: -6px -10px;
   border-radius: var(--radius);
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 650;
   color: var(--text);
   text-decoration: none;
@@ -155,19 +183,23 @@ a.state:hover .stateLabel {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-/* A finished result: the action ("Open brief", "View 4 matches") reads as an actionable link. */
-a.stateAction {
+/* A finished result: the action ("Open brief", "View 2 eligible") reads as an actionable link (underline only). */
+a.stateAction,
+a.stateLink {
   color: var(--link);
 }
-a.stateAction .stateLabel {
+a.stateAction .stateLabel,
+a.stateLink .stateLabel {
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
 }
-a.stateAction:hover {
+a.stateAction:hover,
+a.stateLink:hover {
   color: var(--link-hover);
 }
-a.stateAction:hover .stateLabel {
+a.stateAction:hover .stateLabel,
+a.stateLink:hover .stateLabel {
   text-decoration-thickness: 2px;
 }
 .stateText {
@@ -179,7 +211,7 @@ a.stateAction:hover .stateLabel {
 .stateDetail {
   font-weight: 500;
   color: var(--text-2);
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 .cellMeta {
   display: flex;
@@ -188,19 +220,28 @@ a.stateAction:hover .stateLabel {
   line-height: 1.35;
 }
 .cellCounts {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+}
+/* "2 need review" (→ the held list) / "Edit this search": a quieter link under the action. */
+.secondaryLink {
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.secondaryLink:hover {
+  color: var(--link-hover);
+  text-decoration-thickness: 2px;
 }
 .retryGhost {
   margin-left: -10px;
 }
 .stateIcon {
-  flex: none;
-}
-.chev {
-  color: var(--text-2);
   flex: none;
 }
 .tone_ok {
@@ -223,15 +264,12 @@ a.stateAction:hover .stateLabel {
   color: var(--text-2);
 }
 .savedLink {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
   color: var(--text-2);
 }
 .reason {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   max-width: 44ch;
 }
@@ -239,7 +277,7 @@ a.stateAction:hover .stateLabel {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--text-2);
   min-height: 24px;
@@ -248,13 +286,13 @@ a.stateAction:hover .stateLabel {
   margin-bottom: 4px;
 }
 
+/* Phone: company · city on line 1; the brief and match actions share line 2 (no cell labels; link names carry them). */
 @media (max-width: 720px) {
   .refSection {
     padding: 16px 12px 4px;
   }
   .batch,
   .batch tbody,
-  .batch tr,
   .batch td,
   .batch .rowHead {
     display: block;
@@ -268,11 +306,15 @@ a.stateAction:hover .stateLabel {
     clip: rect(0, 0, 0, 0);
   }
   .batch tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 10px 12px;
-    padding: 14px 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 2px 20px;
+    padding: 10px 0;
     border-bottom: 1px solid var(--ref-border);
+  }
+  .cell {
+    gap: 0;
   }
   .batch tbody tr:last-child {
     border-bottom: 0;
@@ -286,22 +328,25 @@ a.stateAction:hover .stateLabel {
     padding: 0;
     border: 0;
   }
-  .batch .rowHead {
-    grid-column: 1 / -1;
+  .batch td {
+    width: auto !important;
+    flex: 0 1 auto;
+    min-width: 0;
   }
-  .cellLabel {
-    display: block;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-2);
-    margin-bottom: 6px;
+  .batch .rowHead {
+    flex: 1 1 100%;
+  }
+  .companyName,
+  .companyPlace {
+    display: inline;
+  }
+  .companyPlace::before {
+    content: " · ";
   }
   .state {
     margin: 0;
-    padding: 6px 0;
-  }
-  a.stateAction .chev {
-    display: none;
+    padding: 4px 0;
+    min-height: 44px;
   }
 }
 
@@ -326,7 +371,7 @@ a.stateAction:hover .stateLabel {
   scroll-margin-top: calc(var(--header-h, 56px) + 12px);
 }
 .tool h2 {
-  font-size: 18px;
+  font-size: 1.125rem;
   margin-bottom: 10px;
 }
 .toolForm {
@@ -341,7 +386,33 @@ a.stateAction:hover .stateLabel {
 }
 .toolStatus {
   margin-top: 10px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
+}
+/* Edit this search: the one line about the run, the read-only territory and its note, and Cancel edit. */
+.editNote {
+  margin: 0 0 10px;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  max-width: var(--measure);
+}
+.readOnlyField {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: var(--fs-meta);
+}
+.readOnlyLabel {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.territoryNote {
+  flex: 1 1 100%;
+  color: var(--uncertain);
+  font-weight: 500;
+}
+.editCancel {
+  margin: 8px 0 0;
 }
 
 /* ---------- Research history (quiet, expandable) ---------- */
@@ -363,7 +434,7 @@ a.stateAction:hover .stateLabel {
   gap: 8px;
   min-height: 44px;
   padding: 8px 0;
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 600;
   cursor: pointer;
 }
@@ -388,23 +459,20 @@ a.stateAction:hover .stateLabel {
   padding: 0 0 12px;
 }
 .historyNote {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
   margin-bottom: 8px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
+  max-width: var(--measure);
 }
 
 .count {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 500;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
 
-/* Directory-style list rows: same fields in the same positions. */
+/* Directory-style list rows: name · count · date · state, the same fields in the same positions; the query below. */
 .listRows {
   list-style: none;
   margin: 0;
@@ -412,52 +480,82 @@ a.stateAction:hover .stateLabel {
   border-top: 1px solid var(--divider);
   background: var(--surface);
 }
-.listRow {
-  display: grid;
-  grid-template-columns: minmax(0, 2.2fr) minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1.1fr);
-  gap: 12px;
-  align-items: center;
+.historyItem {
   padding: 10px 12px;
   border-bottom: 1px solid var(--divider);
+}
+.listRow {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: var(--space-md);
+  align-items: baseline;
   color: inherit;
-  text-decoration: none;
 }
-.listRow:hover {
-  background: var(--surface-2);
-}
-.listRow:hover .rowTitle {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.rowName {
+  min-width: 0;
 }
 .rowTitle {
   font-weight: 600;
-  display: block;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.rowTitle:hover {
+  text-decoration-color: currentColor;
+  text-decoration-thickness: 2px;
 }
 .rowSub {
   display: block;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .rowCount {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
+.rowDate {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.rowState {
+  min-width: 0;
+}
+.queryDisclosure {
+  margin-top: var(--space-xs);
+}
+.queryDisclosure > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+}
 @media (max-width: 720px) {
+  .historyItem {
+    padding: 12px 0;
+  }
   .listRow {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px 10px;
-    padding: 12px 0;
+    gap: 4px 10px;
   }
   .listRow > :first-child {
     grid-column: 1 / -1;
   }
   .history,
   .secondary {
-    margin-top: 24px;
+    margin-top: var(--space-task, 28px);
+  }
+  .queryDisclosure > summary {
+    min-height: 44px;
   }
 }
 
@@ -466,7 +564,7 @@ a.stateAction:hover .stateLabel {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
   color: var(--text-2);
   text-decoration: none;
@@ -482,7 +580,7 @@ a.stateAction:hover .stateLabel {
   align-items: center;
   gap: 6px 10px;
   margin-top: 10px;
-  font-size: 13.5px;
+  font-size: var(--fs-meta);
 }
 .metaRow a {
   font-weight: 600;
@@ -492,7 +590,7 @@ a.stateAction:hover .stateLabel {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 6px 14px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   margin: 0;
 }
 .kv dt {
@@ -506,19 +604,19 @@ a.stateAction:hover .stateLabel {
 .plainList {
   margin: 0;
   padding-left: 18px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 .plainList li + li {
   margin-top: 4px;
 }
 
-/* ---------- East Bay Matches ---------- */
+/* ---------- Match list ---------- */
 .matchesMain {
   min-width: 0;
 }
-/* Rows lay out by the width they actually get (container query), so the 855px side panel and phones each get a
-   reading order of facility → why it fits → route and next step. The container wraps only the lists (never the
-   selection bar, whose Add to campaign dialog is position: fixed). */
+/* Rows lay out by the width they actually get (container query), so the side panel and phones each get a reading
+   order of facility → why it fits → contact route. The container wraps only the lists (never the selection bar,
+   whose Add to campaign dialog is position: fixed). */
 .results {
   container-type: inline-size;
   container-name: results;
@@ -529,16 +627,26 @@ a.stateAction:hover .stateLabel {
   margin-bottom: 12px;
 }
 .searchHead h1 {
-  font-size: 24px;
   line-height: 1.25;
 }
 .searchHead .metaRow {
   margin-top: 6px;
-  font-size: 14px;
+  gap: 4px 0;
   color: var(--text-2);
 }
+/* The scope line: "2 eligible · 1 needs review · <territory> · Reference: <brief> · Live research · Nov 18, 2026". */
+.scopeItem {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.sep {
+  padding: 0 8px;
+  color: var(--text-3);
+}
 .bigCount {
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 700;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -555,45 +663,60 @@ a.stateAction:hover .stateLabel {
   color: var(--link-hover);
   text-decoration-thickness: 2px;
 }
-.criteria {
+/* One help row: Match criteria · Match types (disclosure buttons) · the guide link; panels open full width below. */
+.helpRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
   margin-top: 6px;
+  font-size: var(--fs-meta);
 }
-.criteria > summary {
+.helpToggle {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   min-height: 32px;
-  font-size: 14px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--text-2);
   cursor: pointer;
-  list-style: none;
 }
-.criteria > summary::-webkit-details-marker {
+.helpToggle:hover {
+  color: var(--text);
+}
+.helpChevron {
+  flex: none;
+  transition: transform 0.15s;
+}
+[aria-expanded="true"] > .helpChevron {
+  transform: rotate(180deg);
+}
+.helpPanel {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0 4px;
+  font-size: var(--fs-meta);
+}
+.helpPanel[hidden] {
   display: none;
 }
 .criteriaChevron {
   flex: none;
   transition: transform 0.15s;
 }
-.criteria[open] > summary .criteriaChevron,
-.removed[open] > summary .criteriaChevron,
 .processFilter[open] > summary .criteriaChevron {
-  transform: rotate(90deg);
-}
-.criteriaBody {
-  display: grid;
-  gap: 8px;
-  padding: 4px 0 8px 19px;
-  font-size: 14px;
-}
-.criteriaBody .plainList {
-  font-size: 14px;
+  transform: rotate(180deg);
 }
 .queryText {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
-  max-width: 70ch;
+  max-width: var(--measure);
+  overflow-wrap: anywhere;
 }
 .notice {
   margin-bottom: 12px;
@@ -608,18 +731,47 @@ a.stateAction:hover .stateLabel {
   background: var(--surface);
 }
 .emptyTitle {
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 650;
   line-height: 1.3;
+  margin: 0;
+}
+.emptyText {
+  margin: 0;
+  max-width: var(--measure);
+}
+/* Zero-result recovery (#edit-search): start-aligned, no panel; why, then Edit this search, then what was removed. */
+.editSearch {
+  display: grid;
+  gap: 6px;
+  margin: var(--space-md) 0 var(--space-task, 32px);
+  scroll-margin-top: calc(var(--header-h, 56px) + 12px);
+}
+.editActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) 16px;
+  margin-top: 6px;
 }
 
-/* Filters */
+/* Filters: the search box always shows; on a phone the chips sit behind "Filters (N)" with Clear beside it. */
 .filterBar {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 16px;
   align-items: center;
   padding: 4px 0 8px;
+}
+.filterPanel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.filtersToggle,
+.filtersClear {
+  display: none;
 }
 .filterGroup {
   display: flex;
@@ -631,7 +783,7 @@ a.stateAction:hover .stateLabel {
   max-width: 260px;
   min-height: 36px;
   padding: 4px 10px;
-  font-size: 16px;
+  font-size: var(--fs-body);
 }
 .processFilter {
   display: inline-flex;
@@ -647,7 +799,7 @@ a.stateAction:hover .stateLabel {
   border: 1px solid var(--border-control);
   border-radius: 999px;
   background: var(--surface);
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   cursor: pointer;
   list-style: none;
@@ -655,35 +807,15 @@ a.stateAction:hover .stateLabel {
 .processFilter > summary::-webkit-details-marker {
   display: none;
 }
-/* Match kinds explained once, beside the filter (open on wide screens, folded on phones). */
-.kindHelpBox {
-  margin: 0 0 12px;
-}
-.kindHelpBox > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 32px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-2);
-  cursor: pointer;
-  list-style: none;
-}
-.kindHelpBox > summary::-webkit-details-marker {
-  display: none;
-}
-.kindHelpBox[open] > summary .criteriaChevron {
-  transform: rotate(90deg);
-}
+/* Match types: three definitions (eligible, callable, match type) and one line per match kind. */
 .kindHelp {
   display: grid;
   gap: 2px;
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   line-height: 1.45;
   color: var(--text-2);
-  max-width: 100ch;
+  max-width: var(--measure);
 }
 .kindHelp > div {
   display: block;
@@ -701,7 +833,9 @@ a.stateAction:hover .stateLabel {
   margin: 0;
 }
 
-/* Results */
+/* Results: one shared grid. --cols holds the five tracks (checkbox · facility · why it fits · contact route ·
+   Evidence & details); the header and every row (eligible, held, source) use the same template, with no auto track,
+   so a header label and its column's cells share an x position. Narrow containers stack the cells. */
 .resultList {
   list-style: none;
   margin: 0;
@@ -713,12 +847,12 @@ a.stateAction:hover .stateLabel {
 .rowLine {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) auto;
-  gap: 4px 10px;
+  gap: var(--space-xs) 10px;
   align-items: start;
 }
 .resultsHead {
   padding: 6px 8px 6px 0;
-  font-size: 13px;
+  font-size: var(--fs-tag);
   font-weight: 600;
   color: var(--text-2);
   align-items: center;
@@ -726,31 +860,32 @@ a.stateAction:hover .stateLabel {
 .resultsHead .colLabel {
   display: none;
 }
+.resultsHead .colFacility {
+  display: block;
+}
 .resultRow {
   border-bottom: 1px solid var(--divider);
-  padding: 10px 8px 10px 0;
+  padding: var(--pad-row) 8px var(--pad-row) 0;
   scroll-margin-top: calc(var(--header-h, 56px) + 12px);
   scroll-margin-bottom: calc(var(--selbar-h, 0px) + 16px);
 }
 .resultRow:hover {
   background: var(--surface-2);
 }
-.resultRow[data-last="true"] {
-  box-shadow: inset 3px 0 0 var(--text);
-}
+/* One restrained highlight on a selected row: the checked box and a 3px accent rule (no fill). */
 .resultRow[data-selected="true"] {
-  background: var(--select-bg);
   box-shadow: inset 3px 0 0 var(--accent);
 }
-/* Phone / narrow: three short lines (facility · why · route), with Details closing the route line — the same order
-   as the DOM and the keyboard (checkbox → name → any source link → Details), and as the wide columns. */
+/* Phone / narrow: short lines (facility · why · route), with Evidence & details closing the route line — the same
+   order as the DOM and the keyboard (checkbox → name → any link → Evidence & details), and as the wide columns. */
 .rowLine > [data-field="facility"] {
   grid-column: 2 / -1;
   grid-row: 1;
 }
 .rowLine > .detailsBtn {
-  grid-column: 3;
-  grid-row: 3;
+  grid-column: 2 / -1;
+  grid-row: 4;
+  justify-self: start;
 }
 .rowLine > [data-field="why"],
 .rowLine > [data-field="review-reason"] {
@@ -758,12 +893,12 @@ a.stateAction:hover .stateLabel {
   grid-row: 2;
 }
 .rowLine > [data-field="route"] {
-  grid-column: 2;
+  grid-column: 2 / -1;
   grid-row: 3;
 }
 .rowLine > .checkCell {
   grid-column: 1;
-  grid-row: 1 / span 3;
+  grid-row: 1 / span 4;
 }
 .rowCell {
   min-width: 0;
@@ -772,8 +907,9 @@ a.stateAction:hover .stateLabel {
 @container results (min-width: 760px) {
   .resultsHead,
   .rowLine {
-    grid-template-columns: 40px minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, 1.15fr) auto;
-    gap: 4px 16px;
+    --cols: 40px minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, 1.15fr) 9.5rem;
+    grid-template-columns: var(--cols);
+    gap: var(--space-xs) 16px;
   }
   .resultsHead .colLabel {
     display: block;
@@ -786,6 +922,9 @@ a.stateAction:hover .stateLabel {
   .rowLine > .checkCell {
     grid-row: 1;
     grid-column: auto;
+  }
+  .rowLine > .detailsBtn {
+    justify-self: start;
   }
 }
 /* A <label>: the whole cell (not just the 18px box) toggles selection, so a near-miss tap never opens the facility.
@@ -808,7 +947,7 @@ a.stateAction:hover .stateLabel {
 }
 .facName {
   font-weight: 650;
-  font-size: 16px;
+  font-size: var(--fs-body);
   line-height: 1.35;
   color: var(--text);
   text-decoration: underline;
@@ -820,44 +959,51 @@ a.stateAction:hover .stateLabel {
   text-decoration-color: currentColor;
   text-decoration-thickness: 2px;
 }
+/* A source row's headline (street and city): plain text, never a plant link. */
+.sourceHeadline {
+  font-weight: 650;
+  font-size: var(--fs-body);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
 .facPlace {
-  font-size: 14px;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  margin-top: var(--space-xs);
+  overflow-wrap: anywhere;
+}
+.facNote {
+  font-size: var(--fs-meta);
   color: var(--text-2);
   margin-top: 2px;
 }
-.facNote {
-  font-size: 14px;
+/* The last facility opened from this list: a small text cue, not a colored bar. */
+.lastOpened {
+  font-size: var(--fs-tag);
+  font-weight: 600;
   color: var(--text-2);
   margin-top: 2px;
 }
 .why {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--fs-body);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .workflow {
   font-weight: 700;
 }
+.caveat {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-meta);
+}
 .whyMeta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
-  margin-top: 4px;
-}
-.kindTag,
-.scopeTag {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 0 7px;
-  border: 1px solid var(--border-control);
-  border-radius: 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-2);
-  background: var(--surface);
+  gap: 4px 8px;
+  margin-top: var(--space-xs);
 }
 .reviewTag {
   display: inline-flex;
@@ -866,65 +1012,76 @@ a.stateAction:hover .stateLabel {
   min-height: 22px;
   padding: 0 7px;
   border-radius: 4px;
-  font-size: 13px;
+  font-size: var(--fs-tag);
   font-weight: 650;
   color: var(--warn);
   background: var(--warn-bg);
   margin-bottom: 4px;
 }
-.routeMain {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-}
 .routeType {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--text-2);
 }
 .phone {
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
+/* "Company line · Ask for the production or packing manager", under the number. */
+.routeLine {
+  margin-top: 2px;
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.routeAge {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-meta);
+}
 .routeNote {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   margin-top: 2px;
   overflow-wrap: anywhere;
 }
 .askFor {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
-  margin-top: 4px;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 .askLabel {
   color: var(--text-2);
   font-weight: 600;
 }
-/* A held row's identity question ("Ask first: “Who operates the site at …?”"), right under its reason. */
+/* A held row's question ("Ask first: “Is this … at 221 7th St?”"), right under its missing fact. */
 .heldQuestion {
   margin: 4px 0 0;
-  font-size: 15px;
+  font-size: var(--fs-body);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .reasonList {
   margin: 0;
   padding-left: 18px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   line-height: 1.45;
 }
 .reasonList li + li {
   margin-top: 2px;
 }
 .detailsBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   align-self: start;
-  white-space: nowrap;
+  min-height: 32px;
+  text-align: left;
 }
 .detailsChevron {
+  flex: none;
   transition: transform 0.15s;
 }
 .detailsBtn[aria-expanded="true"] .detailsChevron {
@@ -952,39 +1109,24 @@ a.stateAction:hover .stateLabel {
   gap: 4px;
   align-content: start;
 }
-/* Spans both Details columns (the grouped evidence list needs the width). */
+/* Spans both detail columns (the source index needs the width). */
 .detailWide {
   grid-column: 1 / -1;
 }
 .matchEvidence {
   min-width: 0;
-}
-.matchEvidence > summary {
-  display: inline-flex;
-  align-items: center;
+  display: grid;
   gap: 4px;
-  min-height: 32px;
-  font-size: 14px;
-  font-weight: 650;
-  color: var(--text-2);
-  cursor: pointer;
-  list-style: none;
-}
-.matchEvidence > summary::-webkit-details-marker {
-  display: none;
-}
-.matchEvidence[open] > summary .criteriaChevron {
-  transform: rotate(90deg);
 }
 .detailLabel {
-  font-size: 13px;
+  font-size: var(--fs-tag);
   font-weight: 650;
   color: var(--text-2);
   margin: 0;
 }
 .detailValue,
 .detailText {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -993,7 +1135,7 @@ a.stateAction:hover .stateLabel {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 .detailMeta :global(.pill) {
   max-width: 100%;
@@ -1004,38 +1146,31 @@ a.stateAction:hover .stateLabel {
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 .happens {
   font-weight: 600;
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 .opening {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-say, 1.6);
   color: var(--text);
   overflow-wrap: anywhere;
-  max-width: 70ch;
+  max-width: var(--measure);
 }
-.qChips {
+/* Unconfirmed items in amber with their words (V10), never a color-only chip. */
+.unconfirmed {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  align-items: baseline;
+  gap: 4px 12px;
   margin-top: 4px;
-}
-.qChip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 0 7px;
-  border: 1px dashed var(--border-control);
-  border-radius: 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-2);
+  font-size: var(--fs-meta);
 }
 
-/* Needs review and removed groups */
+/* Needs review, blocked and removed groups */
 .group {
   margin-top: var(--space-task, 32px);
   scroll-margin-top: calc(var(--header-h, 56px) + 12px);
@@ -1044,8 +1179,9 @@ a.stateAction:hover .stateLabel {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 20px;
+  font-size: var(--fs-section);
   font-weight: 650;
+  scroll-margin-top: calc(var(--header-h, 56px) + 12px);
 }
 .groupTitle svg {
   color: var(--warn);
@@ -1053,9 +1189,24 @@ a.stateAction:hover .stateLabel {
 }
 .groupNote {
   margin: 4px 0 10px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
-  max-width: 70ch;
+  max-width: var(--measure);
+}
+/* Review-only runs: one line under the heading, the held list right after. */
+.reviewOnlyLine {
+  margin: 4px 0 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+.subGroup {
+  margin-top: 20px;
+}
+.subGroupTitle {
+  font-size: 1.125rem;
+  font-weight: 650;
+  margin: 0;
+  scroll-margin-top: calc(var(--header-h, 56px) + 12px);
 }
 .reviewRow {
   background: var(--surface);
@@ -1069,15 +1220,29 @@ a.stateAction:hover .stateLabel {
 .removed > summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-height: 44px;
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 600;
   cursor: pointer;
   list-style: none;
 }
 .removed > summary::-webkit-details-marker {
   display: none;
+}
+.removed > summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--text-2);
+  border-bottom: 2px solid var(--text-2);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+  flex: none;
+  margin: 0 4px 0 2px;
+}
+.removed[open] > summary::before {
+  transform: rotate(45deg);
 }
 .removedList {
   list-style: none;
@@ -1089,20 +1254,21 @@ a.stateAction:hover .stateLabel {
   border-top: 1px solid var(--divider);
 }
 .removedRow .why {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   margin-top: 2px;
 }
 
-/* Sticky selection bar: after the lists in DOM (Tab flows rows → bar). Its height is published as --selbar-h and
-   as the page's scroll padding, so it never hides the last row or the focused control. */
+/* Sticky selection bar: after the lists in DOM (Tab flows rows → bar). One compact line — "{n} selected" (its panel
+   opens above it), the hidden count with Show them, Add to campaign. Its height is published as --selbar-h and as the
+   page's scroll padding, so it never hides the last row or the focused control. */
 .selectionBar {
   position: sticky;
   bottom: 0;
   z-index: 20;
   display: grid;
   gap: 6px;
-  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
   margin-top: 24px;
   background: var(--surface);
   border: 1px solid var(--border-control);
@@ -1113,10 +1279,14 @@ a.stateAction:hover .stateLabel {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 4px 8px;
+  min-height: 40px;
+}
+.selectionToggle {
+  font-weight: 650;
 }
 .hiddenNote {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--warn);
 }
@@ -1127,11 +1297,15 @@ a.stateAction:hover .stateLabel {
   gap: 6px 8px;
   margin-left: auto;
 }
-.willAdd {
-  margin: 0;
-  font-size: 14px;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
+.selectionPanel {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--divider);
+}
+.selectionPanel[hidden] {
+  display: none;
 }
 .selectionList {
   list-style: none;
@@ -1139,7 +1313,8 @@ a.stateAction:hover .stateLabel {
   padding: 0;
   max-height: 40vh;
   overflow: auto;
-  font-size: 14px;
+  width: 100%;
+  font-size: var(--fs-meta);
 }
 .selectionList li {
   display: flex;
@@ -1155,6 +1330,22 @@ a.stateAction:hover .stateLabel {
     max-width: none;
     flex: 1 1 100%;
   }
+  .filtersToggle,
+  .filtersClear {
+    display: inline-flex;
+    min-height: 44px;
+  }
+  .filterPanel {
+    display: none;
+    flex: 1 1 100%;
+  }
+  .filterPanel[data-open="true"] {
+    display: flex;
+  }
+  .helpToggle,
+  .detailsBtn {
+    min-height: 44px;
+  }
   .checkCell {
     min-height: 44px;
     min-width: 40px;
@@ -1165,10 +1356,7 @@ a.stateAction:hover .stateLabel {
   .rowDetails {
     margin-left: 0;
   }
-  .barActions {
-    margin-left: 0;
-  }
   .group {
-    margin-top: 24px;
+    margin-top: var(--space-task, 28px);
   }
 }

@@ -1,22 +1,35 @@
 /**
- * Company Brief render (static markup of BriefBody): the call-prep panel comes first in the DOM (= reading and
- * keyboard order) with the site and territory, one sourced fact with dated source, the key unknown, the best route
- * with its type and origin, and one opener; an unresolved site gets the site-verification question instead of a
- * packaging question; everything else sits in closed disclosures; dates carry year and kind; weak evidence and
- * malformed names are labeled; no numeric lead score appears.
+ * Company Brief render (static markup of BriefBody), pilot pass (docs/pilot/IMPLEMENTATION_PLAN.md decision 5,
+ * UB1–UB6):
+ * - Reference brief (outside the territory): the identity line under the title, then Local matches (one filled button,
+ *   from the derived searches' counts; zero eligible → review the held list or Edit this search), then "Contact the
+ *   reference company" holding the reference site's call prep (site, sourced fact, key unknown, best route, one
+ *   opener), Add to campaign secondary; an unresolved site gets the site-verification question.
+ * - Local target (inside the territory): call prep first through the shared CallPrepBlock (fact → number → routing
+ *   instruction → opener callout → Confirm on the call → Site line), Add to campaign primary.
+ * - Claims carry a short "Publisher · year" attribution that links to the exact excerpt; the evidence is a source
+ *   index (one closed row per document). Dates carry year and kind; weak evidence and malformed names are labeled; no
+ *   numeric lead score appears.
  */
 import { describe, expect, it } from "vitest";
 import type { BriefView, FacilityDetail } from "@/lib/api-types";
 import { tsxRenderer } from "./workflow-render-tsx";
 import {
+  FIT_TEXT,
+  GUARDED_QUESTION,
   KEY_UNKNOWN,
   NOW,
+  OPENER,
   OPERATOR,
+  PRESUPPOSING_QUESTION,
+  ROUTING,
   SITE_QUESTION,
   SWITCHBOARD,
   VERIFY_QUESTION,
+  callPrepView,
   contact,
   facilityDetail,
+  localTargetBrief,
   referenceBrief,
   route,
   unresolvedBrief,
@@ -56,12 +69,32 @@ function row(html: string, name: string): string {
   return html.slice(start, start + 10 + (next < 0 ? rest.length : next));
 }
 
+/** Markup of a page section by its id, up to its closing </section>. */
+function section(html: string, id: string): string {
+  const start = html.indexOf(`id="${id}"`);
+  expect(start, `section ${id}`).toBeGreaterThan(-1);
+  const open = html.lastIndexOf("<section", start);
+  return html.slice(open, html.indexOf("</section>", start));
+}
+
+/** Every <a> with its attributes and text, in document order. */
+function anchors(html: string): { attrs: string; text: string; href: string | null; cls: string | null }[] {
+  return [...html.matchAll(/<a ([^>]*)>(.*?)<\/a>/gs)].map((m) => ({
+    attrs: m[1],
+    text: text(m[2]),
+    href: /href="([^"]*)"/.exec(m[1])?.[1] ?? null,
+    cls: /class="([^"]*)"/.exec(m[1])?.[1] ?? null,
+  }));
+}
+
 /** Class attribute of the Add to campaign trigger button. */
 function addButtonClass(html: string): string {
   const m = /<button[^>]*class="([^"]*)"[^>]*>(?:(?!<\/button>).)*Add to campaign/s.exec(html);
   expect(m, "Add to campaign button").not.toBeNull();
   return m![1];
 }
+
+const primaries = (html: string) => (html.match(/class="btn btn-primary/g) ?? []).length;
 
 /** The site's facility record as the brief loads it: direct line for a named person, contacts with name status. */
 function siteDetail(): FacilityDetail {
@@ -92,43 +125,65 @@ function shipDetail(): FacilityDetail {
   return { ...d, contacts: [], routes: [route("rt_corp", { routeType: "corporate_office", basis: "published", phone: { id: "ph_corp", e164: "+15165550181", display: "(516) 555-0181", extension: null, kind: "corporate", status: "active", sourceDate: "2026-11-18" } })] };
 }
 
-describe("Brief: call prep comes first", () => {
+describe("Brief (reference): identity line, Local matches first, then Contact the reference company", () => {
   const html = render(referenceBrief(), siteDetail());
 
-  it("puts the call-prep panel before every disclosure, and its rows in reading order", () => {
-    const prep = html.indexOf('id="call-prep"');
-    expect(prep).toBeGreaterThan(-1);
-    expect(prep).toBeLessThan(html.indexOf("<details"));
-    expect(html.indexOf("<h1")).toBeLessThan(prep);
+  it("states the site, city and territory status right under the title (no 'your')", () => {
+    const head = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+    expect(head).toMatch(/<\/h1><p [^>]*data-field="identity-line"[^>]*>Reference site · Reno plant, Reno, NV · Outside territory<\/p>/);
+    expect(text(html)).not.toMatch(/your territory/i);
+  });
+
+  it("orders the page: header → Local matches → Contact the reference company (with call prep) → disclosures", () => {
+    const at = ['data-field="identity-line"', 'id="local-matches"', 'id="reference-contact"', 'id="call-prep"', "<details"].map((s) => html.indexOf(s));
+    expect(at.every((i) => i > -1)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
     const order = ["site", "fact", "unknown", "route", "say"].map((n) => html.indexOf(`data-prep="${n}"`));
-    expect(order.every((i) => i > prep)).toBe(true);
+    expect(order.every((i) => i > html.indexOf('id="reference-contact"'))).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // The opener row is the shortcut target; the header carries a labeled jump link and the reading guide.
     expect(html).toMatch(/id="say-this"/);
-    expect(html).toMatch(/<a href="#prep-route"[^>]*>.*Jump to route and opener<\/a>/s);
+  });
+
+  it("the header links to Contact the reference company (not the jump to route) and keeps How to read this brief with ?from", () => {
+    const head = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+    expect(head).toContain('<a href="#reference-contact">Contact the reference company</a>');
+    expect(head).not.toContain("Jump to");
     expect(html).toContain('href="/workflow?from=%2Fresearch%2Fbriefs%2Fbrf_ref#read-a-brief"');
     expect(text(html)).toContain("How to read this brief");
   });
 
-  it("site row: the site record link, the address with a dated source, territory and the reference role", () => {
+  it("Contact the reference company: a labeled secondary section with the intro from data", () => {
+    const ref = section(html, "reference-contact");
+    expect(ref).toContain('data-field="reference-contact"');
+    expect(text(ref)).toMatch(/^.*Contact the reference company Reno plant is outside the territory\. Use this to learn from the reference company, not as a local prospect\./);
+    expect(addButtonClass(ref)).not.toContain("btn-primary");
+  });
+
+  it("site row: the site record link and the address with its short attribution; territory is in the identity line, not repeated", () => {
     const site = row(html, "site");
     expect(site).toContain('href="/facilities/fac_ref?from=brief:brf_ref"');
     expect(text(site)).toContain("Ridge Crackers (Fixture) — Reno plant");
-    expect(text(site)).toContain("9480 N Virginia St., Reno, NV 89506 filing.fixture.example · Dated Aug 7, 2025 · Retrieved Nov 18, 2026");
-    expect(text(site)).toContain("Outside territory");
-    expect(text(site)).toContain("Reference company");
+    expect(text(site)).toContain("9480 N Virginia St., Reno, NV 89506 filing.fixture.example · 2025");
+    const attr = anchors(site).find((a) => a.attrs.includes('data-field="claim-attribution"'))!;
+    expect(attr.href).toBe("#ex-e_addr");
+    expect(attr.attrs).toContain('id="claim-1"');
+    // The date kinds are in the title and the accessible name, not in the visible attribution.
+    expect(attr.attrs).toContain('title="State expansion filing (Fixture) · Published Aug 7, 2025 · Retrieved Nov 18, 2026"');
+    expect(attr.attrs).toMatch(/aria-label="filing\.fixture\.example · 2025: show the excerpt \(/);
+    expect(text(site)).not.toContain("Outside territory");
+    expect(text(site)).not.toContain("Reference company");
     expect(text(site)).not.toContain("Site unverified");
-    // The fact row already names the type ("Production plant — crackers"), so the site row does not repeat it.
     expect(text(site)).not.toContain("Production plant");
   });
 
-  it("fact row: one sourced fact with its scope and the source's date kind", () => {
-    const fact = text(row(html, "fact"));
-    expect(fact).toContain("Production plant — crackers");
-    expect(fact).toContain("This site");
-    // A facility-type claim from a source over 12 months old reads "Documented in <year>", never as current.
-    expect(fact).toContain("filing.fixture.example · Documented in 2025 · Retrieved Nov 18, 2026");
-    expect(row(html, "fact").match(/target="_blank"/g)).toHaveLength(1);
+  it("fact row: one sourced fact with its scope and a short attribution (document year) to its excerpt", () => {
+    const fact = row(html, "fact");
+    expect(text(fact)).toContain("Production plant — crackers");
+    expect(text(fact)).toContain("This site");
+    expect(text(fact)).toContain("filing.fixture.example · 2025");
+    const attr = anchors(fact).find((a) => a.attrs.includes('data-field="claim-attribution"'))!;
+    expect(attr.href).toBe("#ex-e_site");
+    expect(fact).not.toMatch(/target="_blank"/);
   });
 
   it("unknown row: the key unknown, labeled Confirm on the call", () => {
@@ -144,8 +199,6 @@ describe("Brief: call prep comes first", () => {
     expect(r).toContain("Published");
     expect(r).toContain("Dana Rivers · Director, Engineering");
     expect(r).toContain("filing.fixture.example · Dated Aug 7, 2025 · Retrieved Nov 18, 2026");
-    // A direct line with no documented zone may ring away from the plant: the plant's clock is labeled "Site
-    // time" and kept apart from the person (spec §2: best route; the audit's Eastern-time line read as Pacific).
     expect(r).toMatch(/Site time \d{1,2}:\d{2} [AP]M PT/);
     expect(r).not.toMatch(/Engineering Local time/);
     expect(row(html, "route")).toMatch(/data-field="site-time"/);
@@ -164,19 +217,95 @@ describe("Brief: call prep comes first", () => {
     const scripts = text(html.slice(html.indexOf('aria-labelledby="sec-say"'), html.indexOf('<summary id="sec-who"')));
     expect(scripts).toContain(`Switchboard ${SWITCHBOARD}`);
     expect(scripts).not.toContain("Operator");
-    // The question is inside the operator opener shown in call prep, so no separate Ask line repeats it.
     expect(text(html).split(SITE_QUESTION)).toHaveLength(2);
   });
 
-  it("primary action for an outside-territory reference with results: View East Bay matches; Add to campaign stays available", () => {
-    expect(html).toMatch(/<a class="btn btn-primary" data-action="view-matches" href="\/research\/searches\/ss_snack">View East Bay matches<\/a>|<a [^>]*href="\/research\/searches\/ss_snack"[^>]*class="btn btn-primary"[^>]*>View East Bay matches<\/a>/);
-    const prep = html.slice(html.indexOf('id="call-prep"'), html.indexOf("<details"));
-    expect(addButtonClass(prep)).not.toContain("btn-primary");
-    expect((prep.match(/btn-primary/g) ?? []).length).toBe(1);
+  it("Local matches leads with one filled button, to the derived search; Add to campaign stays secondary", () => {
+    const local = section(html, "local-matches");
+    expect(text(local)).toMatch(/^Local matches East Bay snack & bakery plants View 7 matches/);
+    const primary = anchors(html).filter((a) => a.cls === "btn btn-primary");
+    expect(primary).toHaveLength(1);
+    expect(primary[0].attrs).toContain('data-action="view-matches"');
+    expect(primary[0].href).toBe("/research/searches/ss_snack");
+    expect(primary[0].attrs).toContain('aria-label="View 7 matches in East Bay snack &amp; bakery plants"');
+    expect(primaries(html)).toBe(1);
+    // No territory literal anywhere in the component's own words: the heading has no name when the search has none.
+    expect(text(local)).not.toMatch(/Local matches ·/);
   });
 });
 
-describe("Brief: an unresolved site gets the verification question", () => {
+describe("Brief (reference): Local matches from the derived searches' counts (decision 2)", () => {
+  const local = (d: BriefView["derivedSearches"][number] | BriefView["derivedSearches"]) =>
+    render(referenceBrief({ derivedSearches: Array.isArray(d) ? d : [d] }), siteDetail());
+
+  it("eligible > 0: View N eligible · <territory> to the matches, M need review to the held list, and what connects them", () => {
+    const html = local({ id: "ss_snack", name: "Harbor snack plants (Fixture)", resultCount: 5, status: "succeeded", eligibleCount: 2, reviewCount: 2, removedCount: 1, territoryName: "Harbor district (Fixture)", connects: "snacks & bakery · baking, mixing" });
+    const sec = section(html, "local-matches");
+    expect(sec).toContain(">Local matches · Harbor district (Fixture)</h2>");
+    const a = anchors(sec);
+    expect(a[0]).toMatchObject({ cls: "btn btn-primary", href: "/research/searches/ss_snack", text: "View 2 eligible · Harbor district (Fixture)" });
+    expect(a[0].attrs).toContain('aria-label="View 2 eligible · Harbor district (Fixture) in Harbor snack plants (Fixture)"');
+    expect(a[1]).toMatchObject({ href: "/research/searches/ss_snack#needs-review", text: "2 need review" });
+    expect(text(sec)).toContain("Matched on what the Reno plant makes and does: snacks & bakery · baking, mixing");
+    expect(text(sec)).not.toContain("5 matches");
+  });
+
+  it("held only: Review N held leads to the held list, with None eligible yet", () => {
+    const html = local({ id: "ss_pro", name: "Protein plants (Fixture)", resultCount: 8, status: "succeeded", eligibleCount: 0, reviewCount: 3 });
+    const a = anchors(section(html, "local-matches"));
+    expect(a[0]).toMatchObject({ cls: "btn btn-primary", href: "/research/searches/ss_pro#needs-review", text: "Review 3 held" });
+    expect(text(section(html, "local-matches"))).toContain("None eligible yet");
+    expect(primaries(html)).toBe(1);
+  });
+
+  it("zero eligible after review: No eligible plants · K removed, Edit this search (primary) and See what was removed", () => {
+    const html = local({ id: "ss_ful", name: "Fulfillment (Fixture)", resultCount: 2, status: "succeeded", eligibleCount: 0, reviewCount: 0, removedCount: 2 });
+    const sec = section(html, "local-matches");
+    expect(text(sec)).toContain("No eligible plants · 2 removed by validation");
+    const a = anchors(sec);
+    expect(a[0]).toMatchObject({ cls: "btn btn-primary", href: "/research?edit=ss_ful#find-similar", text: "Edit this search" });
+    expect(a[0].attrs).toContain('data-field="edit-search"');
+    expect(a[1]).toMatchObject({ href: "/research/searches/ss_ful#removed-by-validation", text: "See what was removed" });
+    expect(text(html)).not.toContain("2 matches");
+    // A run that found nothing at all is a zero result too.
+    const none = local({ id: "ss_snack", name: "Snack plants (Fixture)", resultCount: 0, status: "succeeded" });
+    expect(anchors(section(none, "local-matches"))[0]).toMatchObject({ cls: "btn btn-primary", text: "Edit this search" });
+    expect(text(section(none, "local-matches"))).not.toContain("See what was removed");
+  });
+
+  it("running or failed: the status in words and a plain Open search link; no filled button from the search", () => {
+    for (const status of ["pending", "failed"]) {
+      const html = local({ id: "ss_snack", name: "Snack plants (Fixture)", resultCount: 0, status });
+      const sec = section(html, "local-matches");
+      expect(text(sec)).toContain(status === "failed" ? "Search failed" : "Search running");
+      expect(anchors(sec)[0]).toMatchObject({ href: "/research/searches/ss_snack", text: "Open search", cls: expect.not.stringContaining("btn") });
+      expect(primaries(html)).toBe(0);
+      expect(text(sec)).not.toMatch(/\b0 match/);
+    }
+  });
+
+  it("several searches: the one with eligible plants leads with the filled button, the others are plain", () => {
+    const html = local([
+      { id: "ss_empty", name: "Empty (Fixture)", resultCount: 0, status: "succeeded", eligibleCount: 0, reviewCount: 0 },
+      { id: "ss_full", name: "Full (Fixture)", resultCount: 4, status: "succeeded", eligibleCount: 3, reviewCount: 0 },
+    ]);
+    const a = anchors(section(html, "local-matches"));
+    expect(a[0]).toMatchObject({ cls: "btn btn-primary", href: "/research/searches/ss_full", text: "View 3 eligible" });
+    expect(a.find((x) => x.text === "Edit this search")?.cls).toBe("btn");
+    expect(primaries(html)).toBe(1);
+  });
+
+  it("no derived search: Find similar plants with this brief as the reference", () => {
+    const html = render(referenceBrief({ derivedSearches: [], territoryStatus: "outside" }), siteDetail());
+    const a = anchors(section(html, "local-matches"));
+    expect(a[0]).toMatchObject({ cls: "btn btn-primary", href: "/research?reference=brf_ref#find-similar", text: "Find similar plants" });
+    // A brief that seeds no search is outside the territory, not a reference.
+    expect(html).toMatch(/data-field="identity-line"[^>]*>Reno plant, Reno, NV · Outside territory</);
+    expect(addButtonClass(html)).not.toContain("btn-primary");
+  });
+});
+
+describe("Brief (reference): an unresolved site gets the verification question", () => {
   const html = render(unresolvedBrief(), null);
 
   it("labels the opener Verify first and shows the site question, never a packaging opener, in call prep", () => {
@@ -184,15 +313,16 @@ describe("Brief: an unresolved site gets the verification question", () => {
     expect(say).toContain("Verify first");
     expect(say).toContain(VERIFY_QUESTION);
     expect(say).not.toMatch(/oversees pack/);
-    const prep = html.slice(html.indexOf('id="call-prep"'), html.indexOf("<details"));
+    const prep = section(html, "reference-contact");
     expect(text(prep)).not.toMatch(/Who oversees packaging/);
   });
 
-  it("says the site is unverified and that the street address is unknown", () => {
-    const site = text(row(html, "site"));
-    expect(site).toContain("Site unverified");
-    expect(site).toContain("Street address not found ? (unverified)");
-    expect(site).toContain("Unconfirmed site");
+  it("says the site is unverified (in words, amber) and that the street address is unknown", () => {
+    const site = row(html, "site");
+    expect(text(site)).toContain("Site unverified");
+    expect(site).toMatch(/class="uncertain"[^>]*>.*Site unverified/s);
+    expect(text(site)).toContain("Street address not found ? (unverified)");
+    expect(text(site)).toContain("Unconfirmed site");
   });
 
   it("shows the sourced fact with its scope (company-wide), not the unverified site line", () => {
@@ -214,14 +344,15 @@ describe("Brief: an unresolved site gets the verification question", () => {
     expect(text(scripts)).toContain("Who oversees packaging at the Newark site?");
   });
 
-  it("outside the territory with local matches: View East Bay matches leads, Verify the site is offered next, Add to campaign stays", () => {
+  it("local matches lead; Verify the site is offered next as a plain button; Add to campaign stays secondary", () => {
     const withRecord = render(unresolvedBrief(), shipDetail());
-    const prep = withRecord.slice(withRecord.indexOf('id="call-prep"'), withRecord.indexOf("<details"));
-    const actions = [...prep.matchAll(/<a [^>]*class="([^"]*)"[^>]*data-action="([^"]+)"|<a [^>]*data-action="([^"]+)"[^>]*class="([^"]*)"/g)].map((m) => `${m[2] ?? m[3]}:${m[1] ?? m[4]}`);
+    const actions = anchors(withRecord)
+      .filter((a) => /data-action="(view-matches|verify-site)"/.test(a.attrs))
+      .map((a) => `${/data-action="([^"]+)"/.exec(a.attrs)![1]}:${a.cls}`);
     expect(actions).toEqual(["view-matches:btn btn-primary", "verify-site:btn"]);
-    expect(prep).toMatch(/data-action="verify-site"[^>]*href="\/facilities\/fac_ship\?from=brief:brf_ship"|href="\/facilities\/fac_ship\?from=brief:brf_ship"[^>]*data-action="verify-site"/);
-    expect(addButtonClass(prep)).not.toContain("btn-primary");
-    expect((prep.match(/btn-primary/g) ?? []).length).toBe(1);
+    expect(withRecord).toMatch(/data-action="verify-site"[^>]*href="\/facilities\/fac_ship\?from=brief:brf_ship"|href="\/facilities\/fac_ship\?from=brief:brf_ship"[^>]*data-action="verify-site"/);
+    expect(addButtonClass(section(withRecord, "reference-contact"))).not.toContain("btn-primary");
+    expect(primaries(withRecord)).toBe(1);
   });
 
   it("a linked record says Same site as another record, not Needs review, and keeps the site verified", () => {
@@ -256,7 +387,7 @@ describe("Brief: an unresolved site gets the verification question", () => {
   });
 });
 
-describe("Brief: disclosures and evidence", () => {
+describe("Brief: disclosures and the evidence source index", () => {
   const html = render(referenceBrief(), siteDetail());
 
   it("folds scripts, contacts, ownership, work steps, Formic, similar facilities, evidence into closed disclosures, in that order", () => {
@@ -269,28 +400,60 @@ describe("Brief: disclosures and evidence", () => {
     expect(text(html)).toContain("Evidence (3 sources)");
   });
 
-  it("groups a repeated excerpt once and keeps every original row one click away", () => {
+  it("one closed row per document: title · publisher · document date · n excerpts · provenance · Supports", () => {
+    const evidence = html.slice(html.indexOf('aria-labelledby="sec-evidence"'));
+    const rows = [...evidence.matchAll(/<details id="(src-[0-9a-f]{8})"[^>]*data-field="source-row"[^>]*><summary[^>]*>(.*?)<\/summary>/gs)].map((m) => ({ id: m[1], summary: text(m[2]) }));
+    expect(rows.map((r) => r.summary)).toEqual([
+      // Cited on the front page (site line, address): first.
+      "State expansion filing (Fixture) · filing.fixture.example · Dated Aug 7, 2025 · 3 excerpts · Saved public record · Supports: Facility type, Address, Relationship",
+      // The about page read twice (two runs): one excerpt, both provenances.
+      "Page about · about.fixture.example · Page date unknown · 1 excerpt · Saved public record, Live research · Supports: Product",
+      // Weak evidence sorts after accepted and unvalidated rows; a Markdown menu link never shows raw in a summary.
+      "Page e_weak · e_weak.fixture.example · Page date unknown · 1 excerpt · Saved public record · Supports: Pack format",
+    ]);
+    for (const r of rows) {
+      expect(r.summary).not.toMatch(/\]\(|meta-og/);
+      expect(r.id).toMatch(/^src-[0-9a-f]{8}$/);
+    }
+  });
+
+  it("inside a source: what each excerpt supports, the quotation, then caveats in words; document date apart from retrieval; the original URL", () => {
     const evidence = html.slice(html.indexOf('aria-labelledby="sec-evidence"'));
     const grouped = evidence.slice(0, evidence.indexOf("Every evidence row"));
-    // Visible text only (tooltips repeat the quote by design).
+    // The repeated excerpt once, with both saved rows; the original rows stay one click away.
     expect(text(grouped).match(/We bake crackers in Reno\./g)).toHaveLength(1);
     expect(text(grouped)).toContain("2 saved rows");
-    // Grouped by source: the filing appears once as a heading over its three excerpts (site type, address, operator).
-    const heads = [...grouped.matchAll(/<h3 [^>]*>(.*?)<\/h3>/gs)].map((m) => text(m[1]).replace(" (opens in new tab)", ""));
-    expect(heads).toHaveLength(3);
-    expect(heads[0]).toBe("State expansion filing (Fixture) · filing.fixture.example · Documented in 2025 · Retrieved Nov 18, 2026 · 3 excerpts");
-    // The newest retrieval of a re-read page dates its group.
-    expect(heads).toContain("Page about · about.fixture.example · Page date unknown · Retrieved Nov 19, 2026");
     expect(text(evidence)).toContain("Every evidence row (6)");
     expect(evidence.slice(evidence.indexOf("Every evidence row")).match(/<blockquote[^>]*>We bake {1,2}crackers in Reno\.<\/blockquote>/g)).toHaveLength(2);
+    // Excerpt anchors focus the exact excerpt.
+    expect(grouped).toMatch(/<div id="ex-e_addr" data-field="excerpt" tabindex="-1"/);
+    expect(text(grouped)).toMatch(/Supports Street address Published 9480 N Virginia St\. This site/);
+    expect(text(grouped)).toContain("Document date: Aug 7, 2025 · Retrieved: Nov 18, 2026 (saved public record)");
+    expect(text(grouped)).toContain("Document date: Page date unknown · Retrieved: Nov 18, 2026 (saved public record); re-read Nov 19, 2026 (live research)");
+    expect(grouped).toMatch(/Original: <a href="https:\/\/filing\.fixture\.example\/board-packet\.pdf" target="_blank" rel="noopener noreferrer nofollow"/);
+  });
+
+  it("a scraped menu link reads as a description with the exact source text on demand; weak evidence says why, in words", () => {
+    const evidence = text(html.slice(html.indexOf('aria-labelledby="sec-evidence"')));
+    expect(evidence).toMatch(/Pack format: bags .*Weak evidence/);
+    expect(evidence).toContain("Menu link on the page: “Snack Packs” (ridge.fixture.example/snacks) Shown without formatting Exact source text - [Snack Packs](https://ridge.fixture.example/snacks)");
+    expect(evidence).toContain("Company-wide Weak evidence: Own-site menu link");
   });
 
   it("labels weak evidence in words and never presents it as a fact", () => {
     const work = text(html.slice(html.indexOf('aria-labelledby="sec-discuss"'), html.indexOf('<summary id="sec-formic"')));
     expect(work).toContain("Bags? — stated company-wide; not confirmed at this site");
     expect(work).toContain("Weak evidence");
-    const evidence = text(html.slice(html.indexOf('aria-labelledby="sec-evidence"')));
-    expect(evidence).toMatch(/Pack format: bags .*Weak evidence/);
+  });
+
+  it("research notes (stored questions) are listed apart, never as an excerpt of a source", () => {
+    const b = referenceBrief();
+    const out = render({ ...b, evidence: [...b.evidence, { ...b.evidence[0], id: "e_note", field: "question", claim: "Research question", quote: "Who owns case packing at Reno?", source: null }] }, siteDetail());
+    const evidence = out.slice(out.indexOf('aria-labelledby="sec-evidence"'));
+    const grouped = evidence.slice(0, evidence.indexOf('data-field="research-notes"'));
+    expect(grouped).not.toContain("Who owns case packing at Reno?");
+    expect(text(evidence)).toContain("Research notes (not quoted from a source) Who owns case packing at Reno?");
+    expect(text(out)).toContain("Evidence (3 sources)");
   });
 
   it("other contacts: a malformed name is labeled with its suggestion; a contact that is not a person is left out", () => {
@@ -302,26 +465,28 @@ describe("Brief: disclosures and evidence", () => {
     expect(who).toContain("Dana Rivers — Director, Engineering");
   });
 
-  it("keeps distinct brand / operator identities and claim-to-source links in Ownership", () => {
+  it("keeps distinct brand / operator identities and claim-to-excerpt attributions in Ownership", () => {
     const own = html.slice(html.indexOf('aria-labelledby="sec-companies"'), html.indexOf('<summary id="sec-discuss"'));
     expect(text(own)).toContain("Brand Ridge Crackers (Fixture) Operator Ridge Baking (Fixture) Parent ? unknown");
-    expect(own).toContain('href="https://filing.fixture.example/board-packet.pdf"');
+    expect(own).toMatch(/<a id="claim-10" href="#ex-e_rel"[^>]*data-field="claim-attribution"/);
+    expect(text(own)).toContain("Ridge Baking operates the plant for the brand. Published filing.fixture.example · 2025");
   });
 
   it("unverified tags keep a visible ? announced as (unverified)", () => {
     expect(html).toContain('case packing<span aria-hidden="true">?</span><span class="sr-only"> (unverified)</span>');
   });
 
-  it("similar facilities list the derived search with its count and peers with their match type in words", () => {
+  it("similar facilities keep the peers with their match type in words; the derived search leads the page instead", () => {
     const sim = text(html.slice(html.indexOf('aria-labelledby="sec-matches"'), html.indexOf('<summary id="sec-evidence"')));
-    expect(sim).toContain("East Bay snack & bakery plants 7 matches");
     expect(sim).toContain("Harbor Bakery (Fixture) — Alameda site — Same product family Company peer");
+    expect(sim).not.toContain("East Bay snack & bakery plants");
+    expect(sim).not.toContain("Saved searches from this brief");
   });
 
-  it("dates always carry their year (header and every source chip)", () => {
+  it("dates always carry their year (header and every source link)", () => {
     expect(text(html)).toContain("Researched Nov 19, 2026");
     const chips = [...html.matchAll(/target="_blank"[^>]*>((?:(?!<\/a>).)*)<\/a>/gs)].map((m) => text(m[1]));
-    expect(chips.length).toBeGreaterThan(3);
+    expect(chips.length).toBeGreaterThan(1);
     for (const c of chips) if (/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d/.test(c)) expect(c).toMatch(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4}\b/);
   });
 
@@ -333,63 +498,104 @@ describe("Brief: disclosures and evidence", () => {
   });
 });
 
+describe("Brief (local target): call prep first through the shared CallPrepBlock", () => {
+  const html = render(localTargetBrief(), facilityDetail());
+
+  it("identity line in territory; the header jump goes to the number and opener; no Local matches or reference section", () => {
+    expect(html).toMatch(/data-field="identity-line"[^>]*>Alameda, CA · In territory · Alameda Point</);
+    const head = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+    expect(head).toMatch(/<a href="#prep-number"[^>]*>Jump to number and opener<\/a>/);
+    expect(html).not.toContain('id="local-matches"');
+    expect(html).not.toContain('id="reference-contact"');
+    expect(html.indexOf('id="call-prep"')).toBeLessThan(html.indexOf("<details"));
+  });
+
+  it("orders fact → number → routing instruction → opener → Confirm on the call → Site line", () => {
+    const order = ['data-prep="fact"', 'data-prep="number"', 'data-prep="route-line"', 'data-prep="say"', 'data-prep="question"', 'data-prep="unknown"', 'data-prep="site"'].map((s) => html.indexOf(s));
+    expect(order.every((i) => i > html.indexOf('id="call-prep"'))).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(html).toContain('data-field="call-prep"');
+  });
+
+  it("renders the server's strings verbatim: number, route type, site clock, routing instruction, opener, the guarded question and its caveat", () => {
+    const prep = section(html, "call-prep");
+    const t = text(prep);
+    expect(t).toMatch(/\(510\) 555-0142 Company line Site time \d{1,2}:\d{2} [AP]M PT/);
+    expect(t).toContain(ROUTING);
+    expect(t).toContain(`Say this ${OPENER} Once routed, ask: ${GUARDED_QUESTION} Packing method unconfirmed`);
+    // The route type is not repeated as a caveat; the historical caveat is.
+    expect(t).toContain("Historical evidence (2022)");
+    expect(t.split("Company line").length).toBe(3); // the type label and the routing instruction
+    expect(prep).toMatch(/class="say [^"]*" data-prep="say"/);
+  });
+
+  it("previously saved scripts that presuppose an unconfirmed step appear in no script; only the guarded question does (B27)", () => {
+    // Everything but the evidence: the stored question is a research note there, labeled as one (decision 7).
+    const page = text(html.slice(0, html.indexOf('<summary id="sec-evidence"')));
+    expect(page).not.toMatch(/bagg/i);
+    expect(page).not.toContain(PRESUPPOSING_QUESTION);
+    expect(page.split(GUARDED_QUESTION)).toHaveLength(2);
+    const evidence = html.slice(html.indexOf('aria-labelledby="sec-evidence"'));
+    const notes = evidence.slice(evidence.indexOf('data-field="research-notes"'), evidence.indexOf("Every evidence row"));
+    expect(text(notes)).toContain(`Research notes (not quoted from a source) ${PRESUPPOSING_QUESTION}`);
+    expect(text(evidence.slice(0, evidence.indexOf('data-field="research-notes"')))).not.toMatch(/bagg/i);
+    // The follow-ups and voicemail come from the call prep, in its own Scripts disclosure.
+    expect(text(html)).toContain("Scripts Follow-ups Is any of that step done by hand today?");
+    expect(html).not.toContain('<summary id="sec-say"');
+  });
+
+  it("Add to campaign is the one filled button; the fact carries its attribution", () => {
+    expect(addButtonClass(section(html, "call-prep"))).toContain("btn-primary");
+    expect(primaries(html)).toBe(1);
+    expect(text(row(html, "fact"))).toContain("Production bakery — bread");
+    expect(anchors(row(html, "fact")).find((a) => a.attrs.includes("claim-attribution"))?.text).toBe("city.fixture.example · 2022");
+  });
+
+  it("a do-not-contact or held site: the restriction leads the block and Add to campaign is not primary", () => {
+    const dnc = render(localTargetBrief({ callPrep: callPrepView({ opener: null, question: null, restriction: { kind: "dnc", text: "Do not contact · Asked not to be called (Fixture)" } }) }), facilityDetail());
+    const prep = section(dnc, "call-prep");
+    expect(text(prep)).toMatch(/^Call prep Do not contact · Asked not to be called \(Fixture\)/);
+    expect(prep).not.toContain('data-prep="say"');
+    expect(addButtonClass(prep)).not.toContain("btn-primary");
+  });
+
+  it("an unresolved site: Verify first with the verification opener, never the packing question", () => {
+    const out = render(localTargetBrief({ callPrep: callPrepView({ siteVerified: false, opener: "Hi, this is Sam Rep (Fixture) with Formic. Does your team run a bakery at this address?", question: null, questionCaveat: null, verifyQuestion: "Does your team run a bakery at this address?" }) }), facilityDetail());
+    const say = row(out, "say");
+    expect(say).toContain('data-field="verify-identity"');
+    expect(text(say)).toContain("Verify first Hi, this is Sam Rep (Fixture) with Formic. Does your team run a bakery at this address?");
+    expect(text(out)).not.toContain(GUARDED_QUESTION);
+    expect(text(out)).toContain("Site unverified");
+  });
+
+  it("the fit line's evidence is cited first in the source index", () => {
+    expect(FIT_TEXT).toContain("2022");
+    const evidence = html.slice(html.indexOf('aria-labelledby="sec-evidence"'));
+    const first = /<summary[^>]*>(.*?)<\/summary>/s.exec(evidence)![1];
+    expect(text(first)).toMatch(/^City business assistance agreement \(Fixture\)/);
+  });
+});
+
 describe("Brief: actions for other states", () => {
-  it("an in-territory brief keeps Add to campaign as the primary action and View East Bay matches secondary", () => {
+  it("an in-territory brief keeps Add to campaign as the primary action and the derived search as a plain link", () => {
     const b = referenceBrief({ territoryStatus: "inside" });
     const html = render(b, siteDetail());
-    const prep = html.slice(html.indexOf('id="call-prep"'), html.indexOf("<details"));
+    const prep = section(html, "call-prep");
     expect(addButtonClass(prep)).toContain("btn-primary");
-    expect(prep).toMatch(/<a class="btn" data-action="view-matches"|<a [^>]*class="btn"[^>]*data-action="view-matches"/);
-  });
-
-  it("outside the territory, a paired search that failed or found nothing stays a plain link and Add to campaign is not promoted", () => {
-    for (const d of [
-      { id: "ss_snack", name: "East Bay snack & bakery plants", resultCount: 0, status: "succeeded" },
-      { id: "ss_snack", name: "East Bay snack & bakery plants", resultCount: 0, status: "failed" },
-    ]) {
-      const html = render(referenceBrief({ derivedSearches: [d] }), siteDetail());
-      const prep = html.slice(html.indexOf('id="call-prep"'), html.indexOf("<details"));
-      expect(prep).not.toContain("btn-primary");
-      expect(prep).toMatch(/<a [^>]*class="btn"[^>]*data-action="view-matches"[^>]*>View East Bay matches<\/a>/);
-    }
-    // A search still filling counts as having results.
-    const running = render(referenceBrief({ derivedSearches: [{ id: "ss_snack", name: "x", resultCount: 0, status: "pending" }] }), siteDetail());
-    expect(running).toMatch(/<a class="btn btn-primary" data-action="view-matches"/);
-    // With two searches the one with results leads.
-    const two = render(referenceBrief({ derivedSearches: [{ id: "ss_empty", name: "Empty", resultCount: 0, status: "succeeded" }, { id: "ss_full", name: "Full", resultCount: 4, status: "succeeded" }] }), siteDetail());
-    expect(two).toMatch(/<a class="btn btn-primary" data-action="view-matches" href="\/research\/searches\/ss_full">/);
-  });
-
-  it("once reviewed, a derived search's counts are distinct eligible / review facilities: removed-only searches are not promoted", () => {
-    // Every row removed by validation (2 raw rows, 0 eligible, 0 to review): a plain link, never the primary action.
-    const removed = render(referenceBrief({ derivedSearches: [{ id: "ss_ful", name: "East Bay fulfillment", resultCount: 2, status: "succeeded", eligibleCount: 0, reviewCount: 0 }] }), siteDetail());
-    const prep = removed.slice(removed.indexOf('id="call-prep"'), removed.indexOf("<details"));
-    expect(prep).not.toContain("btn-primary");
-    expect(removed).toContain("0 matches");
-    expect(removed).not.toContain("2 matches");
-    // Eligible and review counted separately in the Similar facilities list; the raw row count is not shown.
-    const counted = render(referenceBrief({ derivedSearches: [{ id: "ss_snack", name: "East Bay snack & bakery plants", resultCount: 5, status: "succeeded", eligibleCount: 2, reviewCount: 2 }] }), siteDetail());
-    expect(counted).toMatch(/<a class="btn btn-primary" data-action="view-matches"/);
-    expect(counted).toContain("2 eligible · 2 need review");
-    expect(counted).not.toContain("5 matches");
-    // Held-only: still worth opening (the review group is the next step).
-    const held = render(referenceBrief({ derivedSearches: [{ id: "ss_pro", name: "East Bay protein", resultCount: 8, status: "succeeded", eligibleCount: 0, reviewCount: 3 }] }), siteDetail());
-    expect(held).toMatch(/<a class="btn btn-primary" data-action="view-matches"/);
-    expect(held).toContain("0 eligible · 3 need review");
+    expect(anchors(prep).find((a) => a.attrs.includes('data-action="view-matches"'))).toMatchObject({ cls: "btn", text: "View 7 matches" });
   });
 
   it("an unverified territory does not promote Add to campaign", () => {
     const html = render(referenceBrief({ territoryStatus: "unverified", derivedSearches: [] }), siteDetail());
-    const prep = html.slice(html.indexOf('id="call-prep"'), html.indexOf("<details"));
-    expect(addButtonClass(prep)).not.toContain("btn-primary");
+    expect(addButtonClass(section(html, "reference-contact"))).not.toContain("btn-primary");
+    expect(html).toMatch(/data-field="identity-line"[^>]*>Reno plant, Reno, NV · Territory unverified</);
   });
 
   it("an in-territory unresolved site offers Verify the site as the primary action", () => {
     const b = unresolvedBrief({}, { territoryStatus: "inside", derivedSearches: [] });
     const html = render(b);
     expect(html).toMatch(/href="\/facilities\/fac_ship\?from=brief:brf_ship"[^>]*>Verify the site<\/a>|data-action="verify-site"[^>]*href="\/facilities\/fac_ship\?from=brief:brf_ship"/);
-    const prep = html.slice(html.indexOf('id="call-prep"'), html.indexOf("<details"));
-    expect((prep.match(/btn-primary/g) ?? []).length).toBe(1);
+    expect(primaries(html)).toBe(1);
   });
 
   it("without the facility record the route row still shows the saved route summary and type", () => {
@@ -398,13 +604,23 @@ describe("Brief: actions for other states", () => {
     expect(r).toContain("Direct business line");
   });
 
-  it("a re-typed route shows its original type", () => {
+  it("a re-typed route shows its current type; its history is on the site record under Route details, not in call prep", () => {
     const d = siteDetail();
     d.routes = [{ ...d.routes[0], routeType: "company_line", routeTypeOriginal: "facility_switchboard", routeTypeReason: "The number is a company line" }];
     const b = referenceBrief({}, { whoKnowsTheWork: { ...referenceBrief().content.whoKnowsTheWork, bestRoute: { routeId: "rt_direct", summary: "", routeType: "company_line", sourceDate: null } } });
     const r = text(row(render(b, d), "route"));
     expect(r).toContain("Company line");
-    expect(r).toContain("Was labeled Facility switchboard; the number is a company line");
+    expect(r).not.toContain("Was labeled");
     expect(text(row(render(b, d), "say"))).toContain(SWITCHBOARD);
+  });
+
+  it("the reference site's call prep from the server replaces the stored talk track in Contact the reference company", () => {
+    const html = render(referenceBrief({ callPrep: callPrepView({ routingInstruction: "Direct line · Dana Rivers" }) }), siteDetail());
+    const ref = section(html, "reference-contact");
+    expect(ref).toContain('data-field="call-prep"');
+    expect(text(ref)).toContain("Direct line · Dana Rivers");
+    expect(text(html)).not.toContain(OPERATOR);
+    expect(text(html)).not.toContain(SWITCHBOARD);
+    expect(primaries(html)).toBe(1);
   });
 });

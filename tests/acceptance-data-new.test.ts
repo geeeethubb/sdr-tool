@@ -30,6 +30,7 @@ import {
   type MockAnthropic,
   type TempWorkspace,
 } from "./helpers/acceptance";
+import { expectCallsStartUnion, expectNoPresuppositions } from "./helpers/pilot";
 import type { DB } from "@/lib/db";
 import type { RunView, SearchResultView } from "@/lib/api-types";
 import { FIRST_BATCH } from "@/lib/batch/definitions";
@@ -489,7 +490,7 @@ describe("4 · the cracker brief states only affirmative site or company claims"
     for (const id of ids) expect(row(db, `SELECT acceptance FROM evidence WHERE id = ?`, id)).toEqual({ acceptance: "accepted" });
     for (const w of b.content.worthDiscussing.workSteps.filter((x) => x.status === "hypothesis")) expect(w.text).toMatch(/\?/);
     expectGrammaticalQuestions(b.content.worthDiscussing.openQuestions);
-    expect(b.content.worthDiscussing.openQuestions).toContain("Is case packing done by hand today?");
+    expect(b.content.worthDiscussing.openQuestions).toContain("Is case packing done at this site — and if so, by hand or on a machine?");
     // A rule-level positive: an affirmative site excerpt is accepted.
     expect(
       judgeEvidence(
@@ -515,7 +516,7 @@ describe("5 · World Pantry and Firebrand: distinct addresses and roles, company
     expect(b.talkTrack.switchboardOpener).toMatch(/operate a site there/);
     expect(b.talkTrack.switchboardOpener).not.toMatch(/packag|packing/i);
     expect(b.talkTrack.question).toMatch(/operate/);
-    expect(b.talkTrack.followUps.join(" ")).toMatch(/packing/); // the packing question waits until the site is known
+    expect(b.talkTrack.followUps.join(" ")).toMatch(/pack/); // the packing question waits until the site is known
     expect(b.nextStep).toMatch(/who operates the Newark/);
     // A valid company phone route stays callable and labeled (positive control).
     expect(b.whoKnowsTheWork.bestRoute).toMatchObject({ routeType: "corporate_office" });
@@ -531,7 +532,7 @@ describe("5 · World Pantry and Firebrand: distinct addresses and roles, company
     expect(r.bestRoute).toMatchObject({ routeType: "company_line", label: "Company line", phoneDisplay: "(510) 868-0142" });
     expect(r.matchReason).toMatch(/documented in 2022/);
     // Unknown page date said honestly; a retrieval date is never called the page's date.
-    expect(r.nextAction).toMatch(/^Company line · page date unknown, retrieved Nov 18, 2026/);
+    expect(r.nextAction).toMatch(/^Company line · Ask for the Alameda Point bakery, then the production or packing manager · page date unknown, retrieved Nov 18, 2026/);
     expect(JSON.stringify(getSavedSearchView(db, search.snack)!.results.filter((x) => x.facility.id === fac.firebrand))).not.toMatch(/Facility switchboard|published Nov 1[89], 2026/);
     const equipment = getFacilityDetail(db, fac.firebrand, NOW).evidence.find((e) => e.field === "work_step" && e.value === "flow wrapping")!;
     expect(equipment.scope).toBe("historical");
@@ -627,3 +628,17 @@ function expectGrammaticalQuestions(qs: string[]): void {
     expect(q, q).not.toMatch(/seafood|shellfish|\bpails\b/i);
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Pilot pass (QA7): presupposition invariant and Calls start counts   */
+/* ------------------------------------------------------------------ */
+
+describe("pilot · questions and Calls start counts on the stored content", () => {
+  it("no brief talk track, call prep, match-row question, queue opener or facility question names an unconfirmed step", () => {
+    expectNoPresuppositions(db, NOW);
+  });
+
+  it("Calls start counts distinct canonical facilities: distinctEligible is the union of the per-search eligible sets", () => {
+    expectCallsStartUnion(db, NOW);
+  });
+});

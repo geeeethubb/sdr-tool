@@ -52,9 +52,9 @@ const READY: ResearchState = {
   example: {
     company: "Mary’s Gone Crackers",
     brief: { label: "Open brief", href: "/research/briefs/brief_1" },
-    matches: { label: "View 3 matches", href: "/research/searches/ss_1" },
+    matches: { label: "View 3 eligible", href: "/research/searches/ss_1" },
     briefState: "Ready",
-    matchesState: "3 eligible",
+    matchesState: "Ready",
   },
   primary: null,
   setupNeeded: false,
@@ -133,19 +133,19 @@ describe("step 1 adapts to the workspace", () => {
     expect(html).toContain('data-research-phase="fresh"');
   });
 
-  it("completed batches: Reopen the research names Open brief and View N matches, links straight to the brief, and chapter 1 follows", () => {
+  it("completed batches: Reopen the research names View N eligible in one sentence, links straight to the matches, and chapter 1 follows", () => {
     const html = renderPage({ research: READY, back: null });
     expect(text(byId(html, "step-1-title"))).toBe("1. Reopen the research");
     const step = byId(html, "step-1");
-    expect(step).toContain("<strong>Open brief</strong>");
-    expect(step).toContain("<strong>View 3 matches</strong>");
+    expect(text(elementAt(step, step.indexOf("<p"))).replace(/ ([,.])/g, "$1")).toBe("On Research, choose View 3 eligible beside Mary’s Gone Crackers.");
+    expect(step).toContain("<strong>View 3 eligible</strong>");
     expect(step).not.toContain("Run first research batch</strong>");
-    expect(step).toContain('href="/research/briefs/brief_1"');
-    // The illustration shows the reference row without the batch button.
+    expect(step).toContain('href="/research/searches/ss_1"');
+    // The illustration shows the reference row without the batch button, the matches cell ringed.
     const frame = elementAt(step, step.lastIndexOf("<div", step.indexOf('role="img"')));
     expect(frame).not.toContain("Run first research batch");
-    expect(frame).toContain("Reference companies");
-    expect(frame).toContain("View 3 matches");
+    expect(text(frame)).toMatch(/Reference company Company brief Matches/);
+    expect(frame).toMatch(/class="illus-target[^"]*" data-step="1"[^>]*>[\s\S]*?View 3 eligible/);
     const ch1 = byId(html, "run-research");
     expect(text(elementAt(ch1, ch1.indexOf("<li")))).toMatch(/Run first research batch is gone/);
     expect(html).toContain('data-research-phase="ready"');
@@ -175,11 +175,12 @@ describe("step 1 illustration follows Research's cell layout", () => {
     const frame = elementAt(step, step.lastIndexOf("<div", step.indexOf('role="img"')));
     const t = text(frame);
     expect(t).toMatch(/Setup needed Why Saved brief · Nov 18, 2026 2 saved matches/);
-    // "Saved brief" is not drawn as the cell's underlined action; "2 saved matches" (the cell itself) is.
-    const actions = [...frame.matchAll(/<span class="[^"]*actionText[^"]*">([^<]*)<\/span>/g)].map((m) => m[1]);
+    // "Saved brief" is not drawn as the cell's link; "2 saved matches" (the cell itself) is, and it is the ringed one.
+    const actions = [...frame.matchAll(/<span class="([^"]*)">([^<]*)<\/span>/g)].filter((m) => /fakeLink/.test(m[1]) && !/keptLink/.test(m[1])).map((m) => m[2]);
     expect(actions).toEqual(["2 saved matches"]);
+    expect(frame).toMatch(/class="illus-target[^"]*" data-step="1"[^>]*>[\s\S]*?2 saved matches/);
     expect(frame).toMatch(/<span class="[^"]*keptLink[^"]*">[\s\S]*?Saved brief · Nov 18, 2026<\/span>/);
-    expect(step).toContain('aria-label="Example of the Reference companies section after the batch has started: a row with the columns Reference company, Company brief and East Bay matches; the brief cell reads Setup needed, with the link Saved brief · Nov 18, 2026 beneath it');
+    expect(step).toContain('aria-label="Example of one row of the Reference companies section, with the columns Reference company, Company brief and Matches; the brief cell reads Setup needed, with the link Saved brief · Nov 18, 2026 beneath it');
     expect(text(step)).toContain("Live research needs setup, so these are the saved versions until it runs.");
   });
 });

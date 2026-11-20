@@ -11,7 +11,7 @@
   --bg: #f8f7f4; /* page */
   --surface: #ffffff; /* work surfaces: panels, rows, inputs, header */
   --surface-2: #f1eee9; /* hover / quiet fill on white */
-  --surface-3: #e9e5df; /* pressed quiet fill */
+  --surface-3: #e9e5df; /* pressed quiet fill. Never put --text-3 on it (below 4.5:1): use --text-2 or --text. */
   --ref-bg: #fff3e8; /* Reference companies section, brief call-prep panel */
   --ref-border: #e8d5c5; /* border of tinted sections (decorative) */
   --ref-hover: #fbe8d8; /* row hover inside the tint */
@@ -45,9 +45,27 @@
   --info-bg: #e9f0f7;
   --neutral-bg: #f0efeb;
 
-  --space-task: 32px; /* between tasks/sections (24px at <=720) */
+  --space-task: 32px; /* between tasks/sections (28px at <=720) */
   --space-panel: 16px; /* inside panels (20px at >=1100) */
   --space-row: 12px;
+
+  /* Pilot pass type and spacing scale (docs/pilot/IMPLEMENTATION_PLAN.md decision 10). Type is in rem so it follows
+     the rep's browser text size (and a root font-size zoom); px values are at the default 16px root. */
+  --fs-title: 1.75rem; /* 28px: page titles; 26px (1.625rem) at <=720 */
+  --fs-section: 1.25rem; /* 20px */
+  --fs-body: 1rem; /* 16px */
+  --fs-meta: 0.875rem; /* 14px */
+  --fs-tag: 0.8125rem; /* 13px: pills, tags, quiet labels; nothing smaller */
+  --lh-say: 1.6; /* opener callout */
+  --measure: 35em; /* prose, ~60-70 characters */
+  --space-xs: 4px; /* name -> location */
+  --space-sm: 8px;
+  --space-md: 12px; /* related facts */
+  --pad-row: 16px; /* 20px at >=1100 */
+  --icon: 16px;
+  --icon-lg: 18px;
+  --uncertain: var(--warn); /* amber uncertainty: always paired with a text label */
+  --uncertain-bg: var(--warn-bg);
 
   --radius: 6px;
   --radius-sm: 4px;
@@ -62,11 +80,13 @@
 @media (min-width: 1100px) {
   :root {
     --space-panel: 20px;
+    --pad-row: 20px;
   }
 }
 @media (max-width: 720px) {
   :root {
-    --space-task: 24px;
+    --space-task: 28px;
+    --fs-title: 1.625rem; /* 26px */
   }
 }
 
@@ -76,7 +96,9 @@
   box-sizing: border-box;
 }
 
-/* Type scale: 16px body / 1.5, 14px metadata (.small), 20px section titles (h2), 24px page titles (h1). */
+/* Type scale: 16px body / 1.5, 14px metadata (.small), 20px section titles (h2), 28px page titles (h1; 26px at <=720).
+   All in rem (sizes quoted at the default 16px root): the root keeps the browser's text size (100%), never a px value,
+   so a rep's larger text setting enlarges every size here. */
 html,
 body {
   margin: 0;
@@ -84,7 +106,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
-  font-size: 16px;
+  font-size: 100%;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -122,16 +144,16 @@ h4 {
   letter-spacing: -0.01em;
 }
 h1 {
-  font-size: 24px;
+  font-size: var(--fs-title);
 }
 h2 {
-  font-size: 20px;
+  font-size: var(--fs-section);
 }
 h3 {
-  font-size: 18px;
+  font-size: 1.125rem;
 }
 h4 {
-  font-size: 16px;
+  font-size: var(--fs-body);
 }
 p {
   margin: 0;
@@ -195,11 +217,11 @@ time,
 }
 /* Metadata */
 .small {
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
-/* Pills and tiny counters only */
+/* Pills, tags and tiny counters only (13px: nothing smaller) */
 .xsmall {
-  font-size: 12px;
+  font-size: var(--fs-tag);
 }
 .strong {
   font-weight: 600;
@@ -216,9 +238,9 @@ time,
   white-space: nowrap;
   min-width: 0;
 }
-/* Narrative text (facts, unknowns, openers, guide steps): 65-75 characters per line. */
+/* Narrative text (facts, unknowns, openers, guide steps): 60-70 characters per line. */
 .prose {
-  max-width: 70ch;
+  max-width: var(--measure);
 }
 /* One line of metadata under a title: 14px secondary text, items wrap. */
 .meta-line {
@@ -226,7 +248,7 @@ time,
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 12px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   min-width: 0;
 }
@@ -283,7 +305,7 @@ time,
   align-items: center;
   gap: 8px;
   font-weight: 700;
-  font-size: 16px;
+  font-size: var(--fs-body);
   letter-spacing: -0.01em;
   text-decoration: none;
   white-space: nowrap;
@@ -306,7 +328,7 @@ time,
   gap: 6px;
   padding: 0 12px;
   font-weight: 550;
-  font-size: 15px;
+  font-size: 0.9375rem;
   color: var(--text-2);
   text-decoration: none;
   white-space: nowrap;
@@ -338,7 +360,7 @@ time,
   align-items: center;
   gap: 6px;
   padding: 0 10px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
   color: var(--text-2);
   text-decoration: none;
@@ -386,7 +408,7 @@ time,
   border: 1px solid transparent;
   border-bottom-width: 3px;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
   color: var(--text-2);
   white-space: nowrap;
@@ -427,7 +449,7 @@ time,
   min-height: 44px;
   padding: 0 10px;
   border-radius: var(--radius-sm);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 550;
   color: var(--text);
   text-decoration: none;
@@ -473,7 +495,7 @@ time,
   }
   .tab {
     padding: 0 6px;
-    font-size: 14px;
+    font-size: var(--fs-meta);
   }
   .tab .tab-icon {
     display: none;
@@ -529,8 +551,8 @@ time,
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-weight: 600;
-  font-size: 15px;
+  font-weight: 500;
+  font-size: 0.9375rem;
   line-height: 1.2;
   cursor: pointer;
   text-decoration: none;
@@ -545,6 +567,7 @@ time,
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
+  font-weight: 600;
 }
 .btn-primary:hover {
   background: var(--accent-hover);
@@ -576,12 +599,12 @@ time,
 .btn-sm {
   min-height: 32px;
   padding: 0 10px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 .btn-lg {
   min-height: 44px;
   padding: 0 18px;
-  font-size: 16px;
+  font-size: var(--fs-body);
 }
 .btn-icon {
   width: 38px;
@@ -627,7 +650,7 @@ time,
   min-height: 22px;
   padding: 0 8px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: var(--fs-tag);
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
@@ -689,7 +712,7 @@ time,
 }
 /* Sentence-case sub-section title (formerly 12px uppercase). */
 .section-title {
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 650;
   line-height: 1.3;
   color: var(--text);
@@ -748,11 +771,11 @@ time,
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 15px;
+  font-size: 0.9375rem;
 }
 .table th {
   text-align: left;
-  font-size: 13px;
+  font-size: var(--fs-tag);
   font-weight: 650;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -786,7 +809,7 @@ time,
   border: 1px solid var(--border-control);
   background: var(--surface);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
   color: var(--text-2);
   cursor: pointer;
@@ -823,7 +846,7 @@ time,
 }
 .field > label,
 .label {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--text-2);
 }
@@ -838,7 +861,7 @@ time,
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 16px;
+  font-size: var(--fs-body);
 }
 .input::placeholder,
 .textarea::placeholder {
@@ -877,7 +900,7 @@ time,
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
+  font-size: 0.9375rem;
   cursor: pointer;
 }
 .check input {
@@ -894,7 +917,7 @@ time,
 }
 .error-text {
   color: var(--bad);
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
 }
 
@@ -911,7 +934,7 @@ time,
   border: 1px solid var(--border-control);
   background: var(--surface);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
   color: var(--text);
   cursor: pointer;
@@ -956,7 +979,7 @@ details > summary::-webkit-details-marker {
   gap: 8px;
   min-height: 44px;
   padding: 8px 0;
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text);
 }
@@ -990,7 +1013,7 @@ details > summary::-webkit-details-marker {
   margin: 0;
 }
 .facts > dt {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--text-2);
   padding-top: 1px;
@@ -1023,7 +1046,7 @@ details > summary::-webkit-details-marker {
   padding: 24px 12px;
   text-align: center;
   color: var(--text-2);
-  font-size: 16px;
+  font-size: var(--fs-body);
 }
 .empty .empty-title {
   color: var(--text);
@@ -1036,7 +1059,8 @@ details > summary::-webkit-details-marker {
   padding: 10px 12px;
   border-radius: var(--radius);
   background: var(--surface-2);
-  font-size: 15px;
+  font-size: 0.9375rem;
+  max-width: var(--measure);
 }
 .notice-warn {
   background: var(--warn-bg);
@@ -1062,7 +1086,7 @@ details > summary::-webkit-details-marker {
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
-  font-size: 15px;
+  font-size: 0.9375rem;
   min-width: 0;
 }
 .status-note-ok {
@@ -1091,13 +1115,13 @@ details > summary::-webkit-details-marker {
   border-left: 3px solid var(--border-control);
   padding: 2px 0 2px 10px;
   color: var(--text-2);
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 .kv {
   display: grid;
   grid-template-columns: max-content 1fr;
   gap: 4px 12px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 .kv dt {
   color: var(--text-2);
@@ -1152,7 +1176,7 @@ details > summary::-webkit-details-marker {
   padding: 10px 16px;
   border-radius: var(--radius);
   box-shadow: var(--shadow-pop);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 550;
   /* Without an explicit width, left: 50% caps shrink-to-fit at half the viewport and short toasts wrap. */
   width: max-content;
@@ -1165,4 +1189,221 @@ details > summary::-webkit-details-marker {
 .inline > .status-note,
 .toolbar > .status-note {
   flex: 1 1 100%;
+}
+
+/* ------------------------------------------------------------------ */
+/* Pilot pass utilities (docs/pilot/IMPLEMENTATION_PLAN.md B12)        */
+/*  .grid-list / .grid-row  one shared column grid for a header and    */
+/*                          its rows (set --cols on the container);   */
+/*                          subgrid, with a repeat fallback; stacked   */
+/*                          at <=720.                                  */
+/*  .meta                   14px secondary metadata text.              */
+/*  .tag                    13px plain secondary label (match kind),   */
+/*                          no border, no fill.                        */
+/*  .uncertain              amber uncertainty, always with its words   */
+/*                          (16px icon); .uncertain--tint adds a fill. */
+/*  .text-button            small underlined text button (44px touch   */
+/*                          target at <=720).                          */
+/*  .btn-danger             outline button, --bad text and icon.       */
+/*  .illus / .illus-target  Workflow-guide illustration frame: never   */
+/*                          looks or acts like a live control.         */
+/*  .say                    the opener callout: the only --ref-bg      */
+/*                          surface in call prep.                      */
+/*  .empty-page             page-level empty state (EmptyState with a  */
+/*                          title): start-aligned with the h1, no      */
+/*                          panel. Legacy .empty keeps its look.       */
+/* ------------------------------------------------------------------ */
+
+.grid-list {
+  display: grid;
+  grid-template-columns: var(--cols);
+  column-gap: var(--space-md);
+}
+.grid-list > .grid-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: start;
+}
+@supports not (grid-template-columns: subgrid) {
+  .grid-list > .grid-row {
+    grid-template-columns: var(--cols);
+    column-gap: var(--space-md);
+  }
+}
+@media (max-width: 720px) {
+  .grid-list,
+  .grid-list > .grid-row {
+    display: block;
+  }
+}
+
+.meta {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.tag {
+  display: inline;
+  font-size: var(--fs-tag);
+  font-weight: 500;
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+.uncertain {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  color: var(--uncertain);
+  font-weight: 500;
+}
+.uncertain svg {
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+  margin-top: 0.15em;
+}
+.uncertain--tint {
+  background: var(--uncertain-bg);
+  border-radius: var(--radius-sm);
+  padding: 2px var(--space-sm);
+}
+
+.text-button {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-meta);
+  color: var(--link);
+  text-decoration: underline 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.text-button:hover {
+  color: var(--link-hover);
+  text-decoration-thickness: 2px;
+}
+@media (max-width: 720px) {
+  .text-button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+.btn-danger {
+  background: var(--surface);
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.btn-danger:hover {
+  background: var(--bad-bg);
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.illus {
+  border: 1px dashed var(--border-control);
+  border-radius: var(--radius);
+  padding: var(--space-md);
+  font-size: var(--fs-meta);
+  background: var(--surface);
+  pointer-events: none;
+  user-select: none;
+}
+.illus .btn,
+.illus .btn-primary {
+  background: transparent;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.illus-target {
+  position: relative;
+  outline: 2px dashed var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+.illus-target[data-step]::after {
+  content: attr(data-step);
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: var(--fs-tag);
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+.say {
+  background: var(--ref-bg);
+  border-radius: var(--radius);
+  padding: var(--space-md) var(--pad-row);
+  line-height: var(--lh-say);
+  max-width: var(--measure);
+}
+.say .say-question {
+  display: block;
+  margin-top: var(--space-sm);
+}
+
+[data-field="excerpt"][data-focused="true"],
+[data-field="excerpt"]:target {
+  background: var(--ref-bg);
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+[data-focused="true"]:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.empty-page {
+  margin-top: var(--space-task);
+  text-align: start;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.empty-page .empty-page-title {
+  margin: 0;
+}
+.empty-page .empty-page-text {
+  margin-top: var(--space-sm);
+  color: var(--text-2);
+  max-width: var(--measure);
+}
+.empty-page .empty-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md);
+  margin-top: var(--space-md);
+}
+/* Action labels can carry a stored name (up to 80 characters): let them wrap instead of scrolling the page sideways. */
+.empty-page .empty-page-actions .btn,
+.empty-page .empty-page-secondary .btn {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+}
+.empty-page .empty-page-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-md);
+  margin-top: var(--space-sm);
+  font-size: var(--fs-meta);
 }

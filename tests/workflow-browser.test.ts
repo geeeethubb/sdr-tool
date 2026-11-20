@@ -41,9 +41,9 @@ const READY: ResearchState = {
   example: {
     company: "Mary’s Gone Crackers",
     brief: { label: "Open brief", href: "/research/briefs/brief_1" },
-    matches: { label: "View 3 matches", href: "/research/searches/ss_1" },
+    matches: { label: "View 3 eligible", href: "/research/searches/ss_1" },
     briefState: "Ready",
-    matchesState: "3 eligible",
+    matchesState: "Ready",
   },
   primary: null,
   setupNeeded: false,
@@ -214,8 +214,37 @@ describe.skipIf(!chrome)("Workflow tab in a real browser", () => {
     await fresh.close();
     const ready = await open("/workflow?state=ready");
     expect(await ready.textContent("#step-1-title")).toBe("1. Reopen the research");
-    expect(await ready.locator("#step-1 strong", { hasText: "View 3 matches" }).count()).toBe(1);
+    expect(await ready.locator("#step-1 strong", { hasText: "View 3 eligible" }).count()).toBe(1);
     await ready.close();
+  });
+
+  it("the Quick start is compact at 1366 (page ≤ 1800 px with the chapters closed) and its pictures never look like live controls", async () => {
+    for (const state of ["", "?state=ready"]) {
+      const page = await open(`/workflow${state}`, 1366, 768);
+      const m = await page.evaluate(() => {
+        const frames = [...document.querySelectorAll('#quick-start [role="img"]')];
+        const canvas = frames.map((f) => f.querySelector(".illus") as HTMLElement | null);
+        const fills = [...document.querySelectorAll("#quick-start .illus .btn")].map((b) => getComputedStyle(b).backgroundColor);
+        const rings = frames.map((f) => f.querySelectorAll(".illus-target").length);
+        return {
+          height: document.documentElement.scrollHeight,
+          frames: frames.length,
+          dashed: canvas.every((c) => !!c && getComputedStyle(c).borderTopStyle === "dashed" && getComputedStyle(c).pointerEvents === "none"),
+          fills,
+          rings,
+          exampleTags: frames.map((f) => (f.textContent ?? "").trim().startsWith("Example")),
+        };
+      });
+      if (process.env.WORKFLOW_SHOTS) await page.screenshot({ path: path.join(process.env.WORKFLOW_SHOTS, `workflow-1366${state ? "-ready" : ""}.png`), fullPage: true });
+      expect(m.frames).toBe(6);
+      expect(m.height, state || "fresh").toBeLessThanOrEqual(1800);
+      expect(m.dashed).toBe(true);
+      // Unfilled buttons: no illustration button carries a fill (the live primary action is the only filled one).
+      for (const bg of m.fills) expect(bg).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+      expect(m.rings).toEqual([1, 1, 1, 1, 1, 1]);
+      expect(m.exampleTags.every(Boolean)).toBe(true);
+      await page.close();
+    }
   });
 
   for (const [w, h] of [

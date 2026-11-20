@@ -163,10 +163,11 @@ describe("first batch in fixture mode (fixture corpus only)", () => {
     expect(bay.facility.isDemo).toBe(true);
     // The row prints the best phone in bold; the next action under it does not repeat the number.
     expect(bay.facility.bestPhone?.display).toBe("(510) 555-0101");
-    expect(bay.nextAction).toBe("Facility switchboard · fixture · dated Sep 15, 2026 — ask for the plant manager");
-    // The stored route summary keeps the number.
+    expect(bay.nextAction).toBe("Site switchboard · Ask for the plant manager · fixture · dated Sep 15, 2026");
+    // The stored next action is the routing instruction with the kind of date (callprep.nextActionLine); the number is
+    // shown beside it from the structured route, never inside the text.
     expect(db.prepare(`SELECT next_action FROM search_results WHERE id = ?`).get(bay.id)).toEqual({
-      next_action: "Facility switchboard (510) 555-0101 · fixture · dated Sep 15, 2026 — ask for the plant manager",
+      next_action: "Site switchboard · Ask for the plant manager · fixture · dated Sep 15, 2026",
     });
     expect(bay.evidence.some((e) => e.field === "address")).toBe(true);
     expect(bay.evidence.some((e) => e.field === "product" || e.field === "work_step")).toBe(true);
@@ -178,12 +179,14 @@ describe("first batch in fixture mode (fixture corpus only)", () => {
     expect(bay.whatHappens?.source?.url).toBe("https://bayline-snack-works.fixture.example/about");
     expect(bay.whatHappens?.quote).toBeTruthy();
     expect(bay.askFor).toBe("Plant manager");
-    expect(bay.openingQuestion).toBe("Once the crackers are packed, how do they get into shipping cases?");
+    // One question per site (questions.chooseQuestion, B4): about a confirmed step, naming the site's first confirmed
+    // product (pretzels here), the same in every search, Calls and the facility page.
+    expect(bay.openingQuestion).toBe("Once the pretzels are packed, how do they get into shipping cases?");
 
     const estuary = b.discovery[5].view.results.find((r) => r.facility.name.startsWith("Estuary Kitting"))!;
     expect(estuary.sharedWorkflow).toBe("Recurring variety-pack assembly");
     expect(estuary.unconfirmed).toContain("Manual kitting?");
-    expect(estuary.nextAction).toMatch(/ask for the fulfillment manager$/);
+    expect(estuary.nextAction).toMatch(/ · Ask for the fulfillment manager( · |$)/);
     // World Pantry's kitting is stated network-wide: the reason must not say it runs at the Newark site.
     expect(estuary.matchReason).toContain("Like World Pantry, it runs");
     expect(estuary.matchReason).not.toMatch(/Newark/);

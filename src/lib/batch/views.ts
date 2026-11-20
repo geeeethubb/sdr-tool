@@ -6,6 +6,7 @@ import type { BatchView, WorkspaceView } from "../api-types";
 import { facilityCards } from "../read";
 import { providerStatusFor } from "./setupStatus";
 import { batchRunRows, getBatchRow, runViewFromRow } from "./runs";
+import { getActiveTerritory } from "../research/territory";
 
 /** The first batch with its runs ordered by slot 1..6. */
 export function batchView(db: DB): BatchView {
@@ -53,5 +54,12 @@ export function workspaceView(db: DB, now: Date = new Date()): WorkspaceView {
       callAttempts: count(db, `SELECT COUNT(*) AS n FROM call_activities`),
     },
     freshWorkspace: batch.launchedAt == null,
+    // The active territory, so screens bind their copy to it (decision 5: the name comes from data, never a literal).
+    territory: activeTerritory(db),
   };
+}
+
+function activeTerritory(db: DB): NonNullable<WorkspaceView["territory"]> {
+  const t = getActiveTerritory(db);
+  return { id: t.id, name: t.name, zoneCount: t.zones?.length ?? 0 };
 }

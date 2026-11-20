@@ -10,9 +10,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronRight, LoaderCircle, Mail, Pencil, Phone, RotateCcw, UserPlus, Globe } from "lucide-react";
 import type { ContactView, EvidenceView, FacilityDetail as FacilityDetailData, RouteView, UpdateRouteRequest } from "@/lib/api-types";
-import { ROUTE_BASIS_LABEL, ROUTE_TYPE_LABEL, fmtDateWithYear } from "@/lib/client/vocabulary";
+import { ROUTE_BASIS_LABEL, ROUTE_DETAILS, ROUTE_TYPE_HELP, ROUTE_TYPE_LABEL, fmtDateWithYear } from "@/lib/client/vocabulary";
 import { api } from "@/lib/client/api";
 import { EvidenceBadge, Pill, ProvenanceBadge } from "@/components/ui";
+import { ICON } from "@/components/ui/icons";
 import { ContactForm } from "./ContactForm";
 import {
   ROLE_CATEGORY_LABEL,
@@ -78,7 +79,7 @@ function RouteRow({ route, forContact, onChanged, evidence }: { route: RouteView
     <li className={`${f.route} ${retired ? f.routeRetired : ""}`} data-route-type={route.routeType}>
       <div style={{ minWidth: 0 }}>
         <div className="inline" style={{ gap: 6, flexWrap: "nowrap" }}>
-          <Icon size={14} aria-hidden style={{ flex: "none" }} />
+          <Icon size={ICON} aria-hidden style={{ flex: "none" }} />
           <span className={f.routeMain}>
             {retired ? <span className="sr-only">Retired: </span> : null}
             {main}
@@ -89,16 +90,6 @@ function RouteRow({ route, forContact, onChanged, evidence }: { route: RouteView
           {kind ? <span>{kind}</span> : null}
           {label ? <span>{label}</span> : null}
           <span>{ROUTE_BASIS_LABEL[basis]}</span>
-          {dates ? (
-            http ? (
-              <a href={http} target="_blank" rel="noopener noreferrer nofollow" className={`tnum ${f.inlineLink}`} title={http}>
-                {dates}
-                <span className="sr-only"> (source, opens in new tab)</span>
-              </a>
-            ) : (
-              <span className="tnum">{dates}</span>
-            )
-          ) : null}
           {route.phone?.status === "disconnected" ? <span>Number disconnected</span> : null}
           {retired ? (
             <span>
@@ -108,58 +99,81 @@ function RouteRow({ route, forContact, onChanged, evidence }: { route: RouteView
           ) : null}
           {!retired && !route.callable && route.phone ? <span>Not callable</span> : null}
         </div>
-        {reclassified ? <p className={f.reclassified}>{reclassified}</p> : null}
       </div>
       <div className={f.routeActions}>
         <ProvenanceBadge provenance={route.provenance} />
-        {retired && canRestore(route) && !confirming ? (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => (restoreAffectsEveryone(route) ? setConfirming("restore") : void patch({ status: "active" }))}
-            disabled={busy}
-          >
-            {busy ? <LoaderCircle size={14} className="spin" aria-hidden /> : <RotateCcw size={14} aria-hidden />}
-            Restore
-          </button>
-        ) : null}
-        {!retired && !confirming ? (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirming("retire")}>
-            Retire
-          </button>
-        ) : null}
       </div>
-      {confirming === "restore" && retired ? (
-        <div className={f.retireBox}>
-          <span className="small">Restores {route.phone?.display ?? "this number"} for every contact.</span>
-          <button type="button" className="btn btn-dark btn-sm" onClick={() => void patch({ status: "active" })} disabled={busy}>
-            {busy ? <LoaderCircle size={14} className="spin" aria-hidden /> : null}
-            Restore number
-          </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirming(null)} disabled={busy}>
-            Cancel
-          </button>
+      {/* Route details (B20): the full citation, a re-typed route's history, what the type means and the corrections. */}
+      <details className={f.routeDetails} open={confirming ? true : undefined}>
+        <summary>{ROUTE_DETAILS}</summary>
+        <div className={f.routeDetailsBody}>
+          {dates ? (
+            <p className="tnum">
+              {http ? (
+                <a href={http} target="_blank" rel="noopener noreferrer nofollow" className={f.inlineLink} title={http}>
+                  {dates}
+                  <span className="sr-only"> (source, opens in new tab)</span>
+                </a>
+              ) : (
+                dates
+              )}
+            </p>
+          ) : null}
+          {reclassified ? <p className={f.reclassified}>{reclassified}</p> : null}
+          <p className={f.hint}>{ROUTE_TYPE_HELP[route.routeType]}</p>
+          {!confirming ? (
+            <div className={f.routeDetailActions}>
+              {retired && canRestore(route) ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => (restoreAffectsEveryone(route) ? setConfirming("restore") : void patch({ status: "active" }))}
+                  disabled={busy}
+                >
+                  {busy ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : <RotateCcw size={ICON} aria-hidden />}
+                  Restore
+                </button>
+              ) : null}
+              {!retired ? (
+                <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirming("retire")}>
+                  Retire
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {confirming === "restore" && retired ? (
+            <div className={f.retireBox}>
+              <span className="small">Restores {route.phone?.display ?? "this number"} for every contact.</span>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void patch({ status: "active" })} disabled={busy}>
+                {busy ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
+                Restore number
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirming(null)} disabled={busy}>
+                Cancel
+              </button>
+            </div>
+          ) : null}
+          {confirming === "retire" && !retired ? (
+            <div className={f.retireBox}>
+              <div className="field">
+                <label htmlFor={`${uid}-reason`}>Why</label>
+                <select id={`${uid}-reason`} className="select" value={reason} onChange={(e) => setReason(e.target.value as RetireReason)}>
+                  {forContact ? <option value="wrong_person">Wrong person (this pairing only)</option> : null}
+                  {route.phone ? <option value="disconnected">Number disconnected (everyone)</option> : null}
+                  <option value="manual">Other</option>
+                </select>
+              </div>
+              <button type="button" className="btn btn-danger btn-sm" onClick={() => void patch({ status: "retired", reason })} disabled={busy}>
+                {busy ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
+                Retire route
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirming(null)} disabled={busy}>
+                Cancel
+              </button>
+            </div>
+          ) : null}
         </div>
-      ) : null}
-      {confirming === "retire" && !retired ? (
-        <div className={f.retireBox}>
-          <div className="field">
-            <label htmlFor={`${uid}-reason`}>Why</label>
-            <select id={`${uid}-reason`} className="select" value={reason} onChange={(e) => setReason(e.target.value as RetireReason)}>
-              {forContact ? <option value="wrong_person">Wrong person (this pairing only)</option> : null}
-              {route.phone ? <option value="disconnected">Number disconnected (everyone)</option> : null}
-              <option value="manual">Other</option>
-            </select>
-          </div>
-          <button type="button" className="btn btn-dark btn-sm" onClick={() => void patch({ status: "retired", reason })} disabled={busy}>
-            {busy ? <LoaderCircle size={14} className="spin" aria-hidden /> : null}
-            Retire route
-          </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirming(null)} disabled={busy}>
-            Cancel
-          </button>
-        </div>
-      ) : null}
+      </details>
       {error ? (
         <p className="error-text" role="alert" style={{ gridColumn: "1 / -1" }}>
           {error}
@@ -218,7 +232,7 @@ function ContactBlock({
             aria-label={`Correct ${contactLabel(contact)}`}
             data-correct-contact={contact.id}
           >
-            <Pencil size={14} aria-hidden />
+            <Pencil size={ICON} aria-hidden />
             Correct
           </button>
         </div>
@@ -257,7 +271,7 @@ function ContactBlock({
       ) : null}
       {contact.email && !routes.some((r) => r.email === contact.email) ? (
         <p className="small inline" style={{ marginTop: 6, gap: 6 }}>
-          <Mail size={14} aria-hidden />
+          <Mail size={ICON} aria-hidden />
           {contact.email}
         </p>
       ) : null}
@@ -333,7 +347,7 @@ export function ContactsRoutes({
           Contacts & routes
         </h2>
         <button ref={addRef} type="button" className="btn btn-sm" onClick={() => setEditing("new")} aria-expanded={editing === "new"}>
-          <UserPlus size={15} aria-hidden />
+          <UserPlus size={ICON} aria-hidden />
           Add or correct contact
         </button>
       </div>
@@ -363,7 +377,7 @@ export function ContactsRoutes({
       {notPeople.length ? (
         <details className={f.subDisc}>
           <summary>
-            <ChevronRight size={16} aria-hidden className={f.chevron} />
+            <ChevronRight size={ICON} aria-hidden className={f.chevron} />
             Not shown as contacts ({notPeople.length})
           </summary>
           <div className={f.subDiscBody}>

@@ -1,12 +1,15 @@
 /**
- * Workflow tab: the step copy must stay verbatim with DESIGN.md ("Workflow tab · ready-to-use copy"), each step
- * links to its screen, previews are labeled inert illustrations, and sample values stay fictional.
+ * Workflow tab: the step copy must stay verbatim with DESIGN.md ("Workflow tab · ready-to-use copy"), one short
+ * instruction per step, each step links to its screen, previews are cropped, labeled, inert illustrations (dashed
+ * frame, unfilled buttons, one ringed target), and sample values stay fictional and presuppose no packing step.
  */
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { WORKFLOW_STEPS, instructionMarkdown, instructionText, stepAnchor } from "@/components/workflow/steps";
-import { SAMPLE, SAMPLE_OPENER } from "@/components/workflow/samples";
+import { SAMPLE, SAMPLE_OPENER, SAMPLE_QUESTION, SAMPLE_ROUTE_LINE, sampleOpener } from "@/components/workflow/samples";
+import { receptionOpener } from "@/lib/callprep";
+import { unsupportedPresuppositions } from "@/lib/questions";
 import { parsePhone } from "@/lib/util/phone";
 import { tsxRenderer } from "./workflow-render-tsx";
 
@@ -28,9 +31,19 @@ function designRows(): { title: string; instruction: string }[] {
     });
 }
 
-function render(): string {
-  return tsxRenderer("src/components/workflow/WorkflowSteps.tsx")("WorkflowSteps");
+function render(props?: Record<string, unknown>): string {
+  return tsxRenderer("src/components/workflow/WorkflowSteps.tsx")("WorkflowSteps", props);
 }
+
+/** Visible text of some markup (tags dropped, entities decoded, spaces squeezed). */
+const plain = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&#x27;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
 
 /** Contents of the element that opens at `startIdx` (balanced on the same tag name). */
 function elementAt(html: string, startIdx: number): string {
@@ -58,14 +71,13 @@ describe("Workflow copy", () => {
     });
   });
 
-  it("names the controls Nick will see in bold", () => {
+  it("names the controls the rep will see in bold, as the running UI names them", () => {
     const bold = WORKFLOW_STEPS.flatMap((s) => s.instruction.filter((p) => typeof p !== "string").map((p) => (p as { b: string }).b));
     expect(bold).toEqual([
       "Research",
       "Run first research batch",
-      "East Bay matches",
-      // Rows no longer open on a click: the source sits behind Details (docs/audit spec §2, wave 1).
-      "Details",
+      // The match row's disclosure (EVIDENCE_AND_DETAILS) holds the sources.
+      "Evidence & details",
       "Add to campaign",
       "Call",
       "Log outcome",
@@ -77,9 +89,7 @@ describe("Workflow copy", () => {
   });
 
   it("plain-text helper drops markup only", () => {
-    expect(instructionText(WORKFLOW_STEPS[4].instruction)).toBe(
-      "Choose Log outcome. If someone gives you a name and a time to call back, select Referral and Add callback, enter both, then choose Save & next.",
-    );
+    expect(instructionText(WORKFLOW_STEPS[4].instruction)).toBe("Choose Log outcome; add Referral or Add callback if you agreed one, then Save & next.");
   });
 
   it("links every step to its screen", () => {
@@ -111,8 +121,18 @@ describe("Workflow samples are fictional", () => {
     expect(SAMPLE.callbackReason).toBe("Callback · 10:00 AM PT");
   });
 
-  it("takes the opener from the product talk track", () => {
-    expect(SAMPLE_OPENER).toBe("Hi, this is Nick with Formic. Who oversees packaging at the Alameda plant?");
+  it("builds the call lines with the product's own call-prep builders, naming the configured rep or a labeled example", () => {
+    expect(SAMPLE_OPENER).toBe(receptionOpener(SAMPLE.exampleRep, "Alameda plant"));
+    expect(SAMPLE_OPENER).toBe("Hi, this is Sam Example with Formic. I'm trying to reach whoever oversees packing at the Alameda plant. Are you the right person?");
+    expect(sampleOpener("Dana Example")).toBe("Hi, this is Dana Example with Formic. I'm trying to reach whoever oversees packing at the Alameda plant. Are you the right person?");
+    expect(SAMPLE_ROUTE_LINE).toBe("Company line · Ask for the Alameda plant, then the production or packing manager");
+    expect(SAMPLE_QUESTION).toBe("How do finished loaves get packed for wholesale orders today?");
+  });
+
+  it("never presupposes a packing step (no bagging in sample phrases or questions)", () => {
+    // The sample site makes bread; the question names that product and asks openly how it is packed.
+    expect(unsupportedPresuppositions(SAMPLE_QUESTION, ["bread"])).toEqual([]);
+    expect(JSON.stringify(SAMPLE)).not.toMatch(/bag/i);
   });
 });
 
@@ -155,37 +175,50 @@ describe("Workflow markup", () => {
     });
   });
 
-  it("shows the specific controls each step names", () => {
+  it("crops each picture to the taught control: exactly one ringed target, numbered with its step, in an illustration frame", () => {
     const frames = [...html.matchAll(/role="img"/g)].map((m) => elementAt(html, html.lastIndexOf("<div", m.index!)));
-    expect(frames[0]).toContain("Run first research batch");
-    expect(frames[0]).toContain("Reference companies");
-    expect(frames[0]).toMatch(/Reference company[\s\S]*Company brief[\s\S]*East Bay matches/);
-    // A finished cell reads as its action (batchRows actionLabel), as on the shipping Research tab.
-    expect(frames[0]).toContain("Open brief");
-    expect(frames[0]).toContain("View 2 matches");
-    expect(frames[0]).toContain("2 eligible");
-    expect(frames[1]).toContain("East Bay matches");
-    expect(frames[1]).toMatch(/<strong[^>]*>Recurring variety-pack assembly<\/strong>/);
-    expect(frames[1]).toContain("Ask for: <strong>Fulfillment lead</strong>");
-    // Row order as shipped: facility → why it fits (with its kind) → route, then Details with the source.
-    expect(frames[1]).toMatch(/Example Kitting Co\.[\s\S]*Recurring variety-pack assembly[\s\S]*Workflow comparison[\s\S]*Facility switchboard[\s\S]*Ask for:[\s\S]*Details[\s\S]*example\.com/);
-    expect(frames[2].match(/<input[^>]*checked=""/g)).toHaveLength(2);
-    expect(frames[2]).toContain("Add to campaign");
-    expect(frames[2]).toContain("Review selection");
-    expect(frames[2]).toContain("Open call queue");
-    expect(frames[3]).toContain("(510) 555-0100");
-    expect(frames[3]).toContain("Facility switchboard");
-    expect(frames[3]).toMatch(/btn btn-primary[^"]*"[^>]*>[\s\S]*?Call<\/span>/);
-    expect(frames[3]).toContain("Copy number");
+    frames.forEach((frame, i) => {
+      expect(frame.match(/class="illus-target[^"]*"/g), `frame ${i + 1}`).toHaveLength(1);
+      expect(frame).toMatch(new RegExp(`class="illus-target[^"]*" data-step="${i + 1}"`));
+      expect(frame).toMatch(/<div class="illus [^"]*" inert="">/);
+      expect(frame).not.toMatch(/bag/i);
+    });
+  });
+
+  it("shows the specific controls each step names, with the shipping labels", () => {
+    const frames = [...html.matchAll(/role="img"/g)].map((m) => elementAt(html, html.lastIndexOf("<div", m.index!)));
+    const target = (frame: string) => plain(elementAt(frame, frame.lastIndexOf("<span", frame.indexOf('class="illus-target'))));
+    // 1 · the batch action, with one reference row in the Research table's columns.
+    expect(target(frames[0])).toBe("Run first research batch");
+    expect(plain(frames[0])).toMatch(/Run first research batch Reference company Company brief Matches Example Crackers Co\. Queued Waiting on brief/);
+    // 2 · one match row: name and city, the fit sentence, the route with whom to ask for; Evidence & details ringed.
+    expect(target(frames[1])).toBe("Evidence & details");
+    expect(plain(frames[1])).toMatch(/Example Bakery Co\. Alameda, CA Baking documented here in 2024\. Packing method unconfirmed \(510\) 555-0100 Company line · Ask for the production or packing manager Evidence & details/);
+    // 3 · one checked row, the one-line selection bar, then the dialog's commit and the queue link.
+    expect(frames[2].match(/<input[^>]*checked=""/g)).toHaveLength(1);
+    expect(target(frames[2])).toBe("Add to campaign");
+    expect(plain(frames[2])).toMatch(/1 selected Add to campaign Create campaign with 1 facility → Open call queue/);
+    expect(frames[2]).not.toMatch(/Review selection|Add to campaign adds/);
+    // 4 · the number with Call (ringed) and Copy number, the routing line, then the opener callout.
+    expect(target(frames[3])).toBe("Call");
+    expect(plain(frames[3])).toContain(`(510) 555-0100 Call Copy number ${SAMPLE_ROUTE_LINE} Say this: ${SAMPLE_OPENER} Once routed, ask: ${SAMPLE_QUESTION}`);
+    // 5 · Referral pressed, Add callback on, Save & next ringed.
     expect(frames[4]).toMatch(/<button[^>]*aria-pressed="true"[^>]*>Referral<\/button>/);
-    expect(frames[4]).toContain("Add callback");
-    // The shipping field labels (OutcomeForm): Ask for (name), Role/title, Date, Time, Time zone.
-    expect(frames[4]).toMatch(/Ask for \(name\)[\s\S]*Role\/title/);
-    expect(frames[4]).toMatch(/Date[\s\S]*Time[\s\S]*Time zone/);
-    expect(frames[4]).toContain("Save &amp; next");
-    expect(frames[5]).toContain("Callback · 10:00 AM PT");
-    expect(frames[5]).toContain("Referred by Receptionist");
-    expect(frames[5]).toContain("Callback due");
-    expect(frames[5]).toContain("Handoff");
+    expect(frames[4]).toMatch(/<button[^>]*aria-pressed="true"[^>]*>[\s\S]*?Add callback<\/button>/);
+    expect(target(frames[4])).toBe("Save & next");
+    // 6 · the due banner: time and zone, the person and who referred them, the prior note.
+    expect(plain(frames[5])).toBe(`Example ${SAMPLE.callbackDue} ${SAMPLE.referredName} · ${SAMPLE.referredRole} · Referred by ${SAMPLE.referrer} on ${SAMPLE.referredOn} ${SAMPLE.priorNote}`);
+  });
+
+  it("the sample opener names the configured rep when the page passes it", () => {
+    const withRep = render({ sdrName: "Dana Example" });
+    expect(plain(withRep)).toContain(sampleOpener("Dana Example"));
+    expect(plain(withRep)).not.toContain(SAMPLE.exampleRep);
+  });
+
+  it("the match picture's scope line names the territory as a value when the page passes it", () => {
+    const withTerritory = render({ territoryName: "Harbor District" });
+    expect(plain(withTerritory)).toContain("Example bakery plants · 2 eligible · Harbor District");
+    expect(plain(html)).toContain("Example bakery plants · 2 eligible Example Bakery Co.");
   });
 });

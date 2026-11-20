@@ -1,8 +1,9 @@
 /**
  * Workflow tab content. Step titles and instructions are the literal copy from DESIGN.md
- * ("Workflow tab · ready-to-use copy"); tests/workflow-copy.test.ts compares them with the table verbatim.
- * Bold runs are the names of visible controls / screens and render as <strong>.
- * Step 1 adapts to a workspace whose batch has already run (researchState.ts); the copy here is the fresh workspace.
+ * ("Workflow tab · ready-to-use copy"); tests/workflow-copy.test.ts compares them with the table verbatim. One short
+ * instruction per step (decision 11); bold runs are the names of visible controls and render as <strong>; every one is a
+ * guide control (guide.ts quickStartControl, tests/workflow-guide.test.ts). Step 1 adapts to a workspace whose batch has
+ * already run (researchState.ts); the copy here is the fresh workspace.
  */
 
 /** A run of instruction text; `b` marks a bold control or screen name. */
@@ -45,6 +46,8 @@ export interface WorkflowStep {
   previewLabel: string;
   /** Labels for the "reopen" illustration. */
   previewData?: ReopenPreviewData;
+  /** A short aside under the links (step 1: why saved research is shown while live research needs setup). */
+  note?: string;
 }
 
 const RESEARCH: WorkflowLink = { href: "/research", label: "Open Research" };
@@ -56,86 +59,55 @@ export const WORKFLOW_STEPS: readonly WorkflowStep[] = [
   {
     n: 1,
     title: "1. Run the research",
-    instruction: [
-      "Open ",
-      { b: "Research" },
-      " and choose ",
-      { b: "Run first research batch" },
-      ". You’ll get a brief for each reference company, followed by its East Bay matches.",
-    ],
+    instruction: ["Open ", { b: "Research" }, " and choose ", { b: "Run first research batch" }, "."],
     links: [RESEARCH],
     preview: "research",
     previewLabel:
-      "Example of the Research screen: the orange Run first research batch button above the Reference companies section, with a row in the columns Reference company, Company brief and East Bay matches. After the run the brief cell reads Open brief and the matches cell reads View 2 matches, 2 eligible.",
+      "Example of the Research screen, cropped to the Run first research batch button, which is ringed, with one reference company row beneath it.",
   },
   {
     n: 2,
     title: "2. Check a match",
-    instruction: [
-      "Open ",
-      { b: "East Bay matches" },
-      " beside a company. Each row shows the facility, why it fits, and whom to ask for; choose ",
-      { b: "Details" },
-      " for the source.",
-    ],
+    instruction: ["Open a match list and read each row’s reason, route and role; ", { b: "Evidence & details" }, " shows the source."],
     links: [RESEARCH],
     preview: "match",
     previewLabel:
-      "Example of an East Bay matches row: the facility name and city, why it fits with the shared workflow Recurring variety-pack assembly in bold and the label Workflow comparison, the route Facility switchboard with Ask for: Fulfillment lead, and the open Details showing a source chip.",
+      "Example of one match row: the facility name and city, one sentence on why it fits with its year, the route with the role to ask for, and the ringed Evidence & details button.",
   },
   {
     n: 3,
     title: "3. Build a call list",
-    instruction: ["Select the facilities you want, choose ", { b: "Add to campaign" }, ", then open that campaign to start calling."],
+    instruction: ["Tick the facilities you want, then choose ", { b: "Add to campaign" }, "."],
     links: [RESEARCH, CAMPAIGNS],
     preview: "campaign",
     previewLabel:
-      "Example of selected results: two facility rows are checked, which reveals the selection bar with 2 selected, Review selection and the Add to campaign button, then the result Added 2 with an Open call queue link.",
+      "Example of a selection: one facility row with its checkbox ticked, and below it the selection bar reading 1 selected with the ringed Add to campaign button. In the dialog that opens, the button reads Create campaign with 1 facility, then the result offers Open call queue.",
   },
   {
     n: 4,
     title: "4. Make the call",
-    instruction: [
-      "Choose a facility and press ",
-      { b: "Call" },
-      ". Use the opener beside the number. If you reach the main office, ask for the role shown.",
-    ],
+    instruction: ["Choose a facility, press ", { b: "Call" }, " and read the opener."],
     links: [CALLS],
     preview: "call",
     previewLabel:
-      "Example of the selected call: Ask for Packaging lead, a sample phone number with the orange Call button and a Copy number button, the route Facility switchboard, and under Say the opener to read aloud.",
+      "Example of the selected call: a sample phone number with the ringed Call button and Copy number, the routing line saying whom to ask for, and the opener to read aloud with the question to ask once routed.",
   },
   {
     n: 5,
     title: "5. Keep the next step",
-    instruction: [
-      "Choose ",
-      { b: "Log outcome" },
-      ". If someone gives you a name and a time to call back, select ",
-      { b: "Referral" },
-      " and ",
-      { b: "Add callback" },
-      ", enter both, then choose ",
-      { b: "Save & next" },
-      ".",
-    ],
+    instruction: ["Choose ", { b: "Log outcome" }, "; add ", { b: "Referral" }, " or ", { b: "Add callback" }, " if you agreed one, then ", { b: "Save & next" }, "."],
     links: [CALLS],
     preview: "outcome",
-    previewLabel:
-      "Example of the Log outcome form: the outcome Referral is selected, revealing Ask for (name) and Role/title; Add callback is on, showing Date, Time and Time zone; the primary button reads Save & next.",
+    previewLabel: "Example of the Log outcome form, cropped to the Referral outcome pressed, Add callback turned on, and the ringed Save & next button.",
   },
   {
     n: 6,
     title: "6. Pick up the conversation",
-    instruction: [
-      "Open ",
-      { b: "Calls" },
-      " when the callback is due. The person’s name, who referred you, and your prior notes will be there. For a booked meeting, open its handoff for the territory rep.",
-    ],
+    instruction: ["When a callback is due, open ", { b: "Calls" }, ": the person, who referred you and your note are there."],
     links: [CALLS, HANDOFFS],
     preview: "callback",
     previewLabel:
-      "Example of a due callback in Calls: the queue row reads Callback · 10:00 AM PT, and the selected call shows Callback due with the referred contact, who referred them and the prior note. Below, a booked meeting in Handoffs lists the facility, the meeting and its owner.",
+      "Example of a due callback in Calls: the banner Callback due · 10:00 AM PT, then the referred person with who referred them, and the prior note.",
   },
 ];
 

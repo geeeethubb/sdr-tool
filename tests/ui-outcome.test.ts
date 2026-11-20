@@ -39,7 +39,7 @@ function followUp(over: Partial<FollowUpView> = {}): FollowUpView {
     dueTimezone: TZ,
     dueLocal: "2026-11-19T10:00",
     windowNote: "after 10",
-    owner: "Nick",
+    owner: "Sam Rep (Fixture)",
     action: "Call back Dana",
     status: "open",
     attempts: 0,

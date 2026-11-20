@@ -8,25 +8,40 @@ import type { DB } from "../db";
 import type {
   AddMembersRequest,
   AddMembersResponse,
+  AddPlan,
+  AddPlanFacility,
+  AddPlanNote,
+  AddPreview,
   CampaignMemberView,
   CampaignSummary,
   CampaignView,
   CreateCampaignRequest,
+  CreateCampaignWithMembersResponse,
   FacilityCard,
   FollowUpView,
   UpdateMembersRequest,
 } from "../api-types";
-import type { CallOutcome } from "../types";
-import { badRequest, notFound } from "../http";
-import { canonicalOf, facilityCards, facilityDisplayName, followUpViews, reviewReasons } from "../read";
+import type { CallOutcome, TerritoryStatus } from "../types";
+import { CAMPAIGN_NAME_MAX } from "../types";
+import { parseJson } from "../db";
+import { HttpError, badRequest, notFound } from "../http";
+import { canonicalOf, effectiveResultStatus, facilityCards, facilityDisplayName, followUpViews, reviewReasons } from "../read";
 import { newId, nowIso } from "../util/ids";
 import { audit } from "../repo";
+import { dueCallbacksByCampaign } from "../calls/start";
+import { nothingToAddLabel } from "../client/vocabulary";
 
 /* ------------------------------------------------------------------ */
 /* Request schemas (shared with the route handlers)                    */
 /* ------------------------------------------------------------------ */
 
-export const CAMPAIGN_NAME_MAX = 80;
+/** One limit for client and server (docs/pilot/IMPLEMENTATION_PLAN.md decision 3); defined in types.ts. */
+export { CAMPAIGN_NAME_MAX };
+
+/** Most facilities one picker opening may create a campaign with or preview (B9). */
+export const MAX_SELECTION = 200;
+
+const idList = z.array(z.string().trim().min(1).max(100)).max(2000);
 
 export const createCampaignSchema = z.object({
   name: z
@@ -38,9 +53,19 @@ export const createCampaignSchema = z.object({
     .max(500)
     .nullish()
     .transform((s) => (s && s.trim() ? s.trim() : undefined)),
+  /** Create and add in one transaction (decision 3). */
+  facilityIds: z
+    .array(z.string().trim().min(1, "Empty facility id").max(100))
+    .min(1, "Select at least one facility")
+    .max(MAX_SELECTION, `Select at most ${MAX_SELECTION} facilities`)
+    .optional(),
+  fromSearchId: z.string().trim().min(1).max(100).nullish(),
+  /** One per picker opening: a repeat returns the first result and creates nothing. */
+  requestKey: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{8,100}$/, "Invalid request key")
+    .nullish(),
 });
-
-const idList = z.array(z.string().trim().min(1).max(100)).max(2000);
 
 export const addMembersSchema = z.object({
   facilityIds: idList.min(1, "Select at least one facility"),
@@ -141,6 +166,7 @@ function summarize(
   callable: (facilityId: string) => boolean,
   stats: { attempts: number; lastAt: string | null } | undefined,
   siteOf: (facilityId: string) => string = (id) => id,
+  dueCallbackCount?: number,
 ): CampaignSummary {
   return {
     id: c.id,
@@ -154,6 +180,7 @@ function summarize(
     lastActivityAt: stats?.lastAt ?? null,
     createdAt: c.created_at,
     updatedAt: c.updated_at,
+    ...(dueCallbackCount === undefined ? {} : { dueCallbackCount }),
   };
 }
 
@@ -162,7 +189,7 @@ function summarize(
 /* ------------------------------------------------------------------ */
 
 /** All campaigns with stored counts; active first, then most recently worked/updated. */
-export function listCampaigns(db: DB): CampaignSummary[] {
+export function listCampaigns(db: DB, now: Date = new Date()): CampaignSummary[] {
   const campaigns = db.prepare(`SELECT * FROM campaigns`).all() as CampaignRow[];
   if (!campaigns.length) return [];
   const members = db
@@ -184,7 +211,11 @@ export function listCampaigns(db: DB): CampaignSummary[] {
     db,
     campaigns.map((c) => c.id),
   );
-  const summaries = campaigns.map((c) => summarize(c, byCampaign.get(c.id) ?? [], (fid) => callableEligible(cards.get(siteOf(fid))), stats.get(c.id), siteOf));
+  // Callbacks due now for each campaign's active members (the Calls start rule; archived campaigns have none).
+  const due = dueCallbacksByCampaign(db, now).perCampaign;
+  const summaries = campaigns.map((c) =>
+    summarize(c, byCampaign.get(c.id) ?? [], (fid) => callableEligible(cards.get(siteOf(fid))), stats.get(c.id), siteOf, c.status === "active" ? (due.get(c.id) ?? 0) : 0),
+  );
   const recency = (s: CampaignSummary) => (s.lastActivityAt && s.lastActivityAt > s.updatedAt ? s.lastActivityAt : s.updatedAt);
   return summaries.sort(
     (a, b) =>
@@ -274,118 +305,411 @@ export function createCampaign(db: DB, input: CreateCampaignRequest, now: Date =
  * (selecting the same site twice adds it once); a previously removed member is reactivated at the end.
  * New members are appended in request order. Unknown facility ids reject the whole request.
  *
- * Credibility review (decision 5): a linked duplicate maps to its canonical facility (selecting both adds one member,
- * reported in `mapped`); a facility that needs review is held, not added (reported in `held` with its reason) until a
- * rep confirms it. Existing members are never removed.
+ * The plan (planAdd) is the same one the picker previews: a linked duplicate maps to its canonical facility (selecting
+ * both adds one member, reported in `mapped`); a facility that needs review is held, not added (reported in `held`
+ * with its reason) until a rep confirms it. Existing members are never removed. Plan and apply run in one transaction.
  */
 export function addMembers(db: DB, campaignId: string, req: AddMembersRequest, now: Date = new Date()): AddMembersResponse {
   const parsed = addMembersSchema.parse(req);
-  const requested = uniqueInOrder(parsed.facilityIds);
   const fromSearchId = parsed.fromSearchId ?? null;
   const ts = nowIso(now);
-  const held: NonNullable<AddMembersResponse["held"]> = [];
-  const mapped: NonNullable<AddMembersResponse["mapped"]> = [];
-
-  const result = db.transaction(() => {
+  const out = db.transaction(() => {
     const c = getCampaignRow(db, campaignId);
     if (!c) throw notFound("Campaign");
-    if (fromSearchId) {
-      const s = db.prepare(`SELECT id FROM saved_searches WHERE id = ?`).get(fromSearchId);
-      if (!s) throw badRequest("Saved search not found", { fromSearchId });
+    checkSearch(db, fromSearchId);
+    const plan = planAdd(db, campaignId, parsed.facilityIds, fromSearchId);
+    rejectUnknown(plan);
+    const applied = applyPlan(db, campaignId, plan, fromSearchId, ts);
+    if (applied.added > 0) {
+      const detail: AddAudit = {
+        added: applied.added,
+        alreadyPresent: applied.alreadyPresent,
+        fromSearchId,
+        held: plan.held,
+        mapped: plan.mapped,
+        alreadyPresentFacilityIds: plan.alreadyPresentFacilityIds,
+        plan,
+      };
+      audit(db, "campaign", campaignId, "add_members", detail);
     }
-    const known = new Set(
-      (db.prepare(`SELECT id FROM facilities WHERE id IN (${inList(requested.length)})`).all(...requested) as { id: string }[]).map(
-        (r) => r.id,
-      ),
-    );
-    const missing = requested.filter((id) => !known.has(id));
-    if (missing.length) throw badRequest(`${missing.length === 1 ? "A selected facility was" : `${missing.length} selected facilities were`} not found`, { missing });
-
-    // Linked duplicates → their canonical facility (unless the linked record itself is already a member).
-    const activeNow = new Set(
-      (
-        db
-          .prepare(`SELECT facility_id FROM campaign_members WHERE campaign_id = ? AND status = 'active' AND facility_id IN (${inList(requested.length)})`)
-          .all(campaignId, ...requested) as { facility_id: string }[]
-      ).map((r) => r.facility_id),
-    );
-    const canonical = new Map(
-      (
-        db
-          .prepare(`SELECT facility_id, canonical_facility_id FROM facility_links WHERE relation = 'same_site' AND facility_id IN (${inList(requested.length)})`)
-          .all(...requested) as { facility_id: string; canonical_facility_id: string }[]
-      ).map((r) => [r.facility_id, r.canonical_facility_id]),
-    );
-    const facilityIds = uniqueInOrder(
-      requested.map((fid) => {
-        const to = canonical.get(fid);
-        if (!to || to === fid || activeNow.has(fid)) return fid;
-        mapped.push({ fromFacilityId: fid, toFacilityId: to });
-        return to;
-      }),
-    );
-    const review = new Map(
-      (
-        db
-          .prepare(`SELECT id, name, display_name, review_status, review_reasons_json FROM facilities WHERE id IN (${inList(facilityIds.length)})`)
-          .all(...facilityIds) as { id: string; name: string; display_name: string | null; review_status: string; review_reasons_json: string }[]
-      ).map((r) => [r.id, r]),
-    );
-
-    const existing = new Map(
-      (
-        db
-          .prepare(`SELECT id, facility_id, status FROM campaign_members WHERE campaign_id = ? AND facility_id IN (${inList(facilityIds.length)})`)
-          .all(campaignId, ...facilityIds) as { id: string; facility_id: string; status: string }[]
-      ).map((r) => [r.facility_id, r]),
-    );
-    const maxPos = (db.prepare(`SELECT MAX(position) AS p FROM campaign_members WHERE campaign_id = ?`).get(campaignId) as { p: number | null }).p;
-    let next = (maxPos ?? 0) + 1;
-    let added = 0;
-    let alreadyPresent = 0;
-    const insert = db.prepare(
-      `INSERT INTO campaign_members (id, campaign_id, facility_id, position, status, added_from_search_id, added_at)
-       VALUES (?, ?, ?, ?, 'active', ?, ?) ON CONFLICT(campaign_id, facility_id) DO NOTHING`,
-    );
-    const reactivate = db.prepare(
-      `UPDATE campaign_members SET status = 'active', position = ?, added_at = ?, added_from_search_id = COALESCE(?, added_from_search_id)
-       WHERE id = ? AND status = 'removed'`,
-    );
-    for (const fid of facilityIds) {
-      const cur = existing.get(fid);
-      if (cur && cur.status === "active") {
-        alreadyPresent++;
-        continue;
-      }
-      const rv = review.get(fid);
-      if (rv && (rv.review_status === "needs_review" || rv.review_status === "linked")) {
-        held.push({
-          facilityId: fid,
-          name: facilityDisplayName(rv),
-          reason: reviewReasons(rv.review_reasons_json)[0]?.text ?? "Needs review: confirm the site before calling.",
-        });
-        continue;
-      }
-      if (cur) {
-        if (reactivate.run(next, ts, fromSearchId, cur.id).changes > 0) {
-          added++;
-          next++;
-        } else alreadyPresent++;
-        continue;
-      }
-      if (insert.run(newId("cm"), campaignId, fid, next, fromSearchId, ts).changes > 0) {
-        added++;
-        next++;
-      } else alreadyPresent++;
-    }
-    if (added > 0) {
-      db.prepare(`UPDATE campaigns SET updated_at = ? WHERE id = ?`).run(ts, campaignId);
-      audit(db, "campaign", campaignId, "add_members", { added, alreadyPresent, fromSearchId, held: held.length, mapped: mapped.length });
-    }
-    return { added, alreadyPresent };
+    return { ...applied, plan };
   })();
+  return {
+    added: out.added,
+    alreadyPresent: out.alreadyPresent,
+    campaign: getCampaignView(db, campaignId, now)!,
+    held: out.plan.held,
+    mapped: out.plan.mapped,
+    alreadyPresentFacilityIds: out.plan.alreadyPresentFacilityIds,
+    plan: out.plan,
+  };
+}
 
-  return { ...result, campaign: getCampaignView(db, campaignId, now)!, held, mapped };
+/* ------------------------------------------------------------------ */
+/* Add plan (docs/pilot/IMPLEMENTATION_PLAN.md decision 3): one planner  */
+/* for the preview and the commit                                      */
+/* ------------------------------------------------------------------ */
+
+interface PlanFacilityRow {
+  id: string;
+  name: string;
+  display_name: string | null;
+  city: string | null;
+  state: string | null;
+  territory_status: TerritoryStatus;
+  review_status: string | null;
+  review_reasons_json: string | null;
+}
+
+/** Facilities that are the selected site of a brief seeding ≥1 saved search (a reference company's own site). */
+function referenceSiteIds(db: DB, ids: string[]): Set<string> {
+  if (!ids.length) return new Set();
+  return new Set(
+    (
+      db
+        .prepare(
+          `SELECT DISTINCT b.facility_id AS id FROM briefs b
+           WHERE b.facility_id IN (${inList(ids.length)}) AND EXISTS (SELECT 1 FROM saved_searches s WHERE s.reference_brief_id = b.id)`,
+        )
+        .all(...ids) as { id: string }[]
+    ).map((r) => r.id),
+  );
+}
+
+/** Facilities whose result in `searchId` is held for review (the facility itself may be eligible). */
+function heldInSearch(db: DB, searchId: string | null, ids: string[]): Set<string> {
+  if (!searchId || !ids.length) return new Set();
+  const rows = db
+    .prepare(
+      `SELECT r.facility_id, r.review_status, f.review_status AS f_status, f.review_reasons_json AS f_reasons
+       FROM search_results r JOIN facilities f ON f.id = r.facility_id
+       WHERE r.saved_search_id = ? AND r.facility_id IN (${inList(ids.length)})`,
+    )
+    .all(searchId, ...ids) as { facility_id: string; review_status: string | null; f_status: string | null; f_reasons: string | null }[];
+  return new Set(rows.filter((r) => effectiveResultStatus(r.review_status, r.f_status, r.f_reasons) === "needs_review").map((r) => r.facility_id));
+}
+
+/**
+ * What adding these facilities would do, read-only (decision 3). The preview and the commit both call it, so the
+ * preview's counts are the commit's counts:
+ *   - exact repeats in the request count once; unknown ids are listed in `unknown` and never counted;
+ *   - a linked (same-site) record maps to its canonical facility (unless that record is itself already a member), and
+ *     a second record of a site already in the request is "duplicate_in_request";
+ *   - a facility already an active member is "already_member"; a facility held for review (or linked) is "held";
+ *   - everything else is added. Notes report, never block (the product rules are unchanged): outside the territory or
+ *     unverified, a reference company's own site, do-not-contact, a Formic customer, no callable number, held in the
+ *     source search.
+ * `campaignId` null plans a new campaign (nothing is a member yet).
+ */
+export function planAdd(db: DB, campaignId: string | null, facilityIds: readonly string[], fromSearchId?: string | null): AddPlan {
+  const requested = uniqueInOrder(facilityIds);
+  const known = requested.length
+    ? new Set((db.prepare(`SELECT id FROM facilities WHERE id IN (${inList(requested.length)})`).all(...requested) as { id: string }[]).map((r) => r.id))
+    : new Set<string>();
+  const unknown = requested.filter((id) => !known.has(id));
+  const ids = requested.filter((id) => known.has(id));
+
+  const members = campaignId
+    ? new Map(
+        (db.prepare(`SELECT facility_id, status FROM campaign_members WHERE campaign_id = ?`).all(campaignId) as { facility_id: string; status: string }[]).map((r) => [
+          r.facility_id,
+          r.status,
+        ]),
+      )
+    : new Map<string, string>();
+  const canonical = canonicalOf(db, ids);
+  const mapped: AddPlan["mapped"] = [];
+  const target = new Map<string, string>();
+  for (const fid of ids) {
+    const to = canonical.get(fid);
+    // A linked record already in the campaign stays itself (it is already present); otherwise it maps to its site.
+    if (!to || to === fid || members.get(fid) === "active") target.set(fid, fid);
+    else {
+      target.set(fid, to);
+      mapped.push({ fromFacilityId: fid, toFacilityId: to });
+    }
+  }
+  const targets = [...new Set(target.values())];
+  const rows = targets.length
+    ? new Map(
+        (
+          db
+            .prepare(
+              `SELECT id, name, display_name, city, state, territory_status, review_status, review_reasons_json FROM facilities WHERE id IN (${inList(targets.length)})`,
+            )
+            .all(...targets) as PlanFacilityRow[]
+        ).map((r) => [r.id, r]),
+      )
+    : new Map<string, PlanFacilityRow>();
+  const cards = facilityCards(db, targets);
+  const references = referenceSiteIds(db, targets);
+  const heldThere = heldInSearch(db, fromSearchId ?? null, targets);
+
+  const facilities: AddPlanFacility[] = [];
+  const held: AddPlan["held"] = [];
+  const alreadyPresentFacilityIds: string[] = [];
+  const noted: AddPlan["noted"] = {};
+  const planned = new Set<string>();
+  for (const fid of ids) {
+    const to = target.get(fid)!;
+    const r = rows.get(to);
+    if (!r) continue;
+    const card = cards.get(to);
+    const base = {
+      facilityId: fid,
+      canonicalId: to,
+      name: facilityDisplayName(r),
+      city: r.city,
+      state: r.state,
+      territoryStatus: r.territory_status,
+    };
+    if (planned.has(to)) {
+      facilities.push({ ...base, outcome: "duplicate_in_request", reason: null, notes: [] });
+      continue;
+    }
+    planned.add(to);
+    if (members.get(to) === "active") {
+      alreadyPresentFacilityIds.push(to);
+      facilities.push({ ...base, outcome: "already_member", reason: null, notes: [] });
+      continue;
+    }
+    if (r.review_status === "needs_review" || r.review_status === "linked") {
+      const reason = reviewReasons(r.review_reasons_json)[0]?.text ?? "Needs review: confirm the site before calling.";
+      held.push({ facilityId: to, name: base.name, reason });
+      facilities.push({ ...base, outcome: "held", reason, notes: [] });
+      continue;
+    }
+    const notes: AddPlanNote[] = [];
+    if (r.territory_status !== "inside" && references.has(to)) notes.push("reference_site");
+    else if (r.territory_status === "outside") notes.push("outside_territory");
+    else if (r.territory_status === "unverified") notes.push("territory_unverified");
+    if (card?.dnc) notes.push("do_not_contact");
+    if (card?.crmStatus === "customer") notes.push("customer");
+    if (card && !card.dnc && !card.callable) notes.push("needs_number");
+    if (heldThere.has(to) || heldThere.has(fid)) notes.push("held_in_search");
+    for (const n of notes) noted[n] = (noted[n] ?? 0) + 1;
+    facilities.push({ ...base, outcome: "add", reason: null, notes });
+  }
+  return {
+    campaignId,
+    willAdd: facilities.filter((f) => f.outcome === "add").length,
+    alreadyPresent: alreadyPresentFacilityIds.length,
+    alreadyPresentFacilityIds,
+    held,
+    mapped,
+    facilities,
+    unknown,
+    noted,
+  };
+}
+
+/**
+ * Apply a plan inside the caller's transaction: insert (or reactivate) every "add" facility, appended in request order.
+ * Returns how many rows changed; an add that finds the member already active (a concurrent add) counts as present.
+ */
+function applyPlan(db: DB, campaignId: string, plan: AddPlan, fromSearchId: string | null, ts: string): { added: number; alreadyPresent: number } {
+  const adds = plan.facilities.filter((f) => f.outcome === "add").map((f) => f.canonicalId);
+  const existing = adds.length
+    ? new Map(
+        (
+          db
+            .prepare(`SELECT id, facility_id, status FROM campaign_members WHERE campaign_id = ? AND facility_id IN (${inList(adds.length)})`)
+            .all(campaignId, ...adds) as { id: string; facility_id: string; status: string }[]
+        ).map((r) => [r.facility_id, r]),
+      )
+    : new Map<string, { id: string; facility_id: string; status: string }>();
+  const maxPos = (db.prepare(`SELECT MAX(position) AS p FROM campaign_members WHERE campaign_id = ?`).get(campaignId) as { p: number | null }).p;
+  let next = (maxPos ?? 0) + 1;
+  let added = 0;
+  let alreadyPresent = plan.alreadyPresent;
+  const insert = db.prepare(
+    `INSERT INTO campaign_members (id, campaign_id, facility_id, position, status, added_from_search_id, added_at)
+     VALUES (?, ?, ?, ?, 'active', ?, ?) ON CONFLICT(campaign_id, facility_id) DO NOTHING`,
+  );
+  const reactivate = db.prepare(
+    `UPDATE campaign_members SET status = 'active', position = ?, added_at = ?, added_from_search_id = COALESCE(?, added_from_search_id)
+     WHERE id = ? AND status = 'removed'`,
+  );
+  for (const fid of adds) {
+    const cur = existing.get(fid);
+    const changed = cur ? reactivate.run(next, ts, fromSearchId, cur.id).changes : insert.run(newId("cm"), campaignId, fid, next, fromSearchId, ts).changes;
+    if (changed > 0) {
+      added++;
+      next++;
+    } else alreadyPresent++;
+  }
+  if (added > 0) db.prepare(`UPDATE campaigns SET updated_at = ? WHERE id = ?`).run(ts, campaignId);
+  return { added, alreadyPresent };
+}
+
+function checkSearch(db: DB, fromSearchId: string | null): void {
+  if (!fromSearchId) return;
+  if (!db.prepare(`SELECT id FROM saved_searches WHERE id = ?`).get(fromSearchId)) throw badRequest("Saved search not found", { fromSearchId });
+}
+
+function rejectUnknown(plan: AddPlan): void {
+  const missing = plan.unknown;
+  if (missing.length) throw badRequest(`${missing.length === 1 ? "A selected facility was" : `${missing.length} selected facilities were`} not found`, { missing });
+}
+
+/** The audit detail of an add (the create transaction writes it too; a replayed create reads its counts back). */
+interface AddAudit {
+  added: number;
+  alreadyPresent: number;
+  fromSearchId: string | null;
+  held: AddPlan["held"];
+  mapped: AddPlan["mapped"];
+  alreadyPresentFacilityIds: string[];
+  plan: AddPlan;
+}
+
+/* ------------------------------------------------------------------ */
+/* Preview (GET /api/campaigns/add-preview)                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The picker's read-only preview (decision 3): the source search's stored name verbatim as the suggested campaign name
+ * (else the single facility's name; cut to CAMPAIGN_NAME_MAX), the plan for a new campaign and one plan per active
+ * campaign (most recent activity first). Unknown ids land in `unknown`; an unknown `from` gives fromSearch null.
+ */
+export function addPreview(db: DB, facilityIds: readonly string[], fromSearchId?: string | null): AddPreview {
+  const from = fromSearchId
+    ? ((db.prepare(`SELECT id, name FROM saved_searches WHERE id = ?`).get(fromSearchId) as { id: string; name: string } | undefined) ?? null)
+    : null;
+  const newCampaign = planAdd(db, null, facilityIds, from?.id ?? null);
+  const subjects = newCampaign.facilities.filter((f) => f.outcome !== "duplicate_in_request");
+  const single = subjects.length === 1 ? subjects[0].name : null;
+  const raw = from?.name ?? single;
+  const suggestedName = raw ? cutName(raw) : null;
+  const campaigns = listCampaigns(db)
+    .filter((c) => c.status === "active")
+    .map((c) => ({ ...planAdd(db, c.id, facilityIds, from?.id ?? null), campaignId: c.id, name: c.name }));
+  return { suggestedName, fromSearch: from, newCampaign, campaigns };
+}
+
+/** Collapse whitespace and cut to the shared name limit at a word boundary when one is near. */
+function cutName(name: string): string {
+  const s = name.replace(/\s+/g, " ").trim();
+  if (s.length <= CAMPAIGN_NAME_MAX) return s;
+  const cut = s.slice(0, CAMPAIGN_NAME_MAX);
+  const sp = cut.lastIndexOf(" ");
+  return (sp > CAMPAIGN_NAME_MAX * 0.6 ? cut.slice(0, sp) : cut).trim();
+}
+
+/** Parse `?ids=a,b&from=<searchId>`: 1–200 non-empty ids (400 `validation` otherwise); a blank `from` is none. */
+export function parseAddPreviewQuery(params: URLSearchParams): { ids: string[]; from: string | null } {
+  const raw = params.get("ids");
+  if (raw == null || !raw.trim()) throw badRequest("Select at least one facility");
+  const ids = raw.split(",").map((x) => x.trim());
+  if (ids.some((x) => !x)) throw badRequest("Empty facility id");
+  if (ids.length > MAX_SELECTION) throw badRequest(`Select at most ${MAX_SELECTION} facilities`);
+  if (ids.some((x) => x.length > 100)) throw badRequest("Invalid facility id");
+  const from = params.get("from")?.trim() || null;
+  return { ids, from };
+}
+
+/* ------------------------------------------------------------------ */
+/* Create with members (POST /api/campaigns with facilityIds)          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Create a campaign and add facilities in ONE transaction (decision 3), idempotent per picker `requestKey`
+ * (migration 4 `campaigns.create_key`):
+ *   - the plan is recomputed inside the transaction (a preview is never trusted);
+ *   - nothing to add (every facility held or a duplicate) → 409 `nothing_to_add` with the plan; no campaign row is
+ *     created and the key is not consumed;
+ *   - a repeated key returns that campaign's current state with the ORIGINAL added / alreadyPresent / held / mapped /
+ *     plan (from its first add_members audit row, written in the create transaction), `created: false`; nothing new is
+ *     created. Duplicate names stay allowed.
+ */
+export function createCampaignWithMembers(
+  db: DB,
+  input: CreateCampaignRequest,
+  now: Date = new Date(),
+): { status: 200 | 201; body: CreateCampaignWithMembersResponse } {
+  const parsed = createCampaignSchema.parse(input);
+  const facilityIds = parsed.facilityIds ?? [];
+  if (!facilityIds.length) throw badRequest("Select at least one facility");
+  const key = parsed.requestKey ?? null;
+  const ts = nowIso(now);
+
+  const replay = (): { status: 200; body: CreateCampaignWithMembersResponse } | null => {
+    if (!key) return null;
+    const row = db.prepare(`SELECT id FROM campaigns WHERE create_key = ?`).get(key) as { id: string } | undefined;
+    if (!row) return null;
+    const audited = db
+      .prepare(`SELECT detail_json FROM audit_log WHERE entity_type = 'campaign' AND entity_id = ? AND action = 'add_members' ORDER BY created_at, id LIMIT 1`)
+      .get(row.id) as { detail_json: string | null } | undefined;
+    const d = parseJson<Partial<AddAudit>>(audited?.detail_json ?? null, {});
+    const campaign = getCampaignView(db, row.id, now)!;
+    return {
+      status: 200,
+      body: {
+        created: false,
+        added: Number(d.added ?? 0),
+        alreadyPresent: Number(d.alreadyPresent ?? 0),
+        held: Array.isArray(d.held) ? d.held : [],
+        mapped: Array.isArray(d.mapped) ? d.mapped : [],
+        alreadyPresentFacilityIds: Array.isArray(d.alreadyPresentFacilityIds) ? d.alreadyPresentFacilityIds : [],
+        ...(d.plan ? { plan: d.plan } : {}),
+        campaign,
+      },
+    };
+  };
+
+  const run = db.transaction(() => {
+    const again = replay();
+    if (again) return again;
+    checkSearch(db, parsed.fromSearchId ?? null);
+    const plan = planAdd(db, null, facilityIds, parsed.fromSearchId ?? null);
+    rejectUnknown(plan);
+    if (plan.willAdd === 0) throw new HttpError(409, nothingToAddLabel(plan), "nothing_to_add", plan);
+    const id = newId("cmp");
+    db.prepare(`INSERT INTO campaigns (id, name, description, status, create_key, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?)`).run(
+      id,
+      parsed.name,
+      parsed.description ?? null,
+      key,
+      ts,
+      ts,
+    );
+    audit(db, "campaign", id, "create", { name: parsed.name, requestKey: key });
+    const applied = applyPlan(db, id, { ...plan, campaignId: id }, parsed.fromSearchId ?? null, ts);
+    const final: AddPlan = { ...plan, campaignId: id };
+    const detail: AddAudit = {
+      added: applied.added,
+      alreadyPresent: applied.alreadyPresent,
+      fromSearchId: parsed.fromSearchId ?? null,
+      held: plan.held,
+      mapped: plan.mapped,
+      alreadyPresentFacilityIds: plan.alreadyPresentFacilityIds,
+      plan: final,
+    };
+    audit(db, "campaign", id, "add_members", detail);
+    return {
+      status: 201 as const,
+      body: {
+        created: true,
+        added: applied.added,
+        alreadyPresent: applied.alreadyPresent,
+        held: plan.held,
+        mapped: plan.mapped,
+        alreadyPresentFacilityIds: plan.alreadyPresentFacilityIds,
+        plan: final,
+        campaign: getCampaignView(db, id, now)!,
+      },
+    };
+  });
+  try {
+    return run();
+  } catch (e) {
+    // Another connection created the campaign for this key between our check and the insert: return that one.
+    if (key && e instanceof Error && /UNIQUE constraint failed: campaigns\.create_key/.test(e.message)) {
+      const again = replay();
+      if (again) return again;
+    }
+    throw e;
+  }
 }
 
 /**

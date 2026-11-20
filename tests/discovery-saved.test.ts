@@ -17,6 +17,14 @@ import { executeDiscovery, getSavedSearchView, listSavedSearches, matchReasonsFo
 import type { ResearchContext } from "@/lib/research/context";
 import type { CompanyResearchInput, DiscoveryInput } from "@/lib/types";
 import type { CompanyResearchResult, DiscoveryResult } from "@/lib/research/context";
+import { SAVED_CORPUS } from "@/lib/saved/load";
+import { acceptedFacilityTags } from "@/lib/review/content";
+import { unsupportedPresuppositions } from "@/lib/questions";
+
+/** Canonical values the site confirms (verified + accepted): the only steps a question may name. */
+function confirmedAt(db: DB, facilityId: string): string[] {
+  return acceptedFacilityTags(db, facilityId).map((t) => t.value.toLowerCase());
+}
 
 const NOW = new Date("2026-11-19T17:00:00.000Z");
 
@@ -81,7 +89,8 @@ describe("offline first batch with the saved corpus", () => {
     expect(b.content.companies.operator.name).toBe("Rosseau Inc.");
     expect(b.content.companies.parent.name).toBe("Dare Foods");
     expect(b.content.whoKnowsTheWork.bestRoute?.summary).toBe("Direct business line (289) 925-8633 · Dan Robinson · dated Aug 7, 2025");
-    expect(b.content.talkTrack.question).toBe("Who owns the handoff from packaged crackers to shipping cases?");
+    // The corpus question no longer presupposes case packing (only a hypothesis at the site) — BC3.
+    expect(b.content.talkTrack.question).toBe("How do finished crackers get packed for shipping today?");
     expect(b.content.site.whatHappensHere.text).toBe("Production plant — crackers");
     expect(b.evidence.some((e) => e.provenance === "saved" && e.source?.url.includes("goed.nv.gov"))).toBe(true);
   });
@@ -133,7 +142,7 @@ describe("offline first batch with the saved corpus", () => {
     expect(fire.unconfirmed).toContain("Manual case packing?");
     expect(fire.facility.bestPhone?.display).toBe("(510) 868-0142");
     // The footer number is a company line, and a retrieval date is never called "published" (spec §3, U1 §2.6–2.7).
-    expect(fire.nextAction).toMatch(/^Company line · page date unknown, retrieved /);
+    expect(fire.nextAction).toMatch(/^Company line · Ask for the Alameda Point bakery, then the production or packing manager · page date unknown, retrieved /);
     expect(fire.nextAction).not.toContain("868-0142");
     expect(fire.evidence.length).toBeGreaterThan(0);
     // Saved research stays readable: the public record that states the address, with its original date.
@@ -144,12 +153,33 @@ describe("offline first batch with the saved corpus", () => {
     expect(fire.whatHappens?.quote).toBeTruthy();
     expect(fire.whatHappens?.source).not.toBeNull();
     expect(fire.askFor).toBe("Production / packing manager");
-    expect(fire.openingQuestion).toBe("How are bagged loaves grouped into wholesale orders?");
+    // The fixed corpus question (bagging is only a hypothesis there), never the stored presupposing one (C1, C4).
+    expect(fire.openingQuestion).toBe("How do finished loaves get packed for wholesale orders today?");
     expect(fire.alsoIn.map((a) => a.searchName)).toContain("Saved East Bay public records");
     const tcho = v.results.find((r) => /TCHO/.test(r.facility.name))!;
     // Comparable product only, no shared work step documented: a product comparison (U1 §2.4), never a workflow peer.
     expect(tcho.matchKind).toBe("product_comparison");
     expect(tcho.unconfirmed).toContain("Case packing?");
+  });
+
+  it("every saved-corpus question names only what its site confirms (BC3)", () => {
+    for (const f of SAVED_CORPUS.facilities) {
+      if (!f.question) continue;
+      const id = facilityIdByName(db, f.name);
+      expect(unsupportedPresuppositions(f.question, confirmedAt(db, id)), f.name).toEqual([]);
+    }
+  });
+
+  it("briefs built from saved research presuppose nothing the site does not confirm (BC2)", () => {
+    for (const slot of [1, 2, 3]) {
+      const b = getBriefView(db, company[slot].res.briefId!)!;
+      const t = b.content.talkTrack;
+      const confirmed = b.facilityId ? confirmedAt(db, b.facilityId) : [];
+      for (const text of [t.question, t.operatorOpener, t.switchboardOpener, ...t.followUps, b.content.nextStep]) {
+        expect(unsupportedPresuppositions(text, confirmed), text).toEqual([]);
+      }
+      expect(t.switchboardOpener).toMatch(/^Hi, this is \S+ with Formic\. /);
+    }
   });
 
   it("World Pantry and True Story searches find no saved match and say what was searched", () => {

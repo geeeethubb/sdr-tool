@@ -70,14 +70,26 @@ describe("app header", () => {
 });
 
 describe("globals.css", () => {
-  it("sets the type scale: 16px / 1.5 body, 14px metadata, 20px section and 24px page titles, 70ch prose", () => {
+  // Pilot pass decision 10 (docs/pilot/IMPLEMENTATION_PLAN.md F8) supersedes the earlier 24px titles / 70ch measure.
+  it("sets the type scale in rem (16/14/20/28 px at the default root): 1.5 body, metadata, section and page titles (26px at <=720), 35em prose", () => {
     const htmlBody = CSS.slice(CSS.indexOf("html,\nbody {"), CSS.indexOf("}", CSS.indexOf("html,\nbody {")));
-    expect(htmlBody).toContain("font-size: 16px;");
+    expect(htmlBody).toContain("font-size: 100%;");
     expect(htmlBody).toContain("line-height: 1.5;");
-    expect(rule(CSS, ".small")).toContain("font-size: 14px");
-    expect(rule(CSS, "h1")).toContain("font-size: 24px");
-    expect(rule(CSS, "h2")).toContain("font-size: 20px");
-    expect(rule(CSS, ".prose")).toContain("max-width: 70ch");
+    expect(rule(CSS, ".small")).toContain("font-size: var(--fs-meta)");
+    expect(rule(CSS, "h1")).toContain("font-size: var(--fs-title)");
+    expect(ROOT_BLOCK).toMatch(/--fs-title:\s*1\.75rem;/);
+    const phoneRoot = CSS.slice(CSS.indexOf("@media (max-width: 720px) {\n  :root {"));
+    expect(rule(phoneRoot, "  :root")).toMatch(/--fs-title:\s*1\.625rem;/);
+    expect(rule(CSS, "h2")).toContain("font-size: var(--fs-section)");
+    expect(ROOT_BLOCK).toMatch(/--fs-section:\s*1\.25rem;/);
+    expect(rule(CSS, ".prose")).toContain("max-width: var(--measure)");
+    expect(ROOT_BLOCK).toMatch(/--measure:\s*35em;/);
+    expect(rule(CSS, ".pill")).toContain("font-size: var(--fs-tag)");
+    expect(ROOT_BLOCK).toMatch(/--fs-tag:\s*0\.8125rem;/);
+  });
+
+  it("forbids --text-3 on --surface-3 (documented on the token)", () => {
+    expect(ROOT_BLOCK).toMatch(/--surface-3:[^;]+;\s*\/\*[^*]*Never put --text-3 on it/);
   });
 
   it("underlines links in text and draws focus as a 2px outline with a 2px offset", () => {
@@ -121,6 +133,21 @@ describe("globals.css", () => {
     }
   });
 
+  it("sizes module text in rem/tokens so it follows the rep's text size (no px font-size in Calls, Metrics, Campaigns, Handoffs, Settings)", () => {
+    for (const rel of [
+      "src/components/calls/calls.module.css",
+      "src/components/calls/metrics.module.css",
+      "src/components/campaigns/campaigns.module.css",
+      "src/components/handoff/handoff.module.css",
+      "src/components/settings/settings.module.css",
+    ]) {
+      const css = read(rel);
+      expect(css, rel).not.toMatch(/font-size:\s*[0-9.]+px/);
+      expect(css, rel).not.toMatch(/\bfont:\s*[^;]*[0-9.]+px/);
+      expect(css, rel).toContain("font-size: var(--fs-meta)");
+    }
+  });
+
   it("defines the three layout tiers: wide >=1100, side panel 721-1099, phone <=720", () => {
     expect(CSS).toContain("@media (min-width: 1100px)");
     expect(CSS).toContain("@media (max-width: 1099px)");
@@ -158,6 +185,15 @@ describe("token contrast (U2 §1.4)", () => {
     ["link", "bg", 4.5],
     ["link", "ref-bg", 4.5],
     ["link-hover", "surface-2", 4.5],
+    // Pilot pass (V11): metadata on every fill it sits on, and link hover on the page, panels and the peach tint.
+    ["text-2", "surface", 4.5],
+    ["text-2", "bg", 4.5],
+    ["text-2", "ref-bg", 4.5],
+    ["text-2", "warn-bg", 4.5],
+    ["link-hover", "bg", 4.5],
+    ["link-hover", "surface", 4.5],
+    ["link-hover", "ref-bg", 4.5],
+    ["warn", "surface", 4.5],
     ["accent-ink", "accent", 4.5],
     ["accent-ink", "accent-hover", 4.5],
     ["disabled-text", "disabled-bg", 4.5],

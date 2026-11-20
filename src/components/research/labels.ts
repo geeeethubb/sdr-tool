@@ -116,12 +116,12 @@ export function placeOf(city: string | null | undefined, state: string | null | 
   return parts.length ? parts.join(", ") : null;
 }
 
-/** "Mary’s Gone Crackers" is shown even when orgName is missing (falls back to the query). */
+/** The company name is shown even when orgName is missing (falls back to the query). */
 export function briefTitle(b: Pick<BriefSummary, "orgName" | "query">): string {
   return b.orgName?.trim() || b.query;
 }
 
-/** Separate saved demo records (the saved East Bay public records) from searches Nick or the batch ran. */
+/** Separate saved demo records (the saved public records) from searches the rep or the batch ran. */
 export function isDemoSearch(sr: Pick<SavedSearchSummary, "inputKind" | "isDemo" | "runId">): boolean {
   return sr.inputKind === "saved_records" || (sr.isDemo && !sr.runId);
 }

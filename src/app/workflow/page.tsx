@@ -18,5 +18,5 @@ export default async function Workflow({ searchParams }: { searchParams: Promise
   const from = safeFrom(raw);
   const ws = readWorkflowWorkspace();
   const back = from ? { href: from, label: backLabel(from, ws.names) } : null;
-  return <WorkflowPage research={ws.research} back={back} />;
+  return <WorkflowPage research={ws.research} back={back} sdrName={ws.sdrName} territoryName={ws.territoryName} />;
 }

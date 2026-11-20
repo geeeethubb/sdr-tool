@@ -1,39 +1,83 @@
 "use client";
 /**
- * East Bay Matches rows. A collapsed row reads facility (name, place, territory) → why it fits (one specific
- * clause + match kind) → route and next step (route type, number, basis; ask for). Exact address, what happens
- * there with its source, the full reason, unconfirmed items, the opening question, provenance, other saved
- * searches and campaign membership sit behind "Details". Targets are independent: the checkbox label selects, the
- * facility name opens the record, Details expands — there is no whole-row click.
+ * Match list rows. A collapsed row reads facility (name, city and zone) → why it fits (one fit sentence with its
+ * document year, "Packing method unconfirmed" beside it when the packing step is unconfirmed, the match kind as a quiet
+ * label) → contact route (the number, the routing line "Company line · Ask for the production or packing manager", and
+ * "Number dated 2021" when the number's page is old). Everything else — exact address, what happens there with its
+ * source, the full reason, unconfirmed items, the opening question, the route's basis and dates, the source index,
+ * provenance, other saved searches and campaign membership — sits behind "Evidence & details". Targets are
+ * independent: the checkbox label selects, the facility name opens the record, Evidence & details expands; there is no
+ * whole-row click.
  *
- * Rows held for review have no checkbox and state their reason: an unresolved identity leads with that problem and the
- * question that resolves it ("Who operates the site at …?"), a possible duplicate with its duplicate reason; the
- * original match reason stays in Details. A held row never shows a plain match kind: none while the identity is
- * unresolved, "Proposed: Company peer, unconfirmed" otherwise. Rows that are do not contact or not inside the
- * territory read like eligible rows but have no checkbox. Rows removed by validation, or rejected by a rep, are
- * listed with their reason under the matching label, one per site (a same-site record is named on it).
+ * Held rows have no checkbox. A named hold states its one missing fact and the yes/no question to ask first; a record
+ * that is a page, not a business (directory, map, job posting) is headlined by its street and city, never the page
+ * title, with where it was listed and "Name this business". An unresolved identity is never headlined as a plant and
+ * never shows a plain match kind. Rows that are do not contact or not inside the territory read like eligible rows but
+ * have no checkbox. Rows removed by validation, or rejected by a rep, are listed with their reason, one per site.
  * No numeric score is ever shown.
  */
 import Link from "next/link";
 import { useId, useState } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, ListChecks, PhoneOff, ShieldBan } from "lucide-react";
+import { ChevronDown, ShieldBan } from "lucide-react";
 import type { SearchResultView } from "@/lib/api-types";
-import { FACILITY_TYPE_LABEL, type EvidenceScope } from "@/lib/types";
-import { DNC_LABEL, MATCH_KIND_LABEL, NEEDS_NUMBER_LABEL, RESULT_REVIEW_LABEL, scopeLabel, territoryText } from "@/lib/client/vocabulary";
-import { operatorIfDistinct, plural } from "@/lib/client/format";
-import { Pill, ProvenanceBadge } from "@/components/ui";
+import { FACILITY_TYPE_LABEL, type EvidenceScope, type Provenance } from "@/lib/types";
+import {
+  ASK_FIRST,
+  CONTACT_ROUTE,
+  DNC_LABEL,
+  EVIDENCE_AND_DETAILS,
+  LAST_OPENED,
+  MATCH_KIND_LABEL,
+  NAME_THIS_BUSINESS,
+  NEEDS_A_NUMBER,
+  NOT_CONFIRMED,
+  OPENING_QUESTION,
+  OPEN_FACILITY_RECORD,
+  PACKING_UNCONFIRMED,
+  PROVENANCE_LABEL,
+  RESULT_REVIEW_LABEL,
+  TYPE_STATED_ON_PAGE,
+  WHAT_PAGE_LISTS,
+  fmtDateWithYear,
+  inCampaignLabel,
+  listedOnLabel,
+  routeAgeLabel,
+  scopeLabel,
+  territoryText,
+  verifyOperatorLabel,
+} from "@/lib/client/vocabulary";
+import { operatorIfDistinct } from "@/lib/client/format";
+import { Pill, ProvenanceBadge, Uncertain } from "@/components/ui";
+import { ICON } from "@/components/ui/icons";
 import { briefHref, searchHref } from "./batchRows";
-import { sourceCount } from "./briefContent";
 import { ClaimLine, ClaimSource, GroupedEvidence, ScopeChip } from "./Evidence";
 import { placeOf } from "./labels";
-import { addressField, askForText, openingQuestionText, routeCell, shortReasonText, whatHappensField } from "./matchFields";
-import { REJECTED_BY_REP_LABEL, heldKindText, heldReason, isRepRejected, rejectionReasonText, reviewReasonText, type ContactBlock, type HeldReason } from "./searchFilters";
+import { addressField, fitText, openingQuestionText, routeCell, routeLineText, sourceDomain, splitRouteLine, whatHappensField } from "./matchFields";
+import {
+  REJECTED_BY_REP_LABEL,
+  heldKindText,
+  heldMissingFact,
+  heldReason,
+  heldVerifyQuestion,
+  identitySourceOf,
+  isRepRejected,
+  rejectionReasonText,
+  reviewReasonText,
+  sourceRowHeadline,
+  type ContactBlock,
+  type HeldReason,
+} from "./searchFilters";
 import s from "./research.module.css";
 
 /** Facility record link; `from` lets the record name the search the rep came from. */
 export function facilityHref(facilityId: string, searchId?: string | null): string {
   const base = `/facilities/${encodeURIComponent(facilityId)}`;
   return searchId ? `${base}?from=${encodeURIComponent(`search:${searchId}`)}` : base;
+}
+
+/** A facility's entry in a campaign's call queue (B10: CallWorkbench reads ?f=). */
+export function campaignEntryHref(campaignId: string, facilityId: string): string {
+  return `/campaigns/${encodeURIComponent(campaignId)}?f=${encodeURIComponent(facilityId)}`;
 }
 
 /**
@@ -79,42 +123,78 @@ export function reasonScope(r: Pick<SearchResultView, "whatHappens">, now: Date 
   return sc && sc.scope !== "site" ? scopeLabel(sc.scope, sc.year) : null;
 }
 
-function placeLine(r: SearchResultView): string {
+/**
+ * The scope chip beside the fit sentence. The server's fit line already carries the document year ("documented here in
+ * 2022"), so only company-wide or unverified support gets a chip; an older payload keeps its historical chip.
+ */
+export function rowScope(r: Pick<SearchResultView, "whatHappens" | "fit">, now?: Date): ScopeOf | null {
+  if (r.fit?.text) {
+    const scope = r.fit.scope ?? claimScope(r, now)?.scope ?? null;
+    return scope === "company" || scope === "unverified" ? { scope, year: r.fit.year } : null;
+  }
+  const sc = claimScope(r, now);
+  return sc && sc.scope !== "site" ? sc : null;
+}
+
+/** "Oakland, CA · Alameda Point" for an eligible row (all inside the territory); others keep their territory status. */
+function placeLine(r: SearchResultView, eligible = false): string {
   const f = r.facility;
+  if (eligible && f.territoryStatus === "inside") return [placeOf(f.city, f.state), f.territoryZone?.trim() || null].filter(Boolean).join(" · ");
   return [placeOf(f.city, f.state), territoryText(f.territoryStatus, f.territoryZone)].filter(Boolean).join(" · ");
 }
 
-/** Route and next step: route type + number + basis, "Needs a number" or "Do not contact", then who to ask for. */
+/** The routing line, with its ask-for part marked (data-field="ask-for") for the guide and scripts. */
+function RouteLine({ line }: { line: string }) {
+  const { route, ask } = splitRouteLine(line);
+  return (
+    <div className={s.routeLine} data-field="route-line">
+      {route ? <span className={s.routeType}>{route}</span> : null}
+      {route && ask ? <span className={s.routeType}> · </span> : null}
+      {ask ? (
+        <span className={s.askFor} data-field="ask-for">
+          {ask}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** Contact route: the number, the routing line and the number's age; "Needs a number" with who to ask for; DNC. */
 function RouteBlock({ r, now }: { r: SearchResultView; now?: Date }) {
   const route = routeCell(r, now);
-  const askFor = askForText(r);
+  const line = routeLineText(r);
+  const age = routeAgeLabel(r.bestRoute?.datedAt, now);
+  if (route.kind === "dnc") {
+    return (
+      <Pill tone="bad" icon={ShieldBan}>
+        {DNC_LABEL}
+      </Pill>
+    );
+  }
+  if (route.kind === "needs_number") {
+    return (
+      <>
+        <span data-field="needs-number">
+          <Uncertain>{NEEDS_A_NUMBER}</Uncertain>
+        </span>
+        {line ? <RouteLine line={line} /> : null}
+      </>
+    );
+  }
   return (
     <>
-      {route.kind === "dnc" ? (
-        <Pill tone="bad" icon={ShieldBan}>
-          {DNC_LABEL}
-        </Pill>
-      ) : route.kind === "needs_number" ? (
-        <Pill tone="warn" icon={PhoneOff}>
-          {NEEDS_NUMBER_LABEL}
-        </Pill>
-      ) : (
-        <div className={s.routeMain}>
-          {route.typeLabel ? <span className={s.routeType}>{route.typeLabel}</span> : null}
-          {route.phone ? <span className={s.phone}>{route.phone}</span> : null}
-        </div>
-      )}
-      {route.basis ? <div className={s.routeNote}>{route.basis}</div> : null}
-      {route.kind === "needs_number" && route.typeLabel ? <div className={s.routeNote}>{route.typeLabel}</div> : null}
-      {route.note ? <div className={s.routeNote}>{route.note}</div> : null}
-      <div className={s.askFor} data-field="ask-for">
-        <span className={s.askLabel}>Ask for:</span> {askFor ?? <span className="faint">?</span>}
-      </div>
+      {route.phone ? <div className={s.phone}>{route.phone}</div> : null}
+      {line ? <RouteLine line={line} /> : route.typeLabel ? <div className={s.routeType}>{route.typeLabel}</div> : null}
+      {age ? (
+        <span className={s.routeAge} data-field="route-age">
+          <Uncertain>{age}</Uncertain>
+        </span>
+      ) : null}
     </>
   );
 }
 
-/** Everything behind "Details": exact address, what happens, full reason, question, sources, memberships. */
+/** Everything behind "Evidence & details": exact address, what happens, full reason, route, question, sources, record. */
 function DetailsPanel({
   r,
   id,
@@ -142,9 +222,15 @@ function DetailsPanel({
   const address = addressField(r);
   const happens = whatHappensField(r);
   const asked = openingQuestionText(r);
+  const identity = !!held?.identity;
   // An identity hold asks its identity question on the row line; no packing opener is offered until the site is known.
-  const opening = held?.identity ? null : asked;
-  const scope = claimScope(r, now);
+  const opening = identity ? null : asked;
+  const scope = identity ? ({ scope: "unverified", year: null } as ScopeOf) : claimScope(r, now);
+  const route = routeCell(r, now);
+  // An unresolved identity has one next step: verify who operates the address (never a route or a role to ask for).
+  const nextStep = identity ? verifyOperatorLabel([f.addressLine, f.city].filter(Boolean).join(", ") || null) : (route.note ?? r.nextAction?.trim() ?? null);
+  const sameSite = !linked?.length && f.linkedTo && f.linkedTo.facilityId !== f.id ? f.linkedTo : null;
+  const campaigns = r.campaigns ?? [];
   return (
     <div id={id} className={s.rowDetails} hidden={!open} data-field="details">
       {held?.more.length ? (
@@ -158,7 +244,7 @@ function DetailsPanel({
         </div>
       ) : null}
       <div className={s.detailBlock} data-field="site">
-        <p className={s.detailLabel}>Site</p>
+        <p className={s.detailLabel}>{identity ? TYPE_STATED_ON_PAGE : "Site"}</p>
         {operator ? (
           <div className={s.detailValue}>
             <span className="sr-only">Operator: </span>
@@ -173,7 +259,7 @@ function DetailsPanel({
       </div>
 
       <div className={s.detailBlock} data-field="what-happens">
-        <p className={s.detailLabel}>What happens there</p>
+        <p className={s.detailLabel}>{identity ? WHAT_PAGE_LISTS : "What happens there"}</p>
         {happens ? <ClaimLine claim={happens} className={s.happens} scope={scope} now={now} /> : <div className={`${s.happens} faint`}>What happens there ?</div>}
       </div>
 
@@ -185,38 +271,44 @@ function DetailsPanel({
           {r.matchReason || (!r.sharedWorkflow ? <span className="faint">Match reason ?</span> : null)}
         </p>
         {r.unconfirmed.length ? (
-          <div className={s.qChips} role="group" aria-label="Unconfirmed">
+          <div className={s.unconfirmed} role="group" aria-label={NOT_CONFIRMED}>
+            <span className={s.detailLabel}>{NOT_CONFIRMED}:</span>
             {r.unconfirmed.map((u) => (
-              <span key={u} className={s.qChip}>
-                {/\?\s*$/.test(u) ? u : `${u} ?`}
-              </span>
+              <Uncertain key={u}>{u.replace(/\s*\?\s*$/, "")}</Uncertain>
             ))}
           </div>
         ) : null}
       </div>
 
-      {opening || r.nextAction ? (
-        <div className={s.detailBlock}>
-          <p className={s.detailLabel}>Opening question</p>
-          {opening ? (
-            <p className={s.opening} data-field="opening-question">
-              <span className="sr-only">Opening question: </span>“{opening}”
-            </p>
+      {route.basis || nextStep ? (
+        <div className={s.detailBlock} data-field="contact-route">
+          <p className={s.detailLabel}>{CONTACT_ROUTE}</p>
+          {route.basis ? <p className={s.detailText}>{[route.typeLabel, route.basis].filter(Boolean).join(" · ")}</p> : null}
+          {nextStep ? <p className={`${s.detailText} muted`}>{nextStep}</p> : null}
+        </div>
+      ) : null}
+
+      {opening ? (
+        <div className={s.detailBlock} data-field="opening">
+          <p className={s.detailLabel}>{OPENING_QUESTION}</p>
+          {r.fit?.caveat ? (
+            <span data-field="packing-caveat">
+              <Uncertain>{r.fit.caveat || PACKING_UNCONFIRMED}</Uncertain>
+            </span>
           ) : null}
-          {r.nextAction ? <p className={`${s.detailText} muted`}>{r.nextAction}</p> : null}
+          {/* Verbatim from the shared, guarded path (decision 6): the row never rewrites the question. */}
+          <p className={s.opening} data-field="opening-question">
+            <span className="sr-only">{OPENING_QUESTION}: </span>“{opening}”
+          </p>
         </div>
       ) : null}
 
       {r.evidence.length ? (
-        // Every evidence row behind this match, grouped by source and excerpt (the original rows stay one click
-        // away inside the list). Collapsed so Details stays scannable.
-        <details className={`${s.detailWide} ${s.matchEvidence}`} data-field="evidence">
-          <summary>
-            <ChevronRight size={14} aria-hidden className={s.criteriaChevron} />
-            Evidence ({plural(sourceCount(r.evidence), "source")})
-          </summary>
-          <GroupedEvidence evidence={r.evidence} sourceHeading="p" now={now} />
-        </details>
+        // The source index, open at the first level: one row per source; excerpts open per source (Evidence.tsx).
+        <div className={`${s.detailWide} ${s.matchEvidence}`} data-field="evidence">
+          <p className={s.detailLabel}>Sources</p>
+          <GroupedEvidence evidence={r.evidence} sourceHeading="p" collapsedSources now={now} />
+        </div>
       ) : null}
 
       <div className={s.detailBlock}>
@@ -239,15 +331,13 @@ function DetailsPanel({
               {a.reviewStatus === "needs_review" ? ` (${RESULT_REVIEW_LABEL.needs_review.toLowerCase()})` : null}
             </Link>
           ))}
-          {r.campaignIds.length ? (
-            <span className="small muted inline" style={{ gap: 4 }}>
-              <ListChecks size={13} aria-hidden />
-              {r.campaignIds.length === 1 ? "In a campaign" : `In ${r.campaignIds.length} campaigns`}
-            </span>
+          {/* Named campaigns link from the row line itself; older payloads only carry ids. */}
+          {!campaigns.length && r.campaignIds.length ? (
+            <span className="small muted">{r.campaignIds.length === 1 ? "In a campaign" : `In ${r.campaignIds.length} campaigns`}</span>
           ) : null}
         </div>
         {linked?.length ? (
-          <ul className={s.linkedList}>
+          <ul className={s.linkedList} data-field="same-site">
             {linked.map((l) => (
               <li key={l.id}>
                 Same site, also listed as{" "}
@@ -259,21 +349,33 @@ function DetailsPanel({
             ))}
           </ul>
         ) : null}
+        {sameSite ? <p className={s.facNote}>Same site as {sameSite.name}</p> : null}
         <Link href={facilityHref(f.id, searchId)} className={s.metaLink} onClick={onRemember}>
-          Open facility record<span className="sr-only">: {f.name}</span>
+          {OPEN_FACILITY_RECORD}
+          <span className="sr-only">: {f.name}</span>
         </Link>
       </div>
     </div>
   );
 }
 
+/** The row disclosure: one text button, "Evidence & details" (its chevron is the disclosure cue). */
 function DetailsButton({ open, controls, name, onClick }: { open: boolean; controls: string; name: string; onClick: () => void }) {
   return (
-    <button type="button" className={`btn btn-ghost btn-sm ${s.detailsBtn}`} aria-expanded={open} aria-controls={controls} onClick={onClick}>
-      <ChevronDown size={15} aria-hidden className={s.detailsChevron} />
-      Details<span className="sr-only"> for {name}</span>
+    <button type="button" className={`text-button ${s.detailsBtn}`} aria-expanded={open} aria-controls={controls} onClick={onClick} data-action="evidence-details">
+      {EVIDENCE_AND_DETAILS}
+      <span className="sr-only"> for {name}</span>
+      <ChevronDown size={ICON} aria-hidden className={s.detailsChevron} />
     </button>
   );
+}
+
+/** "Saved public record · Nov 18, 2026" when the row's evidence came from somewhere other than the list's own run. */
+function rowProvenanceText(r: SearchResultView, listProvenance: Provenance | null | undefined, dateFallback: string | null): string | null {
+  if (!listProvenance || r.provenance === listProvenance) return null;
+  const label = PROVENANCE_LABEL[r.provenance] ?? r.provenance;
+  const date = fmtDateWithYear(resultDate(r, dateFallback));
+  return date ? `${label} · ${date}` : label;
 }
 
 export interface ResultRowProps {
@@ -288,7 +390,7 @@ export interface ResultRowProps {
   dateFallback: string | null;
   /** The saved search this row belongs to (the facility link carries it as ?from=search:<id>). */
   searchId?: string | null;
-  /** Same-site records shown on this row (both evidence trails stay reachable). */
+  /** Same-site records shown on this row (both evidence trails stay reachable, in Evidence & details). */
   linked?: SearchResultView[];
   /** Selected, shown although the current filters would hide it. */
   outsideFilters?: boolean;
@@ -297,20 +399,21 @@ export interface ResultRowProps {
    * route cells) but has no checkbox, so it can never be selected, counted or added to a campaign.
    */
   block?: ContactBlock | null;
+  /** The list's own provenance: a row whose evidence came from elsewhere (saved records in a live search) says so. */
+  listProvenance?: Provenance | null;
   defaultExpanded?: boolean;
   now?: Date;
 }
 
-/** One match: checkbox · facility · why it fits · route and next step · Details (no checkbox for a blocked row). */
-export function ResultRow({ r, selected, isLast, onToggle, onRemember, dateFallback, searchId, linked, outsideFilters, block, defaultExpanded, now }: ResultRowProps) {
+/** One match: checkbox · facility · why it fits · contact route · Evidence & details (no checkbox for a blocked row). */
+export function ResultRow({ r, selected, isLast, onToggle, onRemember, dateFallback, searchId, linked, outsideFilters, block, listProvenance, defaultExpanded, now }: ResultRowProps) {
   const [open, setOpen] = useState(!!defaultExpanded);
   const uid = useId();
   const detailsId = `row-${uid.replace(/[^a-zA-Z0-9_-]/g, "")}-details`;
   const f = r.facility;
-  const short = shortReasonText(r);
-  const sc = claimScope(r, now);
-  const scope = sc && sc.scope !== "site" ? sc : null;
-  const sameSite = !linked?.length && f.linkedTo && f.linkedTo.facilityId !== f.id ? f.linkedTo : null;
+  const fit = fitText(r);
+  const scope = rowScope(r, now);
+  const provenance = rowProvenanceText(r, listProvenance, dateFallback);
   return (
     <li className={s.resultRow} data-selected={(!block && selected) || undefined} data-last={isLast || undefined} data-result={r.id} data-blocked={block ?? undefined}>
       <div className={s.rowLine}>
@@ -327,27 +430,55 @@ export function ResultRow({ r, selected, isLast, onToggle, onRemember, dateFallb
           <Link href={facilityHref(f.id, searchId)} className={s.facName} onClick={onRemember}>
             {f.name}
           </Link>
-          <div className={s.facPlace}>{placeLine(r)}</div>
-          {linked?.length ? <div className={s.facNote}>Same site also listed as {linked.map((l) => l.facility.name).join(", ")}</div> : null}
-          {sameSite ? <div className={s.facNote}>Same site as {sameSite.name}</div> : null}
+          <div className={s.facPlace}>{placeLine(r, !block)}</div>
+          {provenance ? (
+            <div className={s.facNote} data-field="row-provenance">
+              {provenance}
+            </div>
+          ) : null}
+          {/* Already in an active campaign (K19): its queue entry, one action away. */}
+          {r.campaigns?.length ? (
+            <div className={s.facNote} data-field="in-campaign">
+              {r.campaigns.map((c, i) => (
+                <span key={c.id}>
+                  {i ? ", " : ""}
+                  <Link href={campaignEntryHref(c.id, f.linkedTo?.facilityId ?? f.id)} className={s.metaLink}>
+                    {inCampaignLabel(c.name)}
+                  </Link>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {isLast ? (
+            <div className={s.lastOpened} data-field="last-opened">
+              {LAST_OPENED}
+            </div>
+          ) : null}
           {outsideFilters ? <div className={s.facNote}>Selected · outside these filters</div> : null}
         </div>
 
         <div className={s.rowCell} data-field="why">
           <span className="sr-only">Why it fits: </span>
-          <p className={s.why}>
-            {r.sharedWorkflow ? <span className={s.workflow}>{r.sharedWorkflow}</span> : null}
-            {r.sharedWorkflow && short ? " — " : null}
-            {short ?? (!r.sharedWorkflow ? <span className="faint">Match reason ?</span> : null)}
+          <p className={s.why} data-field="fit">
+            {fit.workflow ? <span className={s.workflow}>{fit.workflow}</span> : null}
+            {fit.workflow && fit.text ? " — " : null}
+            {fit.text ?? (!fit.workflow ? <span className="faint">Match reason ?</span> : null)}
           </p>
+          {r.fit?.caveat ? (
+            <span className={s.caveat} data-field="packing-caveat">
+              <Uncertain>{r.fit.caveat}</Uncertain>
+            </span>
+          ) : null}
           <div className={s.whyMeta}>
-            <span className={s.kindTag}>{MATCH_KIND_LABEL[r.matchKind]}</span>
+            <span className="tag" data-field="match-kind">
+              {MATCH_KIND_LABEL[r.matchKind]}
+            </span>
             {scope ? <ScopeChip scope={scope.scope} year={scope.year} /> : null}
           </div>
         </div>
 
         <div className={s.rowCell} data-field="route">
-          <span className="sr-only">Route and next step: </span>
+          <span className="sr-only">Contact route: </span>
           <RouteBlock r={r} now={now} />
         </div>
 
@@ -358,7 +489,10 @@ export function ResultRow({ r, selected, isLast, onToggle, onRemember, dateFallb
   );
 }
 
-/** A row held for review: no checkbox; the reason and the source come first. */
+/**
+ * A named business held for review: no checkbox; the one missing fact and the question to ask first come first, then the
+ * proposed kind (never a settled one) and the source. Full reasons sit in Evidence & details.
+ */
 export function ReviewRow({
   r,
   searchId,
@@ -372,7 +506,7 @@ export function ReviewRow({
   searchId?: string | null;
   dateFallback: string | null;
   onRemember?: () => void;
-  /** Same-site records folded onto this held row (named in Details, so no record disappears). */
+  /** Same-site records folded onto this held row (named in Evidence & details, so no record disappears). */
   linked?: SearchResultView[];
   defaultExpanded?: boolean;
   now?: Date;
@@ -383,6 +517,8 @@ export function ReviewRow({
   const f = r.facility;
   // An identity problem leads (with the question that resolves it), then a duplicate question; never a product claim.
   const held = heldReason(r);
+  const missing = heldMissingFact(r, held);
+  const question = heldVerifyQuestion(r, held);
   // The would-be kind is never shown as a settled classification: omitted for an identity hold, qualified otherwise.
   const kind = heldKindText(r, held);
   // The source behind what was found: what happens there, else the address line.
@@ -398,20 +534,19 @@ export function ReviewRow({
           <div className={s.facPlace}>{placeLine(r)}</div>
         </div>
         <div className={s.rowCell} data-field="review-reason">
-          <span className={s.reviewTag}>
-            <CircleAlert size={14} aria-hidden />
-            {RESULT_REVIEW_LABEL.needs_review}
-          </span>
-          <p className={s.why}>{held.lead}</p>
-          {held.question ? (
-            <p className={s.heldQuestion} data-field="identity-question">
-              <span className={s.askLabel}>Ask first:</span> “{held.question}”
+          <span className={s.reviewTag}>{RESULT_REVIEW_LABEL.needs_review}</span>
+          <p className={s.why} data-field="missing-fact">
+            {missing}
+          </p>
+          {question ? (
+            <p className={s.heldQuestion} data-field="verify-question">
+              <span className={s.askLabel}>{ASK_FIRST}</span> “{question}”
             </p>
           ) : null}
         </div>
         <div className={s.rowCell} data-field="route">
           {kind ? (
-            <span className={s.kindTag} data-field="proposed-kind">
+            <span className="tag" data-field="proposed-kind">
               {kind}
             </span>
           ) : null}
@@ -423,6 +558,80 @@ export function ReviewRow({
           ) : null}
         </div>
         <DetailsButton open={open} controls={detailsId} name={f.name} onClick={() => setOpen((v) => !v)} />
+      </div>
+      <DetailsPanel r={r} id={detailsId} open={open} searchId={searchId} dateFallback={dateFallback} linked={linked} onRemember={onRemember} held={held} now={now} />
+    </li>
+  );
+}
+
+/**
+ * A page that lists businesses (directory, map, job posting), not a business: headlined by its street and city (never
+ * the page title, never a plant), with where it was listed (the source link), the question to ask first, and "Name this
+ * business" → the facility record (where the rep names, links or rejects it). No kind tag, no phone.
+ */
+export function SourceRow({
+  r,
+  searchId,
+  dateFallback,
+  onRemember,
+  linked,
+  defaultExpanded,
+  now,
+}: {
+  r: SearchResultView;
+  searchId?: string | null;
+  dateFallback: string | null;
+  onRemember?: () => void;
+  linked?: SearchResultView[];
+  defaultExpanded?: boolean;
+  now?: Date;
+}) {
+  const [open, setOpen] = useState(!!defaultExpanded);
+  const uid = useId();
+  const detailsId = `source-${uid.replace(/[^a-zA-Z0-9_-]/g, "")}-details`;
+  const f = r.facility;
+  const held = heldReason(r);
+  const question = heldVerifyQuestion(r, held);
+  const page = identitySourceOf(r);
+  const headline = sourceRowHeadline(r);
+  const listed = page ? listedOnLabel(sourceDomain({ domain: page.domain, url: page.url, title: page.title }), page.title) : null;
+  return (
+    <li className={`${s.resultRow} ${s.reviewRow}`} data-result={r.id} data-review="needs_review" data-held="source">
+      <div className={s.rowLine}>
+        <span className={s.checkCell} aria-hidden="true" />
+        <div className={s.rowCell} data-field="facility">
+          <span className={s.sourceHeadline}>{headline}</span>
+          {listed ? (
+            <div className={s.facPlace}>
+              {/^https?:\/\//.test(page!.url) ? (
+                <a href={page!.url} target="_blank" rel="noopener noreferrer nofollow" className={s.metaLink}>
+                  {listed}
+                  <span className="sr-only"> (opens in new tab)</span>
+                </a>
+              ) : (
+                listed
+              )}
+            </div>
+          ) : null}
+        </div>
+        <div className={s.rowCell} data-field="review-reason">
+          {question ? (
+            <p className={s.heldQuestion} data-field="verify-question">
+              <span className={s.askLabel}>{ASK_FIRST}</span> “{question}”
+            </p>
+          ) : (
+            <p className={s.why} data-field="missing-fact">
+              {heldMissingFact(r, held)}
+            </p>
+          )}
+        </div>
+        <div className={s.rowCell} data-field="route">
+          <Link href={facilityHref(f.id, searchId)} className={s.metaLink} onClick={onRemember} data-action="name-business">
+            {NAME_THIS_BUSINESS}
+            <span className="sr-only">: {headline}</span>
+          </Link>
+        </div>
+        <DetailsButton open={open} controls={detailsId} name={headline} onClick={() => setOpen((v) => !v)} />
       </div>
       <DetailsPanel r={r} id={detailsId} open={open} searchId={searchId} dateFallback={dateFallback} linked={linked} onRemember={onRemember} held={held} now={now} />
     </li>

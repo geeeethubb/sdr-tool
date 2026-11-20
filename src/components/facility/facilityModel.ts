@@ -24,8 +24,11 @@ import {
   evidenceDates,
   fmtDateWithYear,
   isIdentityReason,
+  NAME_SAVED_NOTE,
   leadReviewReason,
+  typeUnconfirmedText,
 } from "@/lib/client/vocabulary";
+import { FACILITY_TYPE_LABEL } from "@/lib/types";
 import { firstSentenceOf, withoutSourceDomains } from "@/components/research/matchFields";
 
 export type RouteBasis = keyof typeof ROUTE_BASIS_LABEL;
@@ -210,11 +213,37 @@ export function reviewState(d: Pick<FacilityDetail, "facility" | "review">): Rev
   };
 }
 
+/** An identity hold: the review banner is titled "Verify facility identity" and asks the identity question. */
+export function isIdentityHold(rs: Pick<ReviewState, "status" | "reasons">): boolean {
+  return rs.status === "needs_review" && isIdentityReason(leadReviewReason(rs.reasons));
+}
+
+/**
+ * Whether the review banner states the identity question ("Ask: …"). When it does, the call prep's "Verify first"
+ * callout keeps only the greeting and refers to that question, so the sentence is shown once on the page.
+ */
+export function bannerAsksIdentity(rs: Pick<ReviewState, "status" | "reasons">, verifyQuestion: string | null | undefined): boolean {
+  return isIdentityHold(rs) && !!verifyQuestion?.trim();
+}
+
+/**
+ * The verification opener without its identity question ("Hi, this is <rep> with Formic. <question>" → "Hi, this is
+ * <rep> with Formic."), for a page that states the question elsewhere. Null when nothing but the question is left.
+ */
+export function openerWithoutQuestion(opener: string | null | undefined, question: string | null | undefined): string | null {
+  const o = opener?.trim() ?? "";
+  const q = question?.trim() ?? "";
+  if (!o) return null;
+  if (!q) return o;
+  const rest = o.split(q).join(" ").replace(/\s+/g, " ").trim();
+  return rest || null;
+}
+
 export interface ReviewAction {
   id: string;
   /** Visible button text: exactly "Confirm", "Reject", "Use this name" or "Not the same site". */
   label: string;
-  /** Screen-reader context appended to the label (e.g. " as TCHO Chocolate"). */
+  /** Screen-reader context appended to the label (e.g. " as Harbor Bakery"). */
   context: string;
   request: ReviewDecisionRequest;
   /** Reject asks once more before it is sent. */
@@ -298,7 +327,8 @@ export function contactNameActions(contact: Pick<ContactView, "id" | "nameStatus
 export const DECISION_DONE: Record<ReviewDecisionRequest["decision"], string> = {
   confirm: "Confirmed. The record is updating.",
   reject: "Rejected. The record is updating; its sources and history are kept.",
-  rename: "Name saved. The record is updating.",
+  // A rename is not proof of the work done at the site (decision 9).
+  rename: NAME_SAVED_NOTE,
   link: "Linked. The record is updating.",
   unlink: "Marked as a different site. The record is updating.",
   retype: "Route type saved. The record is updating.",
@@ -493,7 +523,7 @@ export function parseFrom(from: string | null | undefined): { kind: "search" | "
   return m ? { kind: m[1] as "search" | "brief", id: m[2] } : null;
 }
 
-/** "Back to East Bay snack & bakery plants" / "Back to Mary's Gone Crackers brief" / "Back". */
+/** "Back to <search name>" / "Back to <company> brief" / "Back". */
 export function backLabel(
   d: { matchReasons: Pick<MatchReasonView, "searchId" | "searchName">[]; briefs: Pick<BriefSummary, "id" | "orgName" | "query">[] },
   from: string | null | undefined,
@@ -518,12 +548,69 @@ export function backHref(from: string | null | undefined): string {
   return "/research";
 }
 
-/** The match context of the search the rep came from first; the others after it, in their saved order. */
-export function orderMatchReasons<T extends Pick<MatchReasonView, "searchId">>(reasons: readonly T[], from: string | null | undefined): { primary: T | null; others: T[] } {
+/** Eligible (absent = eligible) first, then held or linked, then removed by validation. */
+function matchRank(m: Pick<MatchReasonView, "reviewStatus">): number {
+  const st = m.reviewStatus ?? "eligible";
+  return st === "eligible" ? 0 : st === "unsupported" ? 2 : 1;
+}
+
+/**
+ * The match context of the search the rep came from first; without ?from, the first eligible match leads (then a held
+ * one, then one removed by validation). The others follow in their saved order.
+ */
+export function orderMatchReasons<T extends Pick<MatchReasonView, "searchId"> & Partial<Pick<MatchReasonView, "reviewStatus">>>(
+  reasons: readonly T[],
+  from: string | null | undefined,
+): { primary: T | null; others: T[] } {
   const f = parseFrom(from);
-  const i = f?.kind === "search" ? reasons.findIndex((r) => r.searchId === f.id) : -1;
+  let i = f?.kind === "search" ? reasons.findIndex((r) => r.searchId === f.id) : -1;
+  if (i < 0 && reasons.length) {
+    const best = Math.min(...reasons.map(matchRank));
+    i = reasons.findIndex((r) => matchRank(r) === best);
+  }
   if (i >= 0) return { primary: reasons[i], others: reasons.filter((_, j) => j !== i) };
-  return { primary: reasons[0] ?? null, others: reasons.slice(1) };
+  return { primary: null, others: [] };
+}
+
+/**
+ * The match contexts as the facility page shows them (B24): the leading match, the other searches that list it
+ * (eligible or held), and the searches whose validation removed it (counted apart, never as a match).
+ */
+export function splitMatchReasons<T extends Pick<MatchReasonView, "searchId"> & Partial<Pick<MatchReasonView, "reviewStatus">>>(
+  reasons: readonly T[],
+  from: string | null | undefined,
+): { primary: T | null; others: T[]; removed: T[] } {
+  const { primary, others } = orderMatchReasons(reasons, from);
+  return { primary, others: others.filter((m) => m.reviewStatus !== "unsupported"), removed: others.filter((m) => m.reviewStatus === "unsupported") };
+}
+
+/** Saved matches exist and none is eligible: the work at this site still needs a source before it counts (B23). */
+export function noEligibleMatch(reasons: readonly Pick<MatchReasonView, "reviewStatus">[]): boolean {
+  return reasons.length > 0 && reasons.every((m) => (m.reviewStatus ?? "eligible") !== "eligible");
+}
+
+/**
+ * The facility type as shown: the type and its status, or, when the read model says the type is not confirmed (only
+ * weak evidence, or the identity is unresolved), "Type unconfirmed (listing says production plant · weak evidence)".
+ */
+export function facilityTypeText(fac: Pick<FacilityDetail["facility"], "facilityType" | "typeConfirmed" | "typeBasis">): { text: string; unconfirmed: boolean } {
+  const label = FACILITY_TYPE_LABEL[fac.facilityType] ?? fac.facilityType;
+  if (fac.typeConfirmed !== false) return { text: label, unconfirmed: false };
+  const strength = fac.typeBasis === "identity_unresolved" ? "identity unresolved" : fac.typeBasis === "weak_only" ? "weak evidence" : "not confirmed";
+  return { text: typeUnconfirmedText(lowerFirst(label), strength), unconfirmed: true };
+}
+
+/** The search name the campaign picker suggests: the search the rep came from, else the facility name (decision 3). */
+export function pickerSuggestedName(d: Pick<FacilityDetail, "facility" | "matchReasons">, from: string | null | undefined): string {
+  const f = parseFrom(from);
+  const m = f?.kind === "search" ? d.matchReasons.find((r) => r.searchId === f.id) : undefined;
+  return m?.searchName ?? d.facility.name;
+}
+
+/** The search id of ?from=search:<id>, else null. */
+export function fromSearchId(from: string | null | undefined): string | null {
+  const f = parseFrom(from);
+  return f?.kind === "search" ? f.id : null;
 }
 
 /** Evidence id → names of the saved searches whose match uses it (for "Used in" on grouped evidence). */

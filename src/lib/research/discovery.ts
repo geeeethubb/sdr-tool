@@ -1,5 +1,5 @@
 /**
- * East Bay discovery of similar facilities + saved searches (R2b).
+ * Territory discovery of similar facilities + saved searches (R2b).
  *
  * Criteria come from the reference brief's VERIFIED operating facts (merged with the request's hints). A facility
  * enters a list only with site-specific evidence for the comparison and a territory check of "inside"; the
@@ -22,7 +22,7 @@
  */
 import type { DB } from "../db";
 import { parseJson } from "../db";
-import type { CitedClaim, EvidenceView, FacilityCard, MatchReasonView, SavedSearchSummary, SavedSearchView, SearchResultView } from "../api-types";
+import type { CitedClaim, EditSearchDraft, EvidenceView, FacilityCard, MatchReasonView, SavedSearchSummary, SavedSearchView, SearchResultView } from "../api-types";
 import type {
   CompanyResearchInput,
   DiscoveryCriteria,
@@ -34,6 +34,7 @@ import type {
   ResultReviewStatus,
   ReviewReason,
   RunMode,
+  TagKind,
   TerritoryCheck,
   TerritoryConfig,
 } from "../types";
@@ -54,15 +55,15 @@ import {
 } from "../read";
 import { newId, nowIso } from "../util/ids";
 import { normalizeDomain, normalizeStreet, squish, truncate } from "../util/text";
-import { buildTalkTrack, identityQuestion } from "../talktrack";
-import { EvidenceJudge, strengthOf } from "../review/evidence";
+import { identityQuestion } from "../talktrack";
+import { EvidenceJudge } from "../review/evidence";
 import { getRunView } from "../batch/runs";
 import type { DiscoveryResult, ResearchContext, RunSourceRef } from "./context";
 import { ProviderError, isSetupError, type SearchHit, type WebResearchJob, type WebResearchOutcome } from "./types";
 import { extractFacts } from "./extract";
 import { familiesOf, matchTaxonomy } from "./taxonomy";
 import { applyTerritory, checkTerritory } from "./territory";
-import { GENERIC_STEP_VALUES, collectOperatingFacts, describeFact, facilityTagRows, routeDateWords, routeSummary, type OperatingFact } from "./brief";
+import { GENERIC_STEP_VALUES, collectOperatingFacts, describeFact, facilityTagRows, routeDateWords, siteStepQuestion, tagStrength, type OperatingFact } from "./brief";
 import { briefRowForRun, getBriefRow, runInputFor, type BriefRow } from "./briefStore";
 import { facilitiesForOrgSet, throwIfStopped } from "./company";
 import { factOrgIds, nameCollides, resolveOrgSet, type OrgSet } from "./orgset";
@@ -102,8 +103,10 @@ import {
 } from "./persistResearch";
 import { pageIdentity } from "../review/identity";
 import { revalidateAfterWrite } from "../review/revalidate";
-import { effectiveCriteria, parseFactLine } from "../review/content";
-import { IDENTITY_REVIEW_CODES, isIdentityReason, leadReviewReason } from "../client/vocabulary";
+import { effectiveCriteria, nextActionText, parseFactLine } from "../review/content";
+import { DUPLICATE_REVIEW_CODES, IDENTITY_REVIEW_CODES, NEEDS_NAME_CODES, isIdentityReason, leadReviewReason } from "../client/vocabulary";
+import { callRouteFor, fitForResult, routeDocumentDate, siteQuestion } from "../calls/prep";
+import { routingInstruction } from "../callprep";
 import { carriedLinkedStatus, effectiveResultStatus, mergeReasons, reviewReasons as parseReviewReasons, routeBasis, searchCounts, withoutLinkReasons, type SearchCounts } from "../read";
 import {
   FACILITY_NOUN,
@@ -566,20 +569,14 @@ function roleToAskFor(type: FacilityType): string {
   return "operations lead";
 }
 
-/** Best callable route summary, else where to find one. */
+/**
+ * Next action for a result row: with a phone route, the routing instruction and the route's date clause in the one
+ * stored format (callprep.nextActionLine, decision 6: "Company line · Ask for the {site}, then {role} · dated …"; no
+ * phone number, which every screen shows beside it from the structured route); else where to find a route.
+ */
 export function nextActionFor(db: DB, f: FacilityRow): string {
-  const routes = routeViews(db, f.id);
-  const { best } = bestRoutes(routes, (cid) => contactStatus(db, cid));
-  if (best?.phone) {
-    const summary = routeSummary(db, best);
-    return best.contactId ? summary : `${summary} — ask for the ${storedRoleToAskFor(db, f)}`;
-  }
-  const op = f.operator_org_id
-    ? (db.prepare(`SELECT domain, website FROM organizations WHERE id = ?`).get(f.operator_org_id) as { domain: string | null; website: string | null } | undefined)
-    : undefined;
-  const domain = urlDomain(f.website) ?? op?.domain ?? urlDomain(op?.website ?? null);
-  if (domain) return `Find a phone route — ${domain} contact page`;
-  return "Research the packaging lead";
+  // The review pass's writer (content.nextActionText), so a run and the next revalidation store the same text.
+  return nextActionText(db, f, false);
 }
 
 function orgInfo(db: DB, id: string | null): { name: string; crm: string; owner: string | null; domain: string | null } | null {
@@ -802,7 +799,7 @@ export async function executeDiscovery(db: DB, input: DiscoveryInput, ctx: Resea
   const refRow = ref?.brief ?? null;
   const refOrg = ref?.orgId ? orgInfo(db, ref.orgId) : null;
   const refFacility = ref?.facilityIds.length === 1 ? getFacilityRow(db, ref.facilityIds[0]) : refRow?.facility_id ? getFacilityRow(db, refRow.facility_id) : null;
-  // "Like World Pantry (Newark site)" would say Newark runs the shared step: name the reference site only when a
+  // "Like Harbor Pantry (Newark site)" would say Newark runs the shared step: name the reference site only when a
   // fact is stated for that site, never for steps or products stated company-wide.
   const siteFacts = derived.facts.filter((f) => f.scope === "site" && f.kind !== "facility_type");
   const labelProduct =
@@ -1505,59 +1502,21 @@ function askForAt(db: DB, f: FacilityRow): string {
 }
 
 /**
- * One short opening question from the site's verified facts (a stored research question first, as on the call
- * sheet), focused on what this search compares: the search's products first, and the site's steps the search
- * names (all verified steps when none overlap). The automation opportunity is always asked about, never asserted.
+ * The row's opening question (decision 6, B4): for a site whose identity is under review (directory / map page,
+ * returns address, unresolved operator), who is at the address — a suggested name is asked about, never asserted;
+ * otherwise THE question for the site (questions.chooseQuestion: a usable stored question, then this search's hint,
+ * then an open packing question), the same one the facility page and Calls ask.
  */
-function openingQuestionFor(db: DB, f: FacilityRow, evs: EvidenceView[], criteria: DiscoveryCriteria, judge: EvidenceJudge = new EvidenceJudge(db)): string {
-  // Identity under review (directory / map page, returns address, unresolved operator, no street address): confirm who
-  // is at the site before any packing question (U1 §2.8). A suggested name is asked about, never asserted.
-  const identityHeld =
-    f.review_status === "needs_review" && (f.identity_basis === "unresolved" || parseReviewReasons(f.review_reasons_json).some((r) => IDENTITY_REVIEW_CODES.has(r.code)));
-  if (identityHeld) return identityQuestion({ suggestedName: f.suggested_name ?? null, street: f.address_line, city: f.city });
-  const storedEv = evs.find((e) => e.field === "question" && (e.value || e.claim));
-  const stored = storedEv ? squish(storedEv.value ?? storedEv.claim) : null;
-  // Questions are built only from accepted evidence: a weak (menu link, name only) or rejected (allergen list,
-  // navigation, perk) fact never becomes "Once the seafood come off the line …".
-  const support = new Map<string, string[]>();
-  for (const e of evs) {
-    if (!e.value) continue;
-    const k = `${e.field}|${e.value.toLowerCase().trim()}`;
-    support.set(k, [...(support.get(k) ?? []), e.id]);
-  }
-  const accepted = (t: { kind: string; value: string; evidence_id?: string | null }) =>
-    strengthOf(judge, [...(t.evidence_id ? [t.evidence_id] : []), ...(support.get(`${t.kind}|${t.value.toLowerCase().trim()}`) ?? [])]) === "accepted";
-  const tags = facilityTagRows(db, [f.id]).filter((t) => isVerified(t.status) && accepted(t));
-  const values = (kinds: string[]) => uniqCI(tags.filter((t) => kinds.includes(t.kind)).map((t) => t.value.toLowerCase().trim()));
-  const priority = criteria.productTerms.map((p) => p.toLowerCase());
-  const rank = (p: string) => {
-    const i = priority.indexOf(p);
-    return i < 0 ? priority.length : i;
-  };
-  const products = values(["product"])
-    .filter((p) => !isCustomerTerm(p))
-    .map((p, i) => ({ p, i }))
-    .sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i)
-    .map((x) => x.p);
-  const focus = new Set(criteria.workSteps.map((s) => s.toLowerCase()));
-  const steps = values(["work_step", "process"]).filter((s) => !GENERIC_STEP_VALUES.has(s));
-  const formats = values(["pack_format"]).filter((s) => !GENERIC_STEP_VALUES.has(s));
-  const focused = steps.filter((s) => focus.has(s));
-  const focusedFormats = formats.filter((s) => focus.has(s));
-  const useFocus = focused.length + focusedFormats.length > 0;
-  const q = buildTalkTrack({
-    sdrName: "", // only the question is used here
-    city: f.city,
-    facilityType: f.facility_type,
-    products,
-    packFormats: useFocus ? focusedFormats : formats,
-    workSteps: useFocus ? [...focused, ...focusedFormats] : steps,
-    operatingQuestion: stored && stored.endsWith("?") ? stored : null,
-  }).question.trim();
-  return q.endsWith("?") ? q : `${q.replace(/[.!\s]+$/, "")}?`;
+function openingQuestionFor(db: DB, f: FacilityRow, searchId: string, judge: EvidenceJudge): string {
+  if (identityHeld(f)) return identityQuestion({ suggestedName: f.suggested_name ?? null, street: f.address_line, city: f.city });
+  return siteQuestion(db, f.id, searchId, judge);
 }
 
-function callSheetFor(db: DB, facilityId: string, facility: FacilityCard, preferIds: Set<string>, criteria: DiscoveryCriteria, judge?: EvidenceJudge): CallSheet {
+function identityHeld(f: FacilityRow): boolean {
+  return f.review_status === "needs_review" && (f.identity_basis === "unresolved" || parseReviewReasons(f.review_reasons_json).some((r) => IDENTITY_REVIEW_CODES.has(r.code)));
+}
+
+function callSheetFor(db: DB, facilityId: string, facility: FacilityCard, preferIds: Set<string>, searchId: string, judge: EvidenceJudge): CallSheet {
   const f = getFacilityRow(db, facilityId);
   if (!f) return { addressClaim: null, whatHappens: null, askFor: null, openingQuestion: null };
   const evs = evidenceForSubjects(db, "facility", [facilityId]);
@@ -1566,8 +1525,184 @@ function callSheetFor(db: DB, facilityId: string, facility: FacilityCard, prefer
     addressClaim: addressClaimFor(evs, facility, preferIds, srcRank),
     whatHappens: whatHappensFor(evs, preferIds, srcRank),
     askFor: askForAt(db, f),
-    openingQuestion: openingQuestionFor(db, f, evs, criteria, judge),
+    openingQuestion: openingQuestionFor(db, f, searchId, judge),
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Held rows (decision 8, C22): the missing fact and the question first  */
+/* ------------------------------------------------------------------ */
+
+const OPERATOR_CODES = new Set(["unresolved_identity", "publisher_page", "operator_conflict", "returns_or_policy_address", "event_or_post_address"]);
+const WEAK_CODES = new Set(["weak_evidence_only", "rejected_evidence"]);
+const TERM_FIELDS = new Set(["product", "work_step", "pack_format", "process"]);
+
+interface HeldFields {
+  heldGroup: "named" | "needs_business_name";
+  missingFact: string | null;
+  verifyQuestion: string | null;
+  identitySource: { url: string; title: string | null; domain: string | null } | null;
+}
+
+/** "221 7th St, Oakland" · "Oakland" · "this address". */
+function whereText(f: FacilityRow): string {
+  if (f.address_line) return f.city ? `${f.address_line}, ${f.city}` : f.address_line;
+  return f.city ?? "this address";
+}
+
+/** The weak term a held row rests on: the row's own unaccepted evidence first (search terms first), then the site's weak tags. */
+function weakTerm(db: DB, f: FacilityRow, evidence: EvidenceView[], criteria: DiscoveryCriteria, judge: EvidenceJudge): { kind: string; value: string } | null {
+  const wanted = new Set([...criteria.productTerms, ...criteria.workSteps].map((t) => t.toLowerCase().trim()));
+  const fromRow = evidence
+    .filter((e) => TERM_FIELDS.has(e.field) && !!e.value?.trim() && judge.acceptanceOf(e.id) !== "accepted")
+    .map((e) => ({ kind: e.field, value: e.value!.trim() }));
+  const ownEv = evidenceForSubjects(db, "facility", [f.id]);
+  const fromTags = facilityTagRows(db, [f.id])
+    .filter((t) => TERM_FIELDS.has(t.kind) && (!isVerified(t.status) || tagStrength(judge, t, ownEv) !== "accepted"))
+    .map((t) => ({ kind: t.kind as string, value: t.value.trim() }));
+  const all = [...fromRow, ...fromTags].map((t, i) => ({ t, i, rank: wanted.has(t.value.toLowerCase()) ? 0 : 1 }));
+  return all.sort((a, b) => a.rank - b.rank || a.i - b.i)[0]?.t ?? null;
+}
+
+function duplicateOf(db: DB, facilityId: string): string | null {
+  const r = db
+    .prepare(
+      `SELECT COALESCE(o.display_name, o.name) AS name FROM facility_links l
+       JOIN facilities o ON o.id = CASE WHEN l.facility_id = ? THEN l.canonical_facility_id ELSE l.facility_id END
+       WHERE (l.facility_id = ? OR l.canonical_facility_id = ?) AND l.relation = 'possible_duplicate'
+       ORDER BY l.created_at, o.id LIMIT 1`,
+    )
+    .get(facilityId, facilityId, facilityId) as { name: string } | undefined;
+  return r?.name ?? null;
+}
+
+function isPluralTerm(v: string): boolean {
+  const last = (v.trim().split(/\s+/).pop() ?? "").toLowerCase();
+  return last.endsWith("s") && !last.endsWith("ss");
+}
+
+/**
+ * Held-row fields (C22): records that are a page listing several businesses (directory, map, job post, generic or
+ * tagline title) group under "Sources needing a business name" by source kind — even with a suggested name, which is
+ * asked about, never headlined; every held row says the one fact that is missing and the yes/no question to ask first.
+ */
+function heldFieldsFor(
+  db: DB,
+  f: FacilityRow,
+  facility: FacilityCard,
+  reasons: ReviewReason[],
+  evidence: EvidenceView[],
+  addressClaim: CitedClaim | null,
+  criteria: DiscoveryCriteria,
+  judge: EvidenceJudge,
+): HeldFields {
+  const codes = reasons.map((r) => r.code);
+  const needsName = codes.some((c) => NEEDS_NAME_CODES.has(c));
+  const lead = leadReviewReason(reasons);
+  const identity = needsName || isIdentityReason(lead) || OPERATOR_CODES.has(lead?.code ?? "") || f.identity_basis === "unresolved";
+  const ask = () => identityQuestion({ suggestedName: f.suggested_name ?? null, street: f.address_line, city: f.city });
+  let missingFact: string | null = null;
+  let verifyQuestion: string | null = null;
+  if (needsName) {
+    missingFact = `Business name at ${whereText(f)}`;
+    verifyQuestion = ask();
+  } else if (lead?.code === "site_unverified") {
+    missingFact = "Street address for this site";
+    verifyQuestion = ask();
+  } else if (identity) {
+    missingFact = `Who operates ${whereText(f)}`;
+    verifyQuestion = ask();
+  } else if (lead && DUPLICATE_REVIEW_CODES.has(lead.code)) {
+    const other = duplicateOf(db, f.id);
+    const name = facility.name.split(" — ")[0];
+    const at = f.address_line ? ` at ${f.address_line}` : "";
+    missingFact = other ? `Whether this is the same site as ${other}` : "Whether this is the same site as another record";
+    verifyQuestion = `Is ${name}${at} the same site as ${other ?? "the other record"}?`;
+  } else if (codes.some((c) => WEAK_CODES.has(c))) {
+    const t = weakTerm(db, f, evidence, criteria, judge);
+    const site = f.city ? `the ${f.city} site` : "this site";
+    if (t && t.kind === "product") {
+      missingFact = `Evidence that ${t.value} ${isPluralTerm(t.value) ? "are" : "is"} made here`;
+      verifyQuestion = `Do you make ${t.value} at ${site}?`;
+    } else if (t) {
+      missingFact = `Evidence of ${t.value} at this site`;
+      verifyQuestion = siteStepQuestion({ kind: t.kind as TagKind, value: t.value });
+    } else {
+      missingFact = "Evidence of the work at this site";
+      verifyQuestion = `What work happens at ${site} day to day?`;
+    }
+  }
+  const src = identity ? (addressClaim?.source ?? evidenceForSubjects(db, "facility", [f.id]).find((e) => e.source)?.source ?? null) : null;
+  return {
+    heldGroup: needsName ? "needs_business_name" : "named",
+    missingFact,
+    verifyQuestion,
+    identitySource: src ? { url: src.url, title: src.title, domain: src.domain } : null,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Edit this search (decision 8, C21): lineage and prefill               */
+/* ------------------------------------------------------------------ */
+
+/** Discovery run inputs by run id (malformed or missing inputs are absent). */
+function runInputs(db: DB, runIds: (string | null)[]): Map<string, DiscoveryInput> {
+  const ids = [...new Set(runIds.filter((x): x is string => !!x))];
+  const out = new Map<string, DiscoveryInput>();
+  if (!ids.length) return out;
+  const rows = db.prepare(`SELECT id, input_json FROM runs WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as { id: string; input_json: string }[];
+  for (const r of rows) {
+    const input = parseJson<DiscoveryInput | null>(r.input_json, null);
+    if (input && typeof input === "object" && typeof input.query === "string") out.set(r.id, input);
+  }
+  return out;
+}
+
+/** The stored query without its " · from brief: <facts>" tail. */
+function baseQuery(queryText: string): string {
+  return queryText.replace(/\s*·\s*from brief:.*$/i, "").trim();
+}
+
+/** Prefill for Edit this search; null for saved public-records lists (nothing to re-run). */
+function editDraftFor(r: SavedSearchRow, input: DiscoveryInput | null, territoryName: string | null): EditSearchDraft | null {
+  if (r.input_kind === "saved_records") return null;
+  const snapshot = parseJson<TerritoryConfig | null>(r.territory_snapshot_json, null);
+  return {
+    query: input?.query?.trim() || baseQuery(r.query_text),
+    kind: (input?.kind ?? r.input_kind) as DiscoveryInput["kind"],
+    referenceBriefId: input?.referenceBriefId ?? r.reference_brief_id ?? null,
+    referenceOrgName: r.ref_org_name,
+    name: r.name,
+    territoryId: snapshot?.id ?? r.territory_id ?? null,
+    territoryName,
+  };
+}
+
+/** Active campaigns per canonical facility (a linked record's memberships count for its site). */
+function campaignsBySite(db: DB, facilityIds: string[]): Map<string, { id: string; name: string }[]> {
+  const out = new Map<string, { id: string; name: string }[]>();
+  const ids = [...new Set(facilityIds.filter(Boolean))];
+  if (!ids.length) return out;
+  const ph = ids.map(() => "?").join(",");
+  const links = db
+    .prepare(`SELECT facility_id, canonical_facility_id FROM facility_links WHERE relation = 'same_site' AND (facility_id IN (${ph}) OR canonical_facility_id IN (${ph}))`)
+    .all(...ids, ...ids) as { facility_id: string; canonical_facility_id: string }[];
+  const siteOf = new Map(links.map((l) => [l.facility_id, l.canonical_facility_id]));
+  const all = [...new Set([...ids, ...links.map((l) => l.facility_id), ...links.map((l) => l.canonical_facility_id)])];
+  const rows = db
+    .prepare(
+      `SELECT m.facility_id, c.id, c.name FROM campaign_members m JOIN campaigns c ON c.id = m.campaign_id
+       WHERE m.status = 'active' AND c.status = 'active' AND m.facility_id IN (${all.map(() => "?").join(",")})
+       ORDER BY c.created_at, c.id`,
+    )
+    .all(...all) as { facility_id: string; id: string; name: string }[];
+  for (const r of rows) {
+    const site = siteOf.get(r.facility_id) ?? r.facility_id;
+    const list = out.get(site) ?? [];
+    if (!list.some((c) => c.id === r.id)) list.push({ id: r.id, name: r.name });
+    out.set(site, list);
+  }
+  return out;
 }
 
 interface SavedSearchRow {
@@ -1594,7 +1729,7 @@ interface SavedSearchRow {
 
 const SEARCH_SQL = `SELECT s.*, o.name AS ref_org_name FROM saved_searches s LEFT JOIN organizations o ON o.id = s.reference_org_id`;
 
-function toSearchSummary(db: DB, r: SavedSearchRow, counts?: SearchCounts): SavedSearchSummary {
+function toSearchSummary(db: DB, r: SavedSearchRow, counts?: SearchCounts, input?: DiscoveryInput | null): SavedSearchSummary {
   const snapshot = parseJson<TerritoryConfig | null>(r.territory_snapshot_json, null);
   let territoryName = snapshot?.name ?? null;
   if (!territoryName && r.territory_id) {
@@ -1603,6 +1738,12 @@ function toSearchSummary(db: DB, r: SavedSearchRow, counts?: SearchCounts): Save
   }
   // Distinct canonical facilities after credibility review (decision 4), computed from the stored review state.
   const c = counts ?? searchCounts(db, [r.id]).get(r.id) ?? { eligible: 0, review: 0, removed: 0, callable: 0 };
+  // Lineage (Edit this search): the run input names the search it revised; that search keeps its own results.
+  const runInput = input === undefined ? (r.run_id ? (runInputs(db, [r.run_id]).get(r.run_id) ?? null) : null) : input;
+  const editedFromSearchId = runInput?.editedFromSearchId ?? null;
+  const editedFrom = editedFromSearchId
+    ? ((db.prepare(`SELECT name FROM saved_searches WHERE id = ?`).get(editedFromSearchId) as { name: string } | undefined) ?? null)
+    : null;
   return {
     id: r.id,
     runId: r.run_id,
@@ -1623,6 +1764,8 @@ function toSearchSummary(db: DB, r: SavedSearchRow, counts?: SearchCounts): Save
     reviewCount: c.review,
     removedCount: c.removed,
     callableCount: c.callable,
+    editedFromSearchId,
+    editedFromName: editedFrom?.name ?? null,
   };
 }
 
@@ -1632,7 +1775,11 @@ export function listSavedSearches(db: DB): SavedSearchSummary[] {
     db,
     rows.map((r) => r.id),
   );
-  return rows.map((r) => toSearchSummary(db, r, counts.get(r.id)));
+  const inputs = runInputs(
+    db,
+    rows.map((r) => r.run_id),
+  );
+  return rows.map((r) => toSearchSummary(db, r, counts.get(r.id), r.run_id ? (inputs.get(r.run_id) ?? null) : null));
 }
 
 const ABBREVIATIONS = new Set(["inc", "co", "corp", "ltd", "llc", "st", "ave", "blvd", "rd", "dr", "no", "vs", "mt", "ft", "e.g", "i.e", "u.s", "approx", "dept", "est"]);
@@ -1726,6 +1873,7 @@ export function getSavedSearchView(db: DB, searchId: string): SavedSearchView | 
         .all(...facIds) as { facility_id: string; campaign_id: string }[])
     : [];
   const judge = new EvidenceJudge(db);
+  const sites = campaignsBySite(db, facIds);
   // The criteria as the review applies them now (terms and "From the brief" lines whose only support failed
   // validation are left out, each listed in criteriaDropped); criteria_json itself is kept unchanged for history.
   const stored: DiscoveryCriteria = { ...emptyCriteria(), ...parseJson<Partial<DiscoveryCriteria>>(row.criteria_json, {}) };
@@ -1746,7 +1894,7 @@ export function getSavedSearchView(db: DB, searchId: string): SavedSearchView | 
       alsoIn.push({ searchId: o.search_id, searchName: o.search_name, reviewStatus: status });
     }
     const evidenceIds = parseJson<string[]>(r.evidence_ids_json, []);
-    const callSheet = callSheetFor(db, r.facility_id, facility, new Set(evidenceIds), criteria, judge);
+    const callSheet = callSheetFor(db, r.facility_id, facility, new Set(evidenceIds), searchId, judge);
     const review = resultReview(r);
     // A linked (same-site) row folds into its canonical facility's row; when that facility is not in this search the
     // row stands for it, with the match's own verdict (the same rule the counts use).
@@ -1755,6 +1903,8 @@ export function getSavedSearchView(db: DB, searchId: string): SavedSearchView | 
       const canon = db.prepare(`SELECT review_status FROM facilities WHERE id = ?`).get(canonicalId) as { review_status: string | null } | undefined;
       review.status = carriedLinkedStatus(r.review_status, r.review_reasons_json, canon?.review_status ?? null);
     }
+    const evidence = evidenceByIds(db, evidenceIds);
+    const pilot = pilotRowFields(db, r, facility, review, evidence, callSheet.addressClaim, criteria, judge);
     results.push({
       id: r.id,
       rank: r.rank,
@@ -1764,7 +1914,7 @@ export function getSavedSearchView(db: DB, searchId: string): SavedSearchView | 
       sharedWorkflow: r.shared_workflow,
       referenceOrgName: r.ref_org_name,
       referenceBriefId: r.reference_brief_id,
-      evidence: evidenceByIds(db, evidenceIds),
+      evidence,
       unconfirmed: parseJson<string[]>(r.unconfirmed_json, []),
       nextAction: withoutShownPhone(r.next_action, facility.dnc ? null : (facility.bestPhone?.display ?? null)),
       provenance: r.provenance,
@@ -1775,9 +1925,12 @@ export function getSavedSearchView(db: DB, searchId: string): SavedSearchView | 
       reviewReasons: review.reasons,
       shortReason: heldShortReason(review.status, review.reasons) ?? shortReasonOf(r.match_reason),
       bestRoute: bestRouteOf(db, r.facility_id),
+      ...pilot,
+      campaigns: sites.get(facility.linkedTo?.facilityId ?? facility.id) ?? [],
     });
   }
-  const summary = toSearchSummary(db, row);
+  const input = row.run_id ? (runInputs(db, [row.run_id]).get(row.run_id) ?? null) : null;
+  const summary = toSearchSummary(db, row, undefined, input);
   return {
     ...summary,
     queryText: withoutDroppedQueryFacts(summary.queryText, criteriaDropped),
@@ -1786,7 +1939,49 @@ export function getSavedSearchView(db: DB, searchId: string): SavedSearchView | 
     territory: parseJson<TerritoryConfig | null>(row.territory_snapshot_json, null),
     run: row.run_id ? getRunView(db, row.run_id) : null,
     results,
+    editDraft: editDraftFor(row, input, summary.territoryName),
   };
+}
+
+/**
+ * The pilot-pass row fields (decisions 6 and 8), from the same shared path as the facility page and Calls:
+ *   - eligible rows: `fit` (the row's own evidence through callprep.fitLine);
+ *   - every row with a phone route: `routeLine`, the row form of the routing instruction, with the same route and
+ *     ask-for as the call prep; an eligible row with no phone route: "Ask for …" (shown under "Needs a number");
+ *   - held rows: `heldGroup`, `missingFact`, `verifyQuestion`, `identitySource`.
+ */
+function pilotRowFields(
+  db: DB,
+  r: ResultDbRow,
+  facility: FacilityCard,
+  review: { status: ResultReviewStatus; reasons: ReviewReason[] },
+  evidence: EvidenceView[],
+  addressClaim: CitedClaim | null,
+  criteria: DiscoveryCriteria,
+  judge: EvidenceJudge,
+): Pick<SearchResultView, "fit" | "routeLine" | "askForKind" | "heldGroup" | "missingFact" | "verifyQuestion" | "identitySource"> {
+  const eligible = review.status === "eligible";
+  const cr = callRouteFor(db, r.facility_id);
+  const phoneRoute = cr?.route?.phone ? cr.route : null;
+  const routeLine = phoneRoute
+    ? routingInstruction({ routeType: phoneRoute.routeType, askFor: cr!.askFor }, "row")
+    : eligible && cr
+      ? `Ask for ${cr.askFor.text}`
+      : null;
+  const out: ReturnType<typeof pilotRowFields> = {
+    fit: eligible ? fitForResult(db, r, judge) : null,
+    routeLine,
+    askForKind: cr?.askFor.kind ?? null,
+    heldGroup: null,
+    missingFact: null,
+    verifyQuestion: null,
+    identitySource: null,
+  };
+  if (review.status === "needs_review") {
+    const f = getFacilityRow(db, r.facility_id);
+    if (f) Object.assign(out, heldFieldsFor(db, f, facility, review.reasons, evidence, addressClaim, criteria, judge));
+  }
+  return out;
 }
 
 /**
@@ -1846,6 +2041,8 @@ function bestRouteOf(db: DB, facilityId: string): (NonNullable<SearchResultView[
     basis: best.basis ?? routeBasis(best.provenance, null),
     sourceDate: best.sourceDate,
     dates: routeDateWords(db, best),
+    // The page's own date only (never a retrieval date): drives the "Number dated 2021" age label beside the route.
+    datedAt: routeDocumentDate(db, best),
   };
 }
 
@@ -1881,7 +2078,7 @@ function emptyCriteria(): DiscoveryCriteria {
  * match contexts of the records linked to it as the same site (both evidence trails; one context per search, its own
  * first), each with the verdict it carries for this site.
  */
-export function matchReasonsForFacility(db: DB, facilityId: string): MatchReasonView[] {
+export function matchReasonsForFacility(db: DB, facilityId: string, judge: EvidenceJudge = new EvidenceJudge(db)): MatchReasonView[] {
   const linkedIds = (
     db.prepare(`SELECT facility_id AS id FROM facility_links WHERE canonical_facility_id = ? AND relation = 'same_site' ORDER BY facility_id`).all(facilityId) as {
       id: string;
@@ -1923,6 +2120,8 @@ export function matchReasonsForFacility(db: DB, facilityId: string): MatchReason
       evidence: evidenceByIds(db, parseJson<string[]>(r.evidence_ids_json, [])) as EvidenceView[],
       provenance: r.provenance,
       createdAt: r.created_at,
+      // The same fit sentence as the match row (eligible contexts only; a held or removed match states no fit).
+      fit: review.status === "eligible" ? fitForResult(db, r, judge) : null,
     });
   }
   return out;

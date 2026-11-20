@@ -30,7 +30,8 @@ export function queueItem(over: Partial<QueueItem> = {}): QueueItem {
       provenance: "saved",
     },
     fallbackRoute: null,
-    opener: "Hi, this is Nick with Formic. Who oversees packaging at the Oakland plant?",
+    // The reception opener form (decision 6, src/lib/callprep.ts receptionOpener); the rep name matches ui-browser's stubbed sdrName.
+    opener: "Hi, this is Sam Rep (Fixture) with Formic. I'm trying to reach whoever oversees packing at the Oakland plant. Are you the right person?",
     followUpQuestions: [],
     voicemail: null,
     lastTouch: null,

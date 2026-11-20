@@ -1,26 +1,17 @@
 /* Settings: providers, territory editor, CRM import. */
 
+/* Section links: plain underlined links (pills are for filters and consequential status only). */
 .nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin: 12px 0 20px;
+  gap: var(--space-xs) var(--pad-row);
+  margin: var(--space-md) 0 var(--pad-row);
+  font-size: var(--fs-meta);
 }
 .nav a {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  padding: 0 14px;
-  border: 1px solid var(--border-control);
-  border-radius: 999px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-2);
-  text-decoration: none;
-}
-.nav a:hover {
-  color: var(--text);
-  border-color: var(--text-2);
+  min-height: 32px;
 }
 
 .section {
@@ -29,31 +20,42 @@
   scroll-margin-top: calc(var(--header-h) + 12px);
 }
 .section > h2 {
-  font-size: 20px;
+  font-size: var(--fs-section);
   margin-bottom: 12px;
 }
 .sectionLead {
   margin: -4px 0 12px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
-  max-width: 70ch;
+  max-width: var(--measure);
+}
+/* Forms and lists stay within one form-group width, so a description sits beside what it describes. */
+.section > :not(h2):not(.sectionLead) {
+  max-width: 60rem;
+}
+/* The zone table may run a little wider. */
+.section:global(#territory) > :not(h2):not(.sectionLead) {
+  max-width: 72rem;
 }
 
-/* Providers */
+/* Providers: one shared track set (global .grid-list), so names, values and states line up row to row. */
 .providers {
+  --cols: minmax(12rem, 16rem) minmax(0, 1fr) 9rem;
   list-style: none;
   margin: 0;
   padding: 0;
   border-top: 1px solid var(--divider);
 }
 .provider {
-  display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.5fr) auto;
-  gap: 4px 14px;
+  row-gap: 4px;
   align-items: center;
   padding: 12px 4px;
   border-bottom: 1px solid var(--divider);
-  font-size: 15px;
+  font-size: 0.9375rem;
+}
+.providerPlain {
+  color: var(--text-2);
+  font-size: var(--fs-meta);
 }
 .providerName {
   font-weight: 650;
@@ -63,7 +65,7 @@
   overflow-wrap: anywhere;
 }
 .providerState {
-  justify-self: end;
+  justify-self: start;
 }
 .providerDetail {
   grid-column: 2 / -1;
@@ -92,7 +94,7 @@
 }
 .envVar {
   font-family: var(--mono);
-  font-size: 14px;
+  font-size: var(--fs-meta);
   background: var(--surface-2);
   padding: 2px 6px;
   border-radius: 4px;
@@ -105,6 +107,9 @@
   .providerDetail {
     grid-column: 1 / -1;
   }
+  .providerState {
+    justify-self: end;
+  }
 }
 
 /* Territory: summary first, edits on demand */
@@ -113,10 +118,11 @@
 }
 .terrLine {
   margin-bottom: 8px;
+  max-width: var(--measure);
   overflow-wrap: anywhere;
 }
 .zoneTable th[scope="row"] {
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 650;
   text-transform: none;
   letter-spacing: 0;
@@ -169,7 +175,7 @@
 }
 .zoneLegend {
   padding: 0 4px;
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 650;
 }
 .advanced {
@@ -177,7 +183,7 @@
   border-bottom: 0;
 }
 .advanced > summary {
-  font-size: 15px;
+  font-size: 0.9375rem;
 }
 
 .terrTop {
@@ -215,11 +221,11 @@
 }
 .polygon {
   font-family: var(--mono);
-  font-size: 14px;
+  font-size: var(--fs-meta);
   min-height: 96px;
 }
 .zoneId {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   padding-bottom: 10px;
 }
@@ -243,7 +249,7 @@
 }
 .fileInput {
   font: inherit;
-  font-size: 15px;
+  font-size: 0.9375rem;
   max-width: 100%;
 }
 .tabs {
@@ -268,7 +274,7 @@
   flex-wrap: wrap;
   gap: 4px 6px;
   margin-top: 6px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 .mapItem {
   padding: 2px 6px;
@@ -289,7 +295,7 @@
 }
 .sample {
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   min-width: 100%;
 }
 .sample th,
@@ -319,7 +325,7 @@
   margin-bottom: 6px;
 }
 .matchGroupHead h3 {
-  font-size: 16px;
+  font-size: var(--fs-body);
 }
 .matchRow {
   display: grid;
@@ -327,7 +333,7 @@
   gap: 8px 16px;
   padding: 10px 0;
   border-top: 1px solid var(--divider);
-  font-size: 15px;
+  font-size: 0.9375rem;
 }
 @media (max-width: 720px) {
   .matchRow {
@@ -347,7 +353,7 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 15px;
+  font-size: 0.9375rem;
   cursor: pointer;
   min-height: 28px;
 }
@@ -371,11 +377,11 @@
 }
 .statNum {
   display: block;
-  font-size: 20px;
+  font-size: var(--fs-section);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 .statLabel {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
 }

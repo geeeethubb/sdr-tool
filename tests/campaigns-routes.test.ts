@@ -89,9 +89,12 @@ describe("campaign routes", () => {
 
     const add = await membersRoute.POST(req("POST", `/api/campaigns/${view.id}/members`, { facilityIds: [a, b, a] }), params(view.id));
     expect(add.status).toBe(200);
-    expect(await add.json()).toMatchObject({ added: 2, alreadyPresent: 0 });
+    const added = await add.json();
+    expect(added).toMatchObject({ added: 2, alreadyPresent: 0, alreadyPresentFacilityIds: [] });
+    // Pilot pass BP7: the applied plan (same shape as the add preview).
+    expect(added.plan).toMatchObject({ campaignId: view.id, willAdd: 2, alreadyPresent: 0, unknown: [] });
     const again = await membersRoute.POST(req("POST", `/api/campaigns/${view.id}/members`, { facilityIds: [b] }), params(view.id));
-    expect(await again.json()).toMatchObject({ added: 0, alreadyPresent: 1 });
+    expect(await again.json()).toMatchObject({ added: 0, alreadyPresent: 1, alreadyPresentFacilityIds: [b] });
     // A site held for review is reported, not added (credibility review, decision 5).
     const held = fac("Interactive Test Map");
     h.db.prepare(`UPDATE facilities SET review_status = 'needs_review', review_reasons_json = ? WHERE id = ?`).run(JSON.stringify([{ code: "directory_or_map_page", text: "Identity unresolved: a map page." }]), held);
@@ -103,7 +106,7 @@ describe("campaign routes", () => {
 
     const list = await (await campaignsRoute.GET(req("GET", "/api/campaigns"), noParams)).json();
     expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ id: view.id, memberCount: 2, attemptCount: 0, lastActivityAt: null });
+    expect(list[0]).toMatchObject({ id: view.id, memberCount: 2, attemptCount: 0, lastActivityAt: null, dueCallbackCount: 0 });
 
     const one = await campaignRoute.GET(req("GET", `/api/campaigns/${view.id}`), params(view.id));
     expect((await one.json()).memberCount).toBe(2);

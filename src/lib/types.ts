@@ -66,7 +66,7 @@ export type RunStatus =
   | "pending" // waiting on a live provider (no key) — saved research shown meanwhile
   | "blocked" // dependency brief has insufficient evidence
   | "failed" // provider/network error; retry available
-  | "needs_selection"; // several sites matched; Nick must pick one
+  | "needs_selection"; // several sites matched; the rep must pick one
 export type RunMode = "live" | "saved" | "fixture";
 
 export type CallOutcome =
@@ -156,7 +156,7 @@ export interface TerritoryZone {
 
 export interface TerritoryConfig {
   id: string;
-  name: string; // "East Bay waterfront"
+  name: string; // e.g. "North Shore waterfront"
   state: string; // "CA"
   zones: TerritoryZone[];
   /** Place names used to build discovery queries (e.g. "Oakland, CA", "Alameda Point"). */
@@ -176,7 +176,7 @@ export interface TerritoryCheck {
 /* ------------------------------------------------------------------ */
 
 export interface CompanyResearchInput {
-  /** Name or domain Nick entered. */
+  /** Name or domain the rep entered. */
   query: string;
   /** Optional hints from the batch definition (README leads to verify). */
   hints?: {
@@ -185,11 +185,11 @@ export interface CompanyResearchInput {
     relatedNames?: string[]; // aliases / operator / parent leads, e.g. ["Dare Foods"], ["WP Logistics"], ["Vero Foods","Courage Production"]
     seedUrls?: string[]; // README source links to read first
     extraQueries?: string[];
-    operatingQuestion?: string; // README question Nick can ask
+    operatingQuestion?: string; // README question the rep can ask
     targetRoleHint?: string; // e.g. "Engineering lead named in the Nevada expansion filing"
     introductionLeads?: string[]; // e.g. ["Mariani"] — potential introductions to investigate
   };
-  /** Facility chosen by Nick when several sites matched. */
+  /** Facility chosen by the rep when several sites matched. */
   selectedFacilityId?: string;
 }
 
@@ -220,6 +220,8 @@ export interface DiscoveryInput {
   /** Batch definitions may pre-state README criteria; derived criteria are merged with the brief's evidence. */
   criteriaHint?: Partial<Pick<DiscoveryCriteria, "productTerms" | "workSteps" | "facilityTypes" | "description">>;
   name?: string;
+  /** Edit this search: the saved search this run revises (lineage only; the original stays). */
+  editedFromSearchId?: string;
 }
 
 export interface CitedText {
@@ -235,7 +237,7 @@ export interface BriefContent {
     whatHappensHere: CitedText; // production plant / co-packer / DC / brand office / unconfirmed + what's made
     facilityType: FacilityType;
     address: string | null;
-    territoryLabel: string; // "Outside East Bay waterfront (Reno, NV) — named lookup"
+    territoryLabel: string; // "Outside <territory> (Reno, NV) — named lookup"
   };
   companies: {
     brand: { orgId: string | null; name: string | null };
@@ -259,11 +261,13 @@ export interface BriefContent {
     operatorOpener: string;
     followUps: string[]; // up to two
     voicemail: string;
-    question: string; // the one question Nick can ask
+    question: string; // the one question the rep can ask
     /** false when the physical site is unresolved (no street address, unverified type or identity under review). */
     siteVerified?: boolean;
     /** Asked first when the site is unresolved: who operates the location and what work happens there. */
     verifyQuestion?: string | null;
+    /** PACKING_UNCONFIRMED when no site-confirmed packing step exists. */
+    unconfirmedNote?: string | null;
   };
   formic: {
     internalCustomers: { referenceId: string; title: string; note: string }[]; // rep use only
@@ -305,6 +309,10 @@ export interface HandoffFields {
   notes: string;
   leadSource: string; // e.g. "SDR outbound — Formic SDR Workbench"
   sdrOwner: string;
+  /** Agreed next step, from the meeting notes. Separate from automationInterest (decision 12). Optional so old drafts parse; normalizeFields fills "". */
+  nextStep?: string;
+  /** "Not confirmed on a call: …" — research claims with scope and year, minus anything rep- or call-confirmed. */
+  researchToVerify?: string;
 }
 
 export const HANDOFF_FIELD_LABELS: Record<keyof HandoffFields, string> = {
@@ -331,4 +339,15 @@ export const HANDOFF_FIELD_LABELS: Record<keyof HandoffFields, string> = {
   notes: "Notes",
   leadSource: "Lead source",
   sdrOwner: "SDR owner",
+  nextStep: "Agreed next step",
+  researchToVerify: "Unverified from research",
 };
+
+/** Campaign name limit, shared by client and server (decision 3). campaigns.ts re-exports it. */
+export const CAMPAIGN_NAME_MAX = 80;
+
+// <wave1:BE-CONTENT>
+// </wave1:BE-CONTENT>
+
+// <wave1:BE-PLUMBING>
+// </wave1:BE-PLUMBING>

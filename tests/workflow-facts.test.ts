@@ -19,13 +19,15 @@ import { getSavedSearchView, listSavedSearches } from "@/lib/research/discovery"
 import { getFacilityDetail } from "@/lib/calls/facility";
 import { resetProviderCache } from "@/lib/research/providers";
 import type { BriefView } from "@/lib/api-types";
-import { evidenceDates, ROUTE_TYPE_HELP, territoryText } from "@/lib/client/vocabulary";
-import { callPrepFact, callPrepOpener, callPrepUnknown, isSiteVerified, normalizeBriefContent } from "@/components/research/briefContent";
+import { PACKING_UNCONFIRMED, ROUTE_TYPE_HELP, alreadyThereLabel, identityLine, routeAgeLabel, territoryText } from "@/lib/client/vocabulary";
+import { unsupportedPresuppositions } from "@/lib/questions";
+import { acceptedFacilityTags } from "@/lib/review/content";
+import { callPrepFact, callPrepUnknown, isSiteVerified, localMatchRows, normalizeBriefContent } from "@/components/research/briefContent";
 import { buildRows } from "@/components/research/batchRows";
-import { facilityNextAction, reviewState } from "@/components/facility/facilityModel";
+import { reviewState } from "@/components/facility/facilityModel";
 import { addResultLine, addedMessage } from "@/components/campaigns/messages";
 import { ratioText } from "@/components/calls/metricsFormat";
-import { GUIDE_CHAPTERS, chapterTexts, guideText } from "@/components/workflow/guide";
+import { CONTROLS, GUIDE_CHAPTERS, chapterTexts, guideText } from "@/components/workflow/guide";
 import { firstStep, researchState, type ResearchState } from "@/components/workflow/researchState";
 import { WORKFLOW_STEPS, instructionText } from "@/components/workflow/steps";
 
@@ -86,15 +88,16 @@ describe("Quick start step 1 on a real workspace", () => {
     expect(instructionText(firstStep(freshState).instruction)).toContain("Run first research batch");
   });
 
-  it("completed batch (saved research, live research not set up): Reopen the research with the labels on screen", () => {
+  it("completed batch (saved research, live research not set up): Reopen the research with the label on screen", () => {
     expect(launchedState.phase).toBe("ready");
     expect(launchedState.setupNeeded).toBe(true);
     const step = firstStep(launchedState);
     expect(step.title).toBe("1. Reopen the research");
     const text = instructionText(step.instruction);
     expect(text).not.toContain("Run first research batch");
-    expect(text).toMatch(/^Open Research\. Under Reference companies, choose Saved brief · Nov 18, 2026 beside Mary.s Gone Crackers to read its brief, then 2 saved matches for its East Bay matches\./);
-    expect(step.links[1].href).toMatch(/^\/research\/briefs\/brief_/);
+    expect(text).toMatch(/^On Research, choose 2 saved matches beside Mary.s Gone Crackers\.$/);
+    expect(step.note).toBe("Live research needs setup, so these are the saved versions until it runs.");
+    expect(step.links[1].href).toMatch(/^\/research\/searches\//);
     // The labels it names are the ones the Research tab computes for that row.
     const rows = buildRows(batchView(db), {
       launched: true,
@@ -130,13 +133,13 @@ describe("chapter 1 worked decision (a workspace without a live research key)", 
 });
 
 describe("chapter 2 · World Pantry’s Newark brief, as the app shows it", () => {
-  it("every quoted line is on the brief", () => {
+  it("every quoted line is on the brief, and the identity line reads as the chapter names it", () => {
     const b = briefFor("World Pantry");
     const c = normalizeBriefContent(b.content);
     const byId = new Map(b.evidence.map((e) => [e.id, e] as const));
     const fact = callPrepFact(c, byId)!;
-    const siteVerified = isSiteVerified(c, null);
-    const opener = callPrepOpener(c, { siteVerified, routeType: c.whoKnowsTheWork.bestRoute?.routeType ?? null })!;
+    const prep = b.callPrep!;
+    expect(prep, "the brief's call prep (CallPrepBlock)").toBeTruthy();
     // Each quotation, found by what it is (not by its position in the chapter).
     const qs = quotes("read-a-brief");
     const find = (re: RegExp) => {
@@ -144,15 +147,21 @@ describe("chapter 2 · World Pantry’s Newark brief, as the app shows it", () =
       expect(hit, String(re)).toBeTruthy();
       return hit!;
     };
-    expect(b.facilityName).toBe(find(/^World Pantry — /));
     expect(fact.cited.text).toContain(find(/F\.O\.B\. ship points/));
     expect(b.evidence.some((e) => e.quote === find(/Union City/))).toBe(true);
     expect(callPrepUnknown(c)).toBe(find(/^Site unconfirmed/));
     expect(qs).toContain(ROUTE_TYPE_HELP.corporate_office);
-    expect(siteVerified).toBe(false);
-    expect(opener).toEqual({ label: "Verify first", text: find(/^Does your team operate a site/), kind: "verify" });
+    expect(prep.siteVerified).toBe(false);
+    expect(isSiteVerified(c, null)).toBe(false);
+    expect(prep.verifyQuestion).toBe(find(/^Who operates the Newark/));
+    expect(prep.route?.routeType).toBe("corporate_office");
     // Every quotation in the chapter is accounted for: nothing quoted that the brief does not show.
-    expect(qs).toHaveLength(6);
+    expect(qs).toHaveLength(5);
+    // The identity line under the title (BriefView) matches the control the chapter prints.
+    expect(b.role).toBe("reference");
+    const identity = identityLine({ facilityName: b.facilityName, city: b.city, state: b.state, territoryStatus: b.territoryStatus ?? null, isReference: true });
+    expect(identity).toBe("Reference site · Newark, CA operation, Newark, CA · Outside territory");
+    expect(identity).toMatch(new RegExp(CONTROLS.brief.identity.name));
   });
 
   it("the World Pantry worked decision matches its local search: no eligible matches in the saved records", () => {
@@ -162,10 +171,13 @@ describe("chapter 2 · World Pantry’s Newark brief, as the app shows it", () =
     // Eligible and held-for-review both 0 (before the credibility review counts it, the raw count is 0 too).
     expect(local.eligibleCount ?? local.resultCount).toBe(0);
     expect(local.reviewCount ?? 0).toBe(0);
+    // Local matches shows it as the zero variant: Edit this search leads (BriefView LocalMatchItem).
+    expect(localMatchRows(b.derivedSearches)[0].variant).toBe("zero");
+    expect(local.editable).not.toBe(false);
     const ex = guideText(GUIDE_CHAPTERS[1].examples[0].parts);
-    expect(ex).toContain(`World Pantry’s local search, ${local.name}, found no eligible facilities`);
+    expect(ex).toContain(`World Pantry’s local search, ${local.name}, found no eligible facilities, so Local matches · <territory> offers Edit this search`);
     expect(ex).toMatch(/Choose Verify the site/);
-    expect(ex).toMatch(/Find similar plants/);
+    expect(ex).toMatch(/choose Edit this search and describe the fulfillment or kitting work more narrowly/);
   });
 
   it("the labels the chapter names hold for this brief", () => {
@@ -178,11 +190,13 @@ describe("chapter 2 · World Pantry’s Newark brief, as the app shows it", () =
     expect(c.whoKnowsTheWork.bestRoute?.routeType).toBe("corporate_office");
     expect(c.whoKnowsTheWork.bestRoute?.summary).toMatch(/^Corporate office /);
     expect(c.companies.operator.name).toBe("World Pantry");
-    // Its local search exists: View East Bay matches; the site is unverified: Verify the site.
+    // Its local search exists (Local matches); the site is unverified: Verify the site.
     expect(b.derivedSearches.length).toBeGreaterThan(0);
-    // The kitting question waits under Scripts → Follow-ups.
-    expect(c.talkTrack.followUps[0]).toMatch(/assortment runs for several customers/);
-    expect(c.talkTrack.switchboardOpener).toMatch(/Does your team operate a site there/);
+    // Scripts (inside the call prep) holds the follow-ups and a voicemail; none presupposes the work at the site.
+    expect(b.callPrep!.followUps.length).toBeGreaterThan(0);
+    expect(b.callPrep!.voicemail).toBeTruthy();
+    for (const q of b.callPrep!.followUps) expect(unsupportedPresuppositions(q, acceptedFacilityTags(db, b.facilityId!).map((t) => t.value)), q).toEqual([]);
+    expect(b.callPrep!.caveats).toContain("Identity unresolved");
     // The Union City address is a separate record, never the Newark site.
     const union = db.prepare(`SELECT name, city FROM facilities WHERE city = 'Union City'`).get() as { name: string; city: string } | undefined;
     expect(union?.name).toBe("WorldPantry.com returns center — Union City, CA");
@@ -190,7 +204,7 @@ describe("chapter 2 · World Pantry’s Newark brief, as the app shows it", () =
 });
 
 describe("chapter 3 · East Bay snack & bakery plants (from Mary’s Gone Crackers)", () => {
-  it("Firebrand is a company peer with the quoted reason; TCHO is a product comparison", () => {
+  it("Firebrand is a company peer with the quoted fit and its packing caveat; TCHO is a product comparison through a company line dated 2021", () => {
     const s = listSavedSearches(db).find((x) => x.name === "East Bay snack & bakery plants")!;
     expect(s).toBeTruthy();
     const v = getSavedSearchView(db, s.id)!;
@@ -198,30 +212,54 @@ describe("chapter 3 · East Bay snack & bakery plants (from Mary’s Gone Cracke
     const tcho = v.results.find((r) => r.facility.name.startsWith("TCHO"))!;
     expect(firebrand.matchKind).toBe("company_peer");
     expect(tcho.matchKind).toBe("product_comparison");
-    expect(quotes("evaluate-matches")).toContain(firebrand.shortReason);
+    const qs = quotes("evaluate-matches");
+    expect(qs).toContain(firebrand.fit!.text);
+    expect(firebrand.fit!.caveat).toBe(PACKING_UNCONFIRMED);
+    expect(qs).toContain(tcho.fit!.text);
+    expect(tcho.bestRoute?.routeType).toBe("company_line");
+    expect(routeAgeLabel(tcho.bestRoute?.datedAt, NOW)).toBe("Number dated 2021");
+    expect(qs).toContain("Number dated 2021");
+    expect(guideText(GUIDE_CHAPTERS[2].examples[0].parts)).toMatch(/Its number is a company line from a page that reads “Number dated 2021”/);
   });
 });
 
 describe("chapter 4 · Firebrand Artisan Breads, Alameda Point bakery", () => {
-  it("in territory at Alameda Point, a published company line, and a 2022 equipment list that reads Documented in 2022", () => {
+  it("in territory at Alameda Point, a published company line, the 2022 fit, and the call prep's routing instruction and question quoted verbatim", () => {
     const row = db.prepare(`SELECT id FROM facilities WHERE name LIKE 'Firebrand%'`).get() as { id: string };
-    const d = getFacilityDetail(db, row.id, NOW);
+    const snack = listSavedSearches(db).find((x) => x.name === "East Bay snack & bakery plants")!;
+    const d = getFacilityDetail(db, row.id, NOW, { searchId: snack.id });
     expect(territoryText(d.facility.territoryStatus, d.facility.territory?.zone ?? null)).toBe("In territory · Alameda Point");
     const route = d.routes.find((r) => r.routeType === "company_line");
     expect(route?.basis ?? "published").toBe("published");
     expect(quotes("use-a-facility-record")).toContain(ROUTE_TYPE_HELP.company_line);
     const equipment = d.evidence.find((e) => /flow wrapper/i.test(e.claim));
     expect(equipment, "the 2022 equipment claim").toBeTruthy();
-    expect(evidenceDates({ publishedAt: equipment!.source?.publishedAt, retrievedAt: equipment!.retrievedAt, field: equipment!.field, now: NOW }).source).toBe("Documented in 2022");
-    expect(facilityNextAction(d).text).toMatch(/^Call the company line and ask to be routed to the Alameda site/);
+    expect(equipment!.source?.publishedAt ?? "").toMatch(/^2022/);
+    // The header line and the fit sentence the example quotes.
+    const f = d.facility;
+    expect(identityLine({ facilityName: f.name, city: f.city, state: f.state, territoryStatus: f.territoryStatus, zone: f.territory?.zone ?? f.territoryZone ?? null })).toBe("Alameda, CA · In territory · Alameda Point");
+    const ex = guideText(GUIDE_CHAPTERS[3].examples[0].parts);
+    expect(ex).toContain("The record reads Alameda, CA · In territory · Alameda Point.");
+    const prep = d.callPrep!;
+    const qs = quotes("use-a-facility-record");
+    expect(qs).toContain(prep.whyThisSite!.text);
+    // UG6: the routing instruction and the routed question exactly as the call prep shows them; no presupposition.
+    expect(qs).toContain(prep.routingInstruction);
+    expect(qs).toContain(prep.question);
+    expect(prep.questionCaveat).toBe(PACKING_UNCONFIRMED);
+    expect(ex).toContain(`Once routed, ask “${prep.question}” — the packing method is unconfirmed.`);
+    expect(unsupportedPresuppositions(prep.question!, acceptedFacilityTags(db, row.id).map((t) => t.value))).toEqual([]);
+    expect(ex).not.toMatch(/bagged|bagging/);
     expect(reviewState(d).status).toBe("eligible");
   });
 });
 
 describe("sample-data lines match the product's own wording", () => {
   it("chapter 5: the add result line", () => {
-    const line = addResultLine({ added: 1, alreadyPresent: 1, held: [], campaign: { name: "Example East Bay calls" } });
+    const line = addResultLine({ added: 1, alreadyPresent: 1, held: [], campaign: { name: "Example bakery calls" } });
     expect(quotes("build-a-campaign")).toContain(line);
+    // The dialog line the example quotes (CampaignChoice).
+    expect(quotes("build-a-campaign")).toContain(alreadyThereLabel(1));
   });
 
   it("chapter 5: every form the add result takes when nothing new was added is quoted as the product writes it", () => {

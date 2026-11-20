@@ -6,14 +6,21 @@
 import { describe, expect, it } from "vitest";
 import type { FacilityDetail } from "@/lib/api-types";
 import {
+  DECISION_DONE,
   allEvidence,
   backHref,
   backLabel,
+  bannerAsksIdentity,
   contactNameActions,
   contactNameLabel,
   contactRecommendable,
   evidenceUsage,
   facilityNextAction,
+  facilityTypeText,
+  noEligibleMatch,
+  openerWithoutQuestion,
+  pickerSuggestedName,
+  splitMatchReasons,
   fmtDateTimeWithYear,
   linkSubjectKey,
   orderMatchReasons,
@@ -26,7 +33,7 @@ import {
   routeReclassifiedText,
 } from "@/components/facility/facilityModel";
 import { tsxRenderer } from "./workflow-render-tsx";
-import { NOW, contact, ev, facilityDetail, matchReason, route, src } from "./ui-brief-render-fixtures";
+import { FIT_TEXT, GUARDED_QUESTION, NOW, OPENER, PRESUPPOSING_QUESTION, ROUTING, callPrepView, contact, ev, facilityDetail, matchReason, route, src, verifyCallPrep } from "./ui-brief-render-fixtures";
 
 type Review = NonNullable<FacilityDetail["review"]>;
 const review = (over: Partial<Review> = {}): Review => ({
@@ -222,14 +229,18 @@ function slice(html: string, from: string, to?: string): string {
 describe("FacilityBody: header, call prep and match context", () => {
   const html = render(facilityDetail(), "search:ss_snack");
 
-  it("header states territory zone, CRM status and lead status in words", () => {
-    const head = text(slice(html, "<header", "</header>"));
-    expect(head).toContain("Harbor Bakery (Fixture) — Alameda Point bakery");
-    expect(head).toContain("In territory · Alameda Point");
-    expect(head).toContain("CRM status unknown");
-    expect(head).toContain("New lead");
-    expect(head).not.toContain("Do not contact");
-    expect(head).not.toContain("Needs review");
+  it("header: the identity line (place, territory, zone) and only consequential status — no unknown CRM status or New lead", () => {
+    const head = slice(html, "<header", "</header>");
+    expect(text(head)).toContain("Harbor Bakery (Fixture) — Alameda Point bakery");
+    expect(head).toMatch(/data-field="identity-line"[^>]*>.*Alameda, CA · In territory · Alameda Point/s);
+    expect(text(head)).not.toContain("CRM status unknown");
+    expect(text(head)).not.toContain("New lead");
+    expect(text(head)).not.toContain("Do not contact");
+    expect(text(head)).not.toContain("Needs review");
+    // A Formic customer or a booked meeting still shows.
+    const customer = text(slice(render(facilityDetail({ crm: { status: "customer", owner: "Test Owner (Fixture)", rows: [] } }, { leadStatus: "meeting_booked" })), "<header", "</header>"));
+    expect(customer).toContain("Formic customer · Test Owner (Fixture)");
+    expect(customer).toContain("Meeting booked");
   });
 
   it("call prep comes right after the header (no banner for an eligible record), in reading order", () => {
@@ -244,11 +255,14 @@ describe("FacilityBody: header, call prep and match context", () => {
     expect(html.indexOf('aria-labelledby="contacts-h"')).toBeLessThan(html.indexOf('<summary id="territory-h"'));
   });
 
-  it("route: number, type and origin, the original type when re-typed, what the route is for, its dates", () => {
+  it("route: number, type and origin, what the route is for, its dates; a re-typed route's history is under Route details", () => {
     const r = text(slice(html, 'data-prep="route"', 'data-prep="next"'));
     expect(r).toContain("(510) 555-0142");
     expect(r).toContain("Company line Published Company number (site footer)");
-    expect(r).toContain("Was labeled Facility switchboard; the number is printed in the site footer with no site address");
+    expect(r).not.toContain("Was labeled");
+    const contacts = text(slice(html, 'aria-labelledby="contacts-h"', '<summary id="territory-h"'));
+    expect(contacts).toContain("Route details");
+    expect(contacts).toContain("Was labeled Facility switchboard; the number is printed in the site footer with no site address");
     // Deliberate change (wave 2 P5): what a company line is for is not repeated as a line when the next action right
     // below already says it ("ask to be routed to the Alameda site"); it stays on the type label as a tooltip.
     expect(r).not.toContain("A general company number; the site is not stated. Ask to be routed to the site.");
@@ -261,10 +275,14 @@ describe("FacilityBody: header, call prep and match context", () => {
   it("site: address with its dated source (the page date with its year), type; the zone is stated once, in the header", () => {
     const site = text(slice(html, 'data-prep="site"', 'data-prep="route"'));
     expect(site).toContain("707 W. Tower Avenue, Suite A, Alameda, CA 94501");
-    expect(site).toContain("city.fixture.example · Dated Sep 20, 2022 · Retrieved Nov 18, 2026");
+    // A short attribution: the publisher and the document year, linked to the exact excerpt (UB6).
+    expect(site).toContain("707 W. Tower Avenue, Suite A, Alameda, CA 94501 city.fixture.example · 2022");
+    expect(slice(html, 'data-prep="site"', 'data-prep="route"')).toMatch(
+      /<a id="claim-2" href="#ex-e_addr"[^>]*data-field="claim-attribution"[^>]*title="City business assistance agreement \(Fixture\) · Published Sep 20, 2022 · Retrieved Nov 18, 2026"/,
+    );
     expect(site).toContain("Production plant");
     expect(site).not.toContain("In territory");
-    expect(text(html).match(/In territory · Alameda Point/g)).toHaveLength(2); // header + Territory basis disclosure
+    expect(text(html).match(/In territory · Alameda Point/g)).toHaveLength(2); // identity line + Territory basis disclosure
   });
 
   it("call prep carries the match reason for the search the rep came from, after the next action, linked to the full reason", () => {
@@ -302,19 +320,22 @@ describe("FacilityBody: header, call prep and match context", () => {
     expect(plain.indexOf("Saved East Bay public records")).toBeLessThan(plain.indexOf("Also matched in 1 other search"));
   });
 
-  it("historical equipment carries its year and kind; evidence is grouped by source, each excerpt once, with the searches that use it", () => {
+  it("historical equipment carries its year and kind; evidence is a source index, each excerpt once, with the searches that use it", () => {
     const evidence = slice(html, 'aria-labelledby="evidence-h"');
     const grouped = evidence.slice(0, evidence.indexOf("Every evidence row"));
     const t = text(grouped);
     // Two pages: the bakery's contact page and the city record (address, equipment list).
     expect(text(html)).toContain("Evidence (2 sources)");
-    expect(grouped.match(/<h3 /g)).toHaveLength(2);
-    // The city record is one source group: its title, domain and dates once, then its two excerpts.
-    expect(t).toContain("City business assistance agreement (Fixture) (opens in new tab) · city.fixture.example · Documented in 2022 · Retrieved Nov 18, 2026 · 2 excerpts");
+    expect(grouped.match(/data-field="source-row"/g)).toHaveLength(2);
+    expect(grouped).not.toMatch(/<details[^>]*\bopen\b/);
+    // Each document is one closed row: title, publisher, document date, excerpt count, provenance, what it supports.
+    expect(t).toContain("City business assistance agreement (Fixture) · city.fixture.example · Dated Sep 20, 2022 · 2 excerpts · Saved public record · Supports: Address, Equipment, Work step");
+    expect(t).toContain("Contact page · harbor-bakery.fixture.example · Page date unknown · 1 excerpt · Saved public record · Supports: Phone");
     expect(t.match(/City business assistance agreement/g)).toHaveLength(1);
     expect(t.match(/Equipment: flow wrapper, bread slicer/g)).toHaveLength(1);
-    expect(t).toMatch(/Equipment: flow wrapper Published Historical \(2022\)/);
-    expect(t).toMatch(/Work step: slicing Published Historical \(2022\)/);
+    // Inside a source: what the excerpt supports, the quotation, then its scope in words; document vs retrieval date.
+    expect(t).toContain("Supports Equipment: flow wrapper Published Work step: slicing Published Equipment: flow wrapper, bread slicer Historical (2022)");
+    expect(t).toContain("Document date: Sep 20, 2022 · Retrieved: Nov 18, 2026 (saved public record)");
     expect(t).toContain("2 saved rows · Used in: Saved East Bay public records, East Bay snack & bakery plants");
     expect(text(evidence)).toContain("Every evidence row (4)");
   });
@@ -373,7 +394,7 @@ describe("FacilityBody: header, call prep and match context", () => {
   });
 
   it("contacts show name status labels", () => {
-    const c = text(slice(html, 'aria-labelledby="contacts-h"', "<details"));
+    const c = text(slice(html, 'aria-labelledby="contacts-h"', '<summary id="territory-h"'));
     expect(c).toContain("Production / packing manager");
     expect(c).toContain("Role to ask for (no name published)");
     expect(c).toContain("Matt Example · CEO (as of the 2022 agreement)");
@@ -394,7 +415,8 @@ describe("FacilityBody: review banner and restrictions", () => {
     const banner = slice(html, 'aria-labelledby="review-h"', "</section>");
     const t = text(banner);
     expect(html.indexOf('aria-labelledby="review-h"')).toBeLessThan(html.indexOf('id="call-prep"'));
-    expect(t).toContain("Needs review");
+    // An identity hold (a directory page) is titled Verify facility identity and leads with what is missing (B22).
+    expect(t).toMatch(/> Verify facility identity The name comes from a directory page title, not a business./);
     expect(t).toContain("The name comes from a directory page title, not a business.");
     expect(t).toContain("Name on the source page: “Best 30 Wholesale Bakeries (Fixture listing)”");
     expect(t).toContain("Suggested name: Fortune Bakery (Fixture)");
@@ -519,5 +541,170 @@ describe("ContactsRoutes: name review and contacts that are not people", () => {
     expect(contactNameActions(contact("c", { fullName: "Shaun", nameStatus: "first_name_only" }))).toEqual([]);
     expect(contactNameActions(contact("c", { fullName: "Camp Hill", nameStatus: "rejected" })).map((a) => a.label)).toEqual(["This is a person"]);
     expect(contactNameActions(contact("c", { fullName: "Before X", nameStatus: "needs_review" })).map((a) => a.label)).toEqual(["Name is correct", "Not a person"]);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Pilot pass: call prep from the server (docs/pilot/IMPLEMENTATION_PLAN.md UB7) */
+/* ------------------------------------------------------------------ */
+
+describe("FacilityBody with call prep: plant, city, one fact first; the shared call-prep block", () => {
+  const withPrep = (over: Partial<FacilityDetail> = {}, fac: Partial<FacilityDetail["facility"]> = {}) => facilityDetail({ callPrep: callPrepView(), ...over }, fac);
+  const html = render(withPrep(), "search:ss_snack");
+
+  it("header: name, identity line, the fit sentence with its attribution and packing caveat; the fit appears once on the page", () => {
+    const head = slice(html, "<header", "</header>");
+    const t = text(head);
+    expect(t).toMatch(/^Harbor Bakery \(Fixture\) — Alameda Point bakery Alameda, CA · In territory · Alameda Point Baking and mixing documented here in 2022\. city\.fixture\.example · 2022 Packing method unconfirmed/);
+    expect(head).toMatch(/<span data-field="fit">Baking and mixing documented here in 2022\.<\/span>/);
+    expect(head).toMatch(/<a id="claim-1" href="#ex-e_eq1"[^>]*data-field="claim-attribution"/);
+    expect(head).toMatch(/data-field="packing-caveat"><span class="uncertain"/);
+    expect(text(html).split(FIT_TEXT)).toHaveLength(2);
+    // The shortcut names the number and opener (shown below 1100 px only, by CSS).
+    expect(head).toMatch(/<a href="#call-prep"[^>]*>.*Jump to number and opener<\/a>/s);
+  });
+
+  it("call prep: number, route type and site clock, the routing instruction right under them, the opener callout with the routed question", () => {
+    const prep = slice(html, 'id="call-prep"', 'aria-labelledby="match-h"');
+    const t = text(prep);
+    expect(prep).toContain('data-field="call-prep"');
+    expect(t).toMatch(/\(510\) 555-0142 Company line Site time \d{1,2}:\d{2} [AP]M PT/);
+    expect(prep).toMatch(/data-prep="number"[\s\S]*?<\/div><p [^>]*data-prep="route-line"[^>]*>Company line · Ask for the Alameda Point bakery, then the production or packing manager<\/p>/);
+    expect(t).toContain(`Say this ${OPENER} Once routed, ask: ${GUARDED_QUESTION} Packing method unconfirmed`);
+    expect(t).toContain(ROUTING);
+    // The fit leads the page, so call prep has no Match reason row and no relabel note.
+    expect(prep).not.toContain('data-prep="why"');
+    expect(t).not.toContain("Match reason");
+    expect(t).not.toContain("Was labeled");
+    // The Site line follows the opener: address with its attribution, then the type.
+    const order = ['data-prep="number"', 'data-prep="route-line"', 'data-prep="say"', 'data-prep="site"'].map((x) => prep.indexOf(x));
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(text(slice(prep, 'data-prep="site"', "</section>"))).toMatch(/^.*Site 707 W\. Tower Avenue, Suite A, Alameda, CA 94501 city\.fixture\.example · 2022 Production plant Published/);
+    // Follow-ups and voicemail in a closed Scripts disclosure.
+    expect(t).toContain("Scripts Follow-ups Is any of that step done by hand today?");
+  });
+
+  it("the stored question that presupposes bagging never reaches the Say callout (B27)", () => {
+    const stored = ev("e_q", { field: "question", claim: "Research question", quote: null, value: PRESUPPOSING_QUESTION, source: null });
+    const out = render(withPrep({ evidence: [...facilityDetail().evidence, stored] }), "search:ss_snack");
+    const say = text(slice(out, 'data-prep="say"', 'data-prep="site"'));
+    expect(say).toContain(GUARDED_QUESTION);
+    expect(say).not.toMatch(/bagg/i);
+    // It is kept as a research note, never as a source excerpt.
+    const evidence = slice(out, 'aria-labelledby="evidence-h"');
+    expect(text(evidence.slice(0, evidence.indexOf('data-field="research-notes"')))).not.toMatch(/bagg/i);
+    expect(text(evidence)).toContain(`Research notes (not quoted from a source) ${PRESUPPOSING_QUESTION}`);
+  });
+
+  it("why it's on your list does not repeat the fit: the leading match shows only what adds information", () => {
+    const match = text(slice(html, 'aria-labelledby="match-h"', 'aria-labelledby="contacts-h"'));
+    expect(match).not.toContain("Wrapped product into retail cases");
+    expect(match).not.toContain("Makes bread and baked goods");
+    expect(match).toContain("Company peer In East Bay snack & bakery plants Reference: Ridge Crackers (Fixture) brief");
+    expect(match).toContain("Evidence for this match (2)");
+    // The other search keeps its full reason under Also matched in.
+    expect(match).toContain("A 2022 city record lists a flow wrapper and bread slicer.");
+  });
+
+  it("Add to campaign is the one filled button and carries the search the rep came from; In <campaign> opens the queue entry", () => {
+    const d = withPrep({ campaigns: [{ id: "cmp_1", name: "Harbor calls (Fixture)" }] as FacilityDetail["campaigns"] });
+    const out = render(d, "search:ss_snack");
+    expect(out.match(/class="btn btn-primary/g)).toHaveLength(1);
+    expect(slice(out, 'id="call-prep"', "</section>")).toMatch(/class="btn btn-primary[^"]*"[^>]*>(?:(?!<\/button>).)*Add to campaign/s);
+    expect(out).toContain('href="/campaigns/cmp_1?f=fac_x"');
+    expect(pickerSuggestedName(d, "search:ss_snack")).toBe("East Bay snack & bakery plants");
+    expect(pickerSuggestedName(d, null)).toBe("Harbor Bakery (Fixture) — Alameda Point bakery");
+  });
+
+  it("an identity hold: Verify facility identity with the missing evidence, then the question; Verify first in call prep; no plant headline", () => {
+    const d = withPrep(
+      {
+        callPrep: verifyCallPrep(),
+        review: review(),
+        matchReasons: [matchReason("ss_snack", { searchName: "Snack plants (Fixture)", reviewStatus: "needs_review", reviewReasons: [{ code: "directory_or_map_page", text: "A directory page." }] })],
+      },
+      { typeConfirmed: false, typeBasis: "identity_unresolved" },
+    );
+    const out = render(d);
+    const banner = text(slice(out, 'aria-labelledby="review-h"', "</section>"));
+    expect(banner).toMatch(/> Verify facility identity The name comes from a directory page title, not a business\. Ask: Does your team operate a bakery at 221 7th St, and what work happens there\?/);
+    const prep = slice(out, 'id="call-prep"', 'aria-labelledby="match-h"');
+    expect(text(prep)).toMatch(/> Call prep Held for review: verify the identity before calling\./);
+    expect(prep).toContain('data-field="verify-identity"');
+    // The banner asks the identity question; "Verify first" keeps the greeting and points back to it (QA finding 3).
+    expect(text(slice(prep, 'data-prep="say"', 'data-prep="site"'))).toMatch(/^.*Verify first Hi, this is Sam Rep \(Fixture\) with Formic\. Then ask the identity question above\./);
+    expect(prep).toContain('href="#verify-question"');
+    expect(slice(out, 'aria-labelledby="review-h"', "</section>")).toContain('id="verify-question"');
+    const q = verifyCallPrep().verifyQuestion!;
+    expect(text(out).split(q).length - 1).toBe(1);
+    expect(text(prep)).not.toContain(GUARDED_QUESTION);
+    // The type is never an unqualified "Production plant · Published" under an unresolved identity.
+    expect(text(prep)).toContain("Type unconfirmed (listing says production plant · identity unresolved)");
+    expect(text(prep)).not.toMatch(/Production plant Published/);
+    expect(out).not.toMatch(/class="btn btn-primary[^"]*"[^>]*>(?:(?!<\/button>).)*Add to campaign/s);
+  });
+
+  it("the identity sentence once: the opener drops the question only where the identity banner asks it", () => {
+    const q = "Is this Example Works (Fixture) at 1 Main St?";
+    expect(openerWithoutQuestion(`Hi, this is Sam Rep (Fixture) with Formic. ${q}`, q)).toBe("Hi, this is Sam Rep (Fixture) with Formic.");
+    expect(openerWithoutQuestion(q, q)).toBeNull();
+    expect(openerWithoutQuestion(null, q)).toBeNull();
+    expect(openerWithoutQuestion("Hi there.", null)).toBe("Hi there.");
+    const identity = { status: "needs_review" as const, reasons: [{ code: "directory_or_map_page", text: "A directory page." }] };
+    expect(bannerAsksIdentity(identity, q)).toBe(true);
+    expect(bannerAsksIdentity(identity, " ")).toBe(false);
+    expect(bannerAsksIdentity({ ...identity, status: "eligible" as const }, q)).toBe(false);
+    expect(bannerAsksIdentity({ status: "needs_review" as const, reasons: [{ code: "weak_evidence_only", text: "Only weak evidence." }] }, q)).toBe(false);
+    // A record held for another reason keeps the full verification opener in call prep.
+    const out = render(withPrep({ callPrep: verifyCallPrep(), review: review({ reasons: [{ code: "weak_evidence_only", text: "Only weak evidence." }] }) }));
+    expect(text(slice(out, 'data-prep="say"', 'data-prep="site"'))).toContain(`Formic. ${verifyCallPrep().verifyQuestion}`);
+    expect(out).not.toContain('href="#verify-question"');
+  });
+
+  it("only weak type evidence: Type unconfirmed (listing says … · weak evidence)", () => {
+    expect(facilityTypeText({ facilityType: "production_plant", typeConfirmed: false, typeBasis: "weak_only" })).toEqual({ text: "Type unconfirmed (listing says production plant · weak evidence)", unconfirmed: true });
+    expect(facilityTypeText({ facilityType: "production_plant" })).toEqual({ text: "Production plant", unconfirmed: false });
+    expect(facilityTypeText({ facilityType: "production_plant", typeConfirmed: true, typeBasis: "accepted" }).unconfirmed).toBe(false);
+  });
+
+  it("no eligible match yet: Add to campaign is not primary and says why; a rename is not proof of the work", () => {
+    const d = withPrep({ matchReasons: [matchReason("ss_a", { reviewStatus: "needs_review", reviewReasons: [{ code: "weak_evidence_only", text: "Only weak evidence." }] })] });
+    expect(noEligibleMatch(d.matchReasons)).toBe(true);
+    expect(noEligibleMatch([])).toBe(false);
+    expect(noEligibleMatch([matchReason("ss_b")])).toBe(false);
+    const out = render(d);
+    expect(out).not.toMatch(/class="btn btn-primary[^"]*"[^>]*>(?:(?!<\/button>).)*Add to campaign/s);
+    expect(text(slice(out, 'id="call-prep"', 'aria-labelledby="match-h"'))).toContain("No eligible match yet: a source still has to show the work at this site.");
+    expect(DECISION_DONE.rename).toBe("Name saved. The work at this site still needs a source before it counts as a match.");
+  });
+
+  it("overlaps: without ?from the eligible match leads; searches whose validation removed it are named apart, not counted", () => {
+    const reasons = [
+      matchReason("ss_removed", { searchName: "Removed in (Fixture)", reviewStatus: "unsupported" }),
+      matchReason("ss_held", { searchName: "Held in (Fixture)", reviewStatus: "needs_review" }),
+      matchReason("ss_ok", { searchName: "Eligible in (Fixture)", reviewStatus: "eligible" }),
+    ];
+    const split = splitMatchReasons(reasons, null);
+    expect(split.primary?.searchId).toBe("ss_ok");
+    expect(split.others.map((m) => m.searchId)).toEqual(["ss_held"]);
+    expect(split.removed.map((m) => m.searchId)).toEqual(["ss_removed"]);
+    expect(splitMatchReasons(reasons, "search:ss_held").primary?.searchId).toBe("ss_held");
+    const match = slice(render(withPrep({ matchReasons: reasons })), 'aria-labelledby="match-h"', 'aria-labelledby="contacts-h"');
+    expect(text(match)).toContain("Also matched in 1 other search");
+    expect(text(match)).toContain("Removed from 1 search by validation: Removed in (Fixture)");
+    expect(match).toContain('href="/research/searches/ss_removed#removed-by-validation"');
+  });
+
+  it("a do-not-contact site: the restriction leads call prep, no opener, Add to campaign secondary", () => {
+    const out = render(withPrep({ callPrep: callPrepView({ opener: null, question: null, questionCaveat: null, restriction: { kind: "dnc", text: "Do not contact · Asked not to be called (Fixture)" } }) }, { dnc: true }));
+    const prep = slice(out, 'id="call-prep"', 'aria-labelledby="match-h"');
+    expect(text(prep)).toMatch(/> Call prep Do not contact · Asked not to be called \(Fixture\)/);
+    expect(prep).not.toContain('data-prep="say"');
+    expect(prep).not.toMatch(/class="btn btn-primary[^"]*"[^>]*>(?:(?!<\/button>).)*Add to campaign/s);
+  });
+
+  it("no number: Needs a number with whom to ask for", () => {
+    const out = render(withPrep({ callPrep: callPrepView({ route: null, routingInstruction: null, restriction: { kind: "needs_number", text: "Needs a number" } }) }));
+    expect(text(slice(out, 'data-prep="number"', 'data-prep="say"'))).toMatch(/^.*Needs a number · Ask for the production or packing manager/);
   });
 });

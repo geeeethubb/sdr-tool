@@ -36,7 +36,7 @@
   max-width: 100%;
   min-height: 32px;
   padding: 4px 30px 4px 10px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
 }
 
@@ -114,7 +114,7 @@
 .qpos {
   padding-top: 2px;
   text-align: right;
-  font-size: 13px;
+  font-size: var(--fs-tag);
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -140,7 +140,7 @@
   outline-offset: -2px;
 }
 .qname {
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 650;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -150,14 +150,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 8px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
 }
 .qreason {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -185,7 +185,7 @@
   min-height: 18px;
   border-radius: 999px;
   border: 1px solid var(--border-control);
-  font-size: 12px;
+  font-size: var(--fs-tag);
   font-weight: 600;
   color: var(--text-2);
   line-height: 1.2;
@@ -203,7 +203,7 @@
   gap: 6px;
   min-height: 44px;
   padding: 8px 12px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 650;
   color: var(--text-2);
 }
@@ -235,12 +235,12 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 /* One-line explanation at the top of an excluded group (e.g. why facilities are held for review). */
 .exNote {
   padding: 0 12px 10px 32px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
 }
 .exList li {
@@ -261,7 +261,7 @@
 }
 .exCounts {
   padding: 10px 12px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
 }
 
@@ -287,7 +287,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text);
   text-align: left;
   cursor: pointer;
@@ -354,7 +354,7 @@
   gap: 6px 10px;
 }
 .bname {
-  font-size: 24px;
+  font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.2;
@@ -372,16 +372,21 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 14px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   min-width: 0;
 }
 /* Why this call is up now, directly under the name (one sentence). */
 .why {
   margin-top: 4px;
-  font-size: 16px;
-  max-width: 70ch;
+  font-size: var(--fs-body);
+  max-width: var(--measure);
   overflow-wrap: anywhere;
+}
+/* The fit caveat sits beside the fit sentence, at the point of decision (amber with its words). */
+.fitCaveat {
+  display: inline-block;
+  margin-left: var(--space-sm);
 }
 .meta > span {
   display: inline-flex;
@@ -401,7 +406,7 @@
   align-items: baseline;
 }
 .flabel {
-  font-size: 13px;
+  font-size: var(--fs-tag);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -413,7 +418,7 @@
   overflow-wrap: anywhere;
 }
 .who {
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 650;
 }
 .who .whoSub {
@@ -426,7 +431,7 @@
   align-items: center;
   gap: 4px 6px;
   margin-top: 2px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
 }
 
@@ -445,7 +450,7 @@
   gap: 10px 14px;
 }
 .number {
-  font-size: 26px;
+  font-size: 1.625rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.15;
@@ -453,7 +458,7 @@
   white-space: nowrap;
 }
 .ext {
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-2);
   margin-left: 6px;
@@ -463,12 +468,26 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+/* Directly under the number: route type and who to ask for (the routing instruction). */
+.routeLine {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.needsNumber {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: var(--fs-meta);
+}
 .routeMeta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   min-width: 0;
 }
@@ -478,7 +497,7 @@
 }
 /* After Call / Copy number: a dial is logged; the attempt counts once an outcome is saved. */
 .dialNote {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
 }
 .routeMeta a {
@@ -487,7 +506,7 @@
   gap: 3px;
 }
 .fallback {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
@@ -505,7 +524,7 @@
   border-left: 4px solid var(--text);
   border-radius: var(--radius);
   background: var(--surface-2);
-  font-size: 15px;
+  font-size: 0.9375rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -515,7 +534,7 @@
   align-items: center;
   gap: 6px;
   font-weight: 700;
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-variant-numeric: tabular-nums;
 }
 .stateNote {
@@ -526,7 +545,7 @@
   padding: 8px 12px;
   border-radius: var(--radius);
   background: var(--surface-2);
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
 }
 
@@ -543,7 +562,7 @@
   border: 1px solid var(--border-control);
   background: var(--surface);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--text-2);
   cursor: pointer;
@@ -560,16 +579,19 @@
 .sayTabs button[aria-pressed="true"]:focus-visible {
   box-shadow: inset 0 0 0 2px var(--focus-on-fill);
 }
+/* The opener is the one peach callout (global .say); the prep area around it stays white. */
 .opener {
-  font-size: 19px;
-  line-height: 1.45;
+  font-size: 1.1875rem;
   font-weight: 500;
   color: var(--text);
-  max-width: 70ch;
+  max-width: var(--measure);
 }
 .openerSmall {
-  font-size: 16px;
-  line-height: 1.45;
+  font-size: var(--fs-body);
+}
+.sayCaveat {
+  margin-top: var(--space-sm);
+  font-size: var(--fs-meta);
 }
 .followUps {
   margin: 0;
@@ -577,31 +599,48 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 16px;
+  font-size: var(--fs-body);
   line-height: 1.4;
 }
 .lastTouch {
-  font-size: 15px;
+  font-size: 0.9375rem;
   color: var(--text-2);
 }
 .lastTouch strong {
   color: var(--text);
   font-weight: 600;
 }
+.lastReason {
+  display: block;
+  margin-top: 2px;
+}
+.blockState {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sourceRoute {
+  font-size: var(--fs-meta);
+  margin-bottom: var(--space-sm);
+  overflow-wrap: anywhere;
+}
 
+/* Outcome controls after a clear gap and a hairline (K31): at least --space-task below the opener. */
 .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding-top: 2px;
+  margin-top: calc(var(--space-task) - 14px);
+  padding-top: var(--pad-row);
+  border-top: 1px solid var(--divider);
 }
 .links {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 14px;
   margin-left: auto;
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 .links a {
   display: inline-flex;
@@ -624,7 +663,7 @@
   gap: 6px;
   min-height: 44px;
   padding: 8px 18px;
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
 }
 .disclosure > summary:hover {
@@ -638,7 +677,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -669,7 +708,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   min-width: 0;
 }
 .tlHead {
@@ -696,7 +735,7 @@
   min-width: 0;
 }
 .formTitle {
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 700;
 }
 .fieldset {
@@ -747,7 +786,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 700;
 }
 .grid2 {
@@ -762,7 +801,7 @@
 }
 .quick button {
   min-height: 32px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 .radios {
   display: flex;
@@ -773,7 +812,7 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 15px;
+  font-size: 0.9375rem;
   cursor: pointer;
 }
 .radio input {
@@ -785,11 +824,11 @@
 }
 .radio small {
   display: block;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
 }
 .hint {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
 }
 .saveBar {
@@ -838,7 +877,7 @@
     padding: 12px 14px;
   }
   .number {
-    font-size: 24px;
+    font-size: 1.5rem;
   }
   .dial {
     flex-direction: column;
@@ -855,7 +894,7 @@
     grid-template-columns: 56px minmax(0, 1fr);
   }
   .opener {
-    font-size: 18px;
+    font-size: 1.125rem;
   }
   .links {
     margin-left: 0;
@@ -880,10 +919,10 @@
   .form :global(.input),
   .form :global(.select),
   .form :global(.textarea) {
-    font-size: 16px;
+    font-size: var(--fs-body);
   }
   /*
-   * Toasts: just under the header, over the back bar and clear of the opener Nick reads next (after Save & next
+   * Toasts: just under the header, over the back bar and clear of the opener the rep reads next (after Save & next
    * the form is closed). Taps pass through to the Queue button underneath.
    */
   .wb :global(.toast) {
@@ -896,4 +935,81 @@
     top: auto;
     bottom: calc(84px + env(safe-area-inset-bottom, 0px));
   }
+}
+
+/* ---------------------------------------------------------------- */
+/* Calls start (CallsStart.tsx): one left-aligned empty state       */
+/* ---------------------------------------------------------------- */
+
+.start {
+  min-width: 0;
+}
+.start :global(.empty-page) {
+  margin-top: var(--space-md);
+}
+/* The start actions carry stored names (up to CAMPAIGN_NAME_MAX characters): they wrap instead of pushing the page
+   sideways on a phone (`.btn` is nowrap by default). */
+.start :global(.empty-page-actions .btn),
+.start :global(.empty-page-secondary .btn) {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+}
+.startLead {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  flex-basis: 100%;
+}
+.startSources {
+  flex-basis: 100%;
+  margin-top: var(--space-sm);
+}
+.startSourcesTitle {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.startSourceList {
+  list-style: none;
+  margin: var(--space-xs) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.startSourceList li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  overflow-wrap: anywhere;
+}
+.startSep {
+  color: var(--text-3, var(--text-2));
+}
+/* A worked-through campaign's start, in the brief column. */
+.briefStart {
+  padding: 0 var(--space-sm);
+}
+.briefStart :global(.empty-page) {
+  margin-top: 0;
+}
+/* Phone list: start with the due callback (K11). */
+.startCallback {
+  padding: var(--space-md) var(--space-md) var(--space-sm);
+}
+.startCallback :global(.btn) {
+  width: 100%;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: start;
+}
+/* Upcoming callback rows: the prior note under who and when. */
+.exNote1 {
+  flex-basis: 100%;
+  color: var(--text-2);
+  font-style: italic;
+  overflow-wrap: anywhere;
 }

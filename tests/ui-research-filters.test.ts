@@ -3,6 +3,14 @@ import type { EvidenceView, FacilityCard, SearchResultView } from "@/lib/api-typ
 import type { MatchKind } from "@/lib/types";
 import {
   EMPTY_FILTERS,
+  activeFilterCount,
+  heldGroupOf,
+  heldMissingFact,
+  heldReason,
+  heldVerifyQuestion,
+  identitySourceOf,
+  sourceRowHeadline,
+  splitHeld,
   applyFilters,
   filterOptions,
   groupResults,
@@ -16,7 +24,7 @@ import {
   toggle,
 } from "@/components/research/searchFilters";
 import { MATCH_KIND_SHORT, TERRITORY_LABEL, briefStatusLabel, briefTitle, isDemoSearch, placeOf, runStatusLabel, searchStatusLabel, shortDate } from "@/components/research/labels";
-import { firstScreenMessage, matchCounts, matchCountsText, routeCell, shortReasonText } from "@/components/research/matchFields";
+import { askForOf, firstScreenMessage, fitText, matchCounts, matchCountsText, routeCell, routeLineText, shortReasonText, splitRouteLine } from "@/components/research/matchFields";
 import { MATCH_KIND_LABEL, TERRITORY_LABEL as VOCAB_TERRITORY } from "@/lib/client/vocabulary";
 
 function card(over: Partial<FacilityCard> = {}): FacilityCard {
@@ -342,5 +350,79 @@ describe("shared vocabulary", () => {
     expect(shortDate("2022-09-20", now)).toBe("Sep 20, 2022");
     expect(shortDate(null, now)).toBeNull();
     expect(shortDate("not a date", now)).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Pilot pass: filter count, held grouping, fit and routing line        */
+/* ------------------------------------------------------------------ */
+
+describe("filters toolbar (UR4)", () => {
+  it("counts chip filters only; the always-visible text search is not one", () => {
+    expect(activeFilterCount(EMPTY_FILTERS)).toBe(0);
+    expect(activeFilterCount({ ...EMPTY_FILTERS, text: "oakland" })).toBe(0);
+    expect(activeFilterCount({ kinds: ["company_peer"], route: ["callable"], processes: ["baking", "mixing"], text: "x" })).toBe(4);
+  });
+});
+
+describe("held rows (UR7)", () => {
+  const dir = result("d", { reviewStatus: "needs_review", reviewReasons: [{ code: "directory_or_map_page", text: "A directory page lists several businesses." }] }, { addressLine: "221 7th St", city: "Oakland" });
+  const job = result("j", { reviewStatus: "needs_review", reviewReasons: [{ code: "job_posting_address", text: "The address comes from a job posting." }] }, { addressLine: null, city: "Hayward" });
+  const weak = result("w", { reviewStatus: "needs_review", reviewReasons: [{ code: "weak_evidence_only", text: "Only a menu link mentions crackers." }] });
+  const named = result("n", { reviewStatus: "needs_review", heldGroup: "named", reviewReasons: [{ code: "directory_or_map_page", text: "Directory, but the server resolved a business." }] });
+
+  it("pages that list businesses group under Sources needing a business name, even with a suggested name; the server's group wins", () => {
+    expect(heldGroupOf(dir)).toBe("needs_business_name");
+    expect(heldGroupOf(job)).toBe("needs_business_name");
+    expect(heldGroupOf(weak)).toBe("named");
+    expect(heldGroupOf(named)).toBe("named");
+    const split = splitHeld([dir, weak, job, named]);
+    expect(split.named.map((r) => r.id)).toEqual(["w", "n"]);
+    expect(split.sources.map((r) => r.id)).toEqual(["d", "j"]);
+  });
+
+  it("a source row is headlined by street and city, else '<city> listing' — never the page title", () => {
+    expect(sourceRowHeadline(dir)).toBe("221 7th St, Oakland");
+    expect(sourceRowHeadline(job)).toBe("Hayward listing");
+    expect(sourceRowHeadline(result("x", {}, { addressLine: null, city: null }))).toBe("Listing");
+  });
+
+  it("the missing fact and the question come from the server, else from the lead reason and the identity question", () => {
+    const h = heldReason(dir);
+    expect(heldMissingFact({ missingFact: "Business name at 221 7th St, Oakland" }, h)).toBe("Business name at 221 7th St, Oakland");
+    expect(heldMissingFact({}, h)).toBe("A directory page lists several businesses.");
+    expect(heldVerifyQuestion({ verifyQuestion: "Is this Ridge Snacks (Fixture) at 221 7th St?" }, h)).toBe("Is this Ridge Snacks (Fixture) at 221 7th St?");
+    expect(heldVerifyQuestion({}, h)).toBe("Who operates the site at 221 7th St in Oakland, and what work happens there?");
+    expect(heldVerifyQuestion({}, heldReason(weak))).toBeNull();
+  });
+
+  it("the identity source is the server's page, else the source behind the record's claims", () => {
+    expect(identitySourceOf({ ...dir, identitySource: { url: "https://maps.fixture.example/x", title: "Map", domain: "maps.fixture.example" } })?.url).toBe("https://maps.fixture.example/x");
+    expect(identitySourceOf(dir)).toBeNull();
+  });
+});
+
+describe("fit sentence and routing line (UR6)", () => {
+  it("the server's fit line wins; an older payload keeps the workflow + short reason composition", () => {
+    const fit = { text: "Baking and mixing documented here in 2022.", year: 2022, scope: "historical" as const, evidenceIds: [], caveat: "Packing method unconfirmed" };
+    expect(fitText({ fit, sharedWorkflow: "Baking", shortReason: "x", matchReason: "y" })).toEqual({ text: "Baking and mixing documented here in 2022.", workflow: null, fromServer: true });
+    expect(fitText({ fit: null, sharedWorkflow: "Case packing", shortReason: "Packs cases by hand", matchReason: "" })).toEqual({ text: "Packs cases by hand", workflow: "Case packing", fromServer: false });
+  });
+
+  it("the routing line: the server's row form, else the shared callprep wording from the route type and the ask-for", () => {
+    expect(routeLineText({ routeLine: "Company line · Ask for the production or packing manager", askFor: null })).toBe("Company line · Ask for the production or packing manager");
+    const best = { routeType: "company_line" as const, label: "Footer", phoneDisplay: "(510) 555-0111", basis: "published", sourceDate: null };
+    expect(routeLineText({ askFor: "Production / packing manager", bestRoute: best })).toBe("Company line · Ask for the production or packing manager");
+    expect(routeLineText({ askFor: "Avery Lane (Fixture) — Plant manager", bestRoute: { ...best, routeType: "direct_line" } })).toBe("Direct line · Avery Lane (Fixture), Plant manager");
+    expect(routeLineText({ askFor: "Operations manager", bestRoute: null })).toBe("Ask for the operations manager");
+    expect(routeLineText({ askFor: null, bestRoute: null })).toBeNull();
+    expect(askForOf({ askFor: "Avery Lane (Fixture)", askForKind: "contact" })).toEqual({ text: "Avery Lane (Fixture)", kind: "contact" });
+  });
+
+  it("splits a routing line into its route and ask-for parts", () => {
+    expect(splitRouteLine("Company line · Ask for the production or packing manager")).toEqual({ route: "Company line", ask: "Ask for the production or packing manager" });
+    expect(splitRouteLine("Ask for the operations manager")).toEqual({ route: null, ask: "Ask for the operations manager" });
+    expect(splitRouteLine("Direct line · Avery Lane (Fixture), Plant manager")).toEqual({ route: "Direct line", ask: "Avery Lane (Fixture), Plant manager" });
+    expect(splitRouteLine("Email only")).toEqual({ route: "Email only", ask: null });
   });
 });

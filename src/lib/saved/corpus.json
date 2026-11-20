@@ -61,7 +61,7 @@
       "zip": "89506",
       "facilityType": "production_plant",
       "facilityTypeStatus": "published",
-      "question": "Who owns the handoff from packaged crackers to shipping cases?",
+      "question": "How do finished crackers get packed for shipping today?",
       "tags": [
         { "kind": "product", "value": "crackers", "status": "published", "sourceKey": "nv_goed", "quote": "Established in 2004, Mary's Gone Crackers specializes in producing organic, gluten-free, and non-GMO crackers." },
         { "kind": "process", "value": "baking", "status": "published", "sourceKey": "nv_goed", "quote": "DESCRIPTION OF COMPANY'S NEVADA OPERATIONS Cookie and Cracker Manufacturing" },
@@ -101,7 +101,7 @@
       "state": "CA",
       "facilityType": "unconfirmed",
       "facilityTypeStatus": "hypothesis",
-      "question": "Who oversees packing when the same assortment runs for several customers?",
+      "question": "What gets packed and shipped from the Newark site today?",
       "tags": [
         { "kind": "work_step", "value": "kitting", "status": "hypothesis", "sourceKey": "wp_fulfillment", "quote": "Flexibility - Support kitting for variety packs, custom kits and gifting" },
         { "kind": "pack_format", "value": "variety packs", "status": "hypothesis", "sourceKey": "wp_fulfillment", "quote": "Flexibility - Support kitting for variety packs, custom kits and gifting" },
@@ -162,7 +162,7 @@
       "website": "https://courageproduction.com/",
       "facilityType": "production_plant",
       "facilityTypeStatus": "published",
-      "question": "Which sealed deli products are packed in Fairfield, and who owns getting them into cases?",
+      "question": "How do sliced deli products get packed for shipping in Fairfield today?",
       "tags": [
         { "kind": "product", "value": "deli meats", "status": "published", "sourceKey": "courage_production", "quote": "Courage produces fine sausages, hot dogs, and deli meats for some of the most recognized brands in the nation." },
         { "kind": "product", "value": "sausages", "status": "published", "sourceKey": "courage_production", "quote": "Courage produces fine sausages, hot dogs, and deli meats for some of the most recognized brands in the nation." },
@@ -239,7 +239,7 @@
       "website": "https://www.firebrandbread.com/",
       "facilityType": "production_plant",
       "facilityTypeStatus": "published",
-      "question": "How are bagged loaves grouped into wholesale orders?",
+      "question": "How do finished loaves get packed for wholesale orders today?",
       "tags": [
         { "kind": "product", "value": "bread", "status": "published", "sourceKey": "alameda_legistar", "quote": "The Alameda facility produces most of Firebrand’s breads and pastries and employs the vast majority of Firebrand’s employees." },
         { "kind": "product", "value": "baked goods", "status": "published", "sourceKey": "alameda_legistar", "quote": "Today, Firebrand employs nearly a hundred employees and bakes bread and pastries for retail partners across the Bay Area." },
@@ -283,7 +283,7 @@
       "website": "https://www.almanacbeer.com/alameda",
       "facilityType": "production_plant",
       "facilityTypeStatus": "published",
-      "question": "Who owns case handling after a canning run?",
+      "question": "What happens to cans after a canning run — how do they get packed for shipping?",
       "tags": [
         { "kind": "product", "value": "beer", "status": "published", "sourceKey": "almanac_alameda", "quote": "While we offer 25+ rotating house-made craft beers on tap at any given time" },
         { "kind": "process", "value": "brewing", "status": "published", "sourceKey": "kqed_almanac", "quote": "This year, the brewery expects to use around 120,000 pounds to brew 15 thousand barrels of beer — and that number is rising." },
@@ -320,7 +320,7 @@
       "website": "https://www.mclaughlincoffee.com/",
       "facilityType": "production_plant",
       "facilityTypeStatus": "published",
-      "question": "Which bag sizes repeat most often across wholesale orders?",
+      "question": "How does roasted coffee get packed for wholesale orders today?",
       "tags": [
         { "kind": "product", "value": "coffee", "status": "published", "sourceKey": "mclaughlin_contact", "quote": "Since 1983, we've roasted craft coffee following our founding principle: Never compromise on quality." },
         { "kind": "process", "value": "roasting", "status": "published", "sourceKey": "mclaughlin_contact", "quote": "We are a second-generation, family-owned and operated coffee roastery based in the San Francisco Bay Area" },
@@ -353,7 +353,7 @@
       "website": "https://tcho.com/",
       "facilityType": "production_plant",
       "facilityTypeStatus": "published",
-      "question": "Who handles the step from wrapped bars to retail cases?",
+      "question": "How do wrapped bars get packed for shipping today?",
       "tags": [
         { "kind": "product", "value": "chocolate", "status": "published", "sourceKey": "tcho_factory", "quote": "We craft all of our chocolate at our state-of-the-art chocolate factory in Berkeley, California." },
         { "kind": "product", "value": "confectionery", "status": "published", "sourceKey": "tcho_factory", "quote": "Each batch of chocolate can take up to 48 hours to complete and produces roughly 40,000 chocolate bars." },

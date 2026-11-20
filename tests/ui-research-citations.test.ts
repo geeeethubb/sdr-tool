@@ -350,18 +350,19 @@ describe("ResultRow markup", () => {
 
   // Deliberate change (audit §2 East Bay Matches): the collapsed row reads facility → why it fits → route and next
   // step; the exact address, what happens there (each with its source), the full reason and the opening question
-  // follow behind Details, still in the markup.
-  it("shows the fields Nick needs, in order, with a clickable source + date beside each factual claim", () => {
+  // follow behind Details, still in the markup. Pilot pass (UI-RESEARCH's handoff, decision 8): the place line is the
+  // city; the route reads as a routing line ("Ask for the operations manager"); the disclosure is "Evidence & details".
+  it("shows the fields the rep needs, in order, with a clickable source + date beside each factual claim", () => {
     const html = render(result());
     const t = text(html);
     const order = [
       "Estuary Kitting Co. — Alameda site",
-      "Alameda, CA · In territory",
+      "Alameda, CA",
       "Variety-pack kitting — Packs snack assortments into shipping cases",
       "Workflow comparison",
       "(510) 555-0199",
-      "Ask for: Operations manager",
-      "Details",
+      "Ask for the operations manager",
+      "Evidence & details",
       "Harbor Pack Holdings",
       "2100 Clement Ave, Alameda, CA 94501",
       "estuarykitting.example · Retrieved Nov 18, 2026",
@@ -380,7 +381,7 @@ describe("ResultRow markup", () => {
     expect(html).toContain('href="https://estuarykitting.example/services"');
     expect(html).toContain('aria-label="Select Estuary Kitting Co. — Alameda site"');
     // Details is a real disclosure: collapsed by default, controlling the panel that holds the sources.
-    expect(html).toMatch(/<button type="button"[^>]*aria-expanded="false" aria-controls="([^"]+)"[^>]*>.*?Details/s);
+    expect(html).toMatch(/<button type="button"[^>]*aria-expanded="false" aria-controls="([^"]+)"[^>]*>.*?Evidence &amp; details/s);
     const id = /aria-controls="([^"]+)"/.exec(html)![1];
     expect(html).toMatch(new RegExp(`<div id="${id}"[^>]*hidden=""`));
   });
@@ -410,7 +411,8 @@ describe("ResultRow markup", () => {
     const t = text(render(result({ addressClaim: null, whatHappens: null, askFor: null, openingQuestion: null })));
     expect(t).toContain("2100 Clement Ave, Alameda, CA ? (unverified)");
     expect(t).toContain("What happens there ?");
-    expect(t).toContain("Ask for: ?");
+    // Without a route type or an ask-for the routing line is absent (UI-RESEARCH, decision 6); never a bare "Ask for".
+    expect(t).not.toMatch(/Ask for/);
     expect(t).not.toMatch(/Opening question/);
   });
 
@@ -502,20 +504,32 @@ describe("BriefBody citations", () => {
   };
   const html = tsxRenderer("src/components/research/BriefView.tsx")("BriefBody", props);
 
-  // The site line and address sit in the brief's call-prep panel (UI-2's layout); the rule under test is unchanged:
-  // each carries a clickable source with its date right beside it.
+  // The site line and address sit in the brief's call prep (inside "Contact the reference company" on a reference
+  // brief). Pilot pass (UB6): each carries a short "Publisher · year" attribution (the document year; "undated") that
+  // links to its exact excerpt; both date kinds are in its title. The original URL stays in the source index.
   const sitePanel = (h: string) => {
-    const start = h.indexOf('id="call-prep"') >= 0 ? h.indexOf('id="call-prep"') : h.indexOf('aria-labelledby="sec-site"');
+    const start = h.indexOf('id="call-prep"');
     expect(start).toBeGreaterThan(-1);
-    return text(h.slice(start, h.indexOf("</section>", start)));
+    return h.slice(start, h.indexOf("</section>", start));
+  };
+  const attribution = (h: string, id: string) => {
+    const m = new RegExp(`<a [^>]*href="#ex-${id}"[^>]*>([^<]*)</a>`).exec(h);
+    expect(m, id).not.toBeNull();
+    return { tag: m![0], text: m![1] };
   };
 
-  it("puts a clickable source with its original date beside the site line and the address", () => {
+  it("puts a short attribution to the exact excerpt beside the site line and the address; the original URL stays in the evidence", () => {
     expect(html).toContain('href="https://marysgonecrackers.example/e_what"');
     expect(html).toContain('href="https://marysgonecrackers.example/e_addr"');
     const site = sitePanel(html);
-    expect(site).toMatch(/Production plant — crackers (?:Published )?marysgonecrackers\.example ·[^(]*?Jul 31/);
-    expect(site).toMatch(/1080 Hames Way, Reno, NV (?:\S+ )*?marysgonecrackers\.example ·[^(]*?Jul 31/);
+    for (const id of ["e_what", "e_addr"]) {
+      const a = attribution(site, id);
+      expect(a.text).toBe("Estuary Kitting · undated");
+      expect(a.tag).toContain('data-field="claim-attribution"');
+      expect(a.tag).toMatch(/title="[^"]*Page date unknown · Retrieved Jul 31, 2026"/);
+    }
+    expect(text(site)).toMatch(/Production plant — crackers (?:Published )?Estuary Kitting · undated/);
+    expect(text(site)).toMatch(/1080 Hames Way, Reno, NV Estuary Kitting · undated/);
   });
 
   it("dates the site line, the address and the sources list by each claim's own retrieval when a saved page was re-read live", () => {
@@ -529,8 +543,7 @@ describe("BriefBody citations", () => {
     } as BriefView;
     const out = tsxRenderer("src/components/research/BriefView.tsx")("BriefBody", { ...props, brief: reread });
     const site = sitePanel(out);
-    expect(site).toMatch(/Production plant — crackers (?:Published )?marysgonecrackers\.example ·[^(]*?Nov 19/);
-    expect(site).toMatch(/1080 Hames Way, Reno, NV (?:\S+ )*?marysgonecrackers\.example ·[^(]*?Nov 19/);
+    for (const id of ["e_what", "e_addr"]) expect(attribution(site, id).tag).toMatch(/title="[^"]*Retrieved Nov 19, 2026"/);
     expect(site).not.toContain("Jul 31");
     // Sources list (claim-level evidence): the evidence's own date, not the source row's first retrieval.
     const sources = (h: string) => text(h.slice(Math.max(0, h.indexOf('aria-labelledby="sec-evidence"'))));
@@ -544,9 +557,10 @@ describe("BriefBody citations", () => {
     expect(text(html)).toContain("Brand of the operator Published No source link saved");
   });
 
-  it("never shows 0 matches for a derived search that failed", () => {
-    const matches = text(html.slice(html.indexOf('aria-labelledby="sec-matches"')));
-    expect(matches).toContain("East Bay plants like Mary’s");
+  it("never shows 0 matches for a derived search that failed: Local matches says it failed and links to it", () => {
+    const start = html.indexOf('id="local-matches"');
+    const matches = text(html.slice(start, html.indexOf("</section>", start)));
+    expect(matches).toContain("East Bay plants like Mary’s Search failed Open search");
     expect(matches).not.toMatch(/\b0 match/);
   });
 

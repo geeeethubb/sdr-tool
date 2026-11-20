@@ -1,5 +1,5 @@
 /**
- * Facility detail (one record shared by every campaign), plus Nick's corrections: add or correct a contact and
+ * Facility detail (one record shared by every campaign), plus the rep's corrections: add or correct a contact and
  * route, retire/restore a route, account do-not-contact, and the dial log (opening the dialer is not an attempt).
  */
 import { z } from "zod";
@@ -31,6 +31,10 @@ import { briefSummariesForFacility } from "../research/company";
 import { activityViews } from "./activity";
 import { contactLabel, guessRoleCategory, idStr, optId, optText, parseWith, placeholders, sdrName, type ContactRow } from "./common";
 import { restoreRoute, retireNumber, retireRoute } from "./retire";
+import { buildCallPrep } from "./prep";
+import { facilityTypeConfirmation } from "../review/content";
+import { EvidenceJudge } from "../review/evidence";
+import { tagStrength } from "../research/brief";
 
 /* ------------------------------------------------------------------ */
 /* Detail                                                              */
@@ -43,7 +47,12 @@ interface OrgLite {
   dnc_reason: string | null;
 }
 
-export function getFacilityDetail(db: DB, id: string, now: Date): FacilityDetail {
+export interface FacilityDetailOptions {
+  /** The search the rep came from (?from=search:<id>): its result supplies the call prep's fit. */
+  searchId?: string | null;
+}
+
+export function getFacilityDetail(db: DB, id: string, now: Date, opts: FacilityDetailOptions = {}): FacilityDetail {
   const card = facilityCard(db, id);
   const row = getFacilityRow(db, id);
   if (!card || !row) throw notFound("Facility");
@@ -59,9 +68,14 @@ export function getFacilityDetail(db: DB, id: string, now: Date): FacilityDetail
   const aliases = dedupeCi(aliasRows.map((a) => a.alias));
   const dncOrg = orgIds.map((oid) => orgById.get(oid)).find((o) => o && Number(o.dnc) === 1) ?? null;
 
-  const tags = db
-    .prepare(`SELECT kind, value, status FROM facility_tags WHERE facility_id = ? ORDER BY kind, value`)
-    .all(id) as { kind: TagKind; value: string; status: EvidenceStatus }[];
+  const judge = new EvidenceJudge(db);
+  const tagRows = db
+    .prepare(`SELECT kind, value, status, evidence_id FROM facility_tags WHERE facility_id = ? ORDER BY kind, value`)
+    .all(id) as { kind: TagKind; value: string; status: EvidenceStatus; evidence_id: string | null }[];
+  const ownEvidence = evidenceForSubjects(db, "facility", [id]);
+  // Each tag carries the review's verdict on its evidence (accepted / weak / rejected), as the brief judges it.
+  const tags = tagRows.map((t) => ({ kind: t.kind, value: t.value, status: t.status, acceptance: tagStrength(judge, t, ownEvidence) }));
+  const typeConfirmation = facilityTypeConfirmation(db, id, judge);
 
   // One actionable site (spec §3): a canonical facility reads and acts on the routes, contacts, call history, follow-ups,
   // campaign memberships and evidence of the records linked to it as the same site; each row keeps its own facility id.
@@ -124,6 +138,8 @@ export function getFacilityDetail(db: DB, id: string, now: Date): FacilityDetail
       parentName: row.parent_org_id ? (orgById.get(row.parent_org_id)?.name ?? null) : null,
       aliases,
       dncReason: dncOrg ? (dncOrg.dnc_reason ?? "Do not contact") : null,
+      typeConfirmed: typeConfirmation.typeConfirmed,
+      typeBasis: typeConfirmation.typeBasis,
     },
     tags,
     contacts,
@@ -141,6 +157,8 @@ export function getFacilityDetail(db: DB, id: string, now: Date): FacilityDetail
     },
     formicReferences: formicReferences(db, id, orgIds, briefs.map((b) => b.id)),
     review: facilityReview(db, id, card, row),
+    // The same call prep as Calls and the brief (decision 6); the search the rep came from supplies the fit.
+    callPrep: buildCallPrep(db, id, { now, searchId: opts.searchId ?? null, judge }),
   };
 }
 
@@ -356,7 +374,7 @@ function routeForKind(k: PhoneKind): RouteType {
 }
 
 /**
- * Create or correct a contact and/or route from Nick (manual, rep-confirmed, or learned on a call). Corrections
+ * Create or correct a contact and/or route from the rep (manual, rep-confirmed, or learned on a call). Corrections
  * overwrite only the fields present in the request. Re-adding an exactly matching retired pairing reactivates it
  * (and the number, if it had been marked disconnected).
  */
@@ -477,7 +495,7 @@ export function upsertFacilityContact(db: DB, facilityId: string, body: UpsertCo
       const key = [facilityId, contactId ?? "", phoneId, "", ""].join("|");
       const existing = db.prepare(`SELECT id, status FROM contact_routes WHERE dedupe_key = ?`).get(key) as { id: string; status: string } | undefined;
       if (existing) {
-        // Explicit re-add of the exact pairing: Nick says it works, so it comes back (with its number).
+        // Explicit re-add of the exact pairing: the rep says it works, so it comes back (with its number).
         if (existing.status === "retired") restoreRoute(db, existing.id, now);
         const explicitType = !!req.routeType || !!req.phoneKind;
         db.prepare(

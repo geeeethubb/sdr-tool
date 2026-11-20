@@ -32,15 +32,28 @@ export async function freePort() {
 export const BLANK_BY_DEFAULT = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"];
 
 /**
+ * A provider variable the app never reads: any BRAVE_* variable, and any other vendor's *_API_KEY / *_BASE_URL /
+ * *_AUTH_TOKEN / *_ORG_ID / *_ORGANIZATION / *_PROJECT_ID. The app reads only ANTHROPIC_*, APOLLO_API_KEY,
+ * SEARCH_PROVIDER, GEOCODER and SDR_*; the generic rule keeps a stray model-vendor key in the shell out of a test server
+ * without naming each vendor here.
+ */
+export function isForeignProviderVar(k) {
+  if (/^BRAVE_/.test(k)) return true;
+  if (/^(ANTHROPIC|APOLLO)_/.test(k)) return false;
+  return /_(API_KEY|BASE_URL|AUTH_TOKEN|ORG_ID|ORGANIZATION|PROJECT_ID)$/.test(k);
+}
+
+/**
  * Environment for a spawned test server. Live research is off unless the scenario turns it on:
  * ANTHROPIC_API_KEY / ANTHROPIC_MODEL / ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / SEARCH_PROVIDER / APOLLO_API_KEY
- * are "" (an empty value also stops Next.js from filling them in from .env.local); the unrelated BRAVE_* / OPENAI_*
- * keys are removed. In `env`, a value of null or undefined removes that variable (so .env.local may fill it in again).
+ * are "" (an empty value also stops Next.js from filling them in from .env.local); the unrelated BRAVE_* variables and
+ * every other vendor's key / base URL / token (see isForeignProviderVar) are removed. In `env`, a value of null or
+ * undefined removes that variable (so .env.local may fill it in again).
  */
 export function serverEnv({ dbPath, env = {} }) {
   const out = { ...process.env };
   for (const k of BLANK_BY_DEFAULT) out[k] = "";
-  for (const k of Object.keys(out)) if (/^BRAVE_|^OPENAI_/.test(k)) delete out[k];
+  for (const k of Object.keys(out)) if (isForeignProviderVar(k)) delete out[k];
   Object.assign(out, {
     NODE_ENV: "production",
     SDR_DB_PATH: dbPath,

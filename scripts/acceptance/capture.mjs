@@ -3,7 +3,8 @@
 //   node scripts/acceptance/capture.mjs --out test-results/before                 # default scenario "observed"
 //   node scripts/acceptance/capture.mjs --out test-results/after --scenario ok
 //   node scripts/acceptance/capture.mjs --out <dir> --no-browser                    # API data + defect probes only
-//   options: --sizes 390x844,855x643,1440x900 · --timeout-min 10 · --keep-db (keep the temp database for inspection)
+//   options: --sizes 1366x768,840x900,390x844,855x643,1440x900 (default: the pilot sizes plus the older acceptance
+//            sizes, docs/pilot/IMPLEMENTATION_PLAN.md QA2) · --timeout-min 10 · --keep-db (keep the temp database)
 //
 // What it does (needs a production build: `npm run build`; it never builds):
 //  1. Starts the local mock of the Anthropic Messages API (scripts/lib/mock-anthropic.mjs) with the chosen scenario.
@@ -31,12 +32,14 @@
 // AFTER acceptance (spec §6.1; `npm run acceptance:visual`), recorded in assertions.json and failing the run (exit 1):
 //   - snack/bakery matches: the first ELIGIBLE facility name is inside the first viewport at every size;
 //   - Mary's brief: the first view shows the site and the main unknown, plus the route and the opener or the labeled
-//     shortcut a[href="#prep-route"] ("Jump to route and opener");
+//     shortcut to them: a[href="#reference-contact"] ("Contact the reference company") on a reference brief,
+//     a[href="#prep-number"] ("Jump to number and opener") or the older a[href="#prep-route"] on a local target;
 //   - fulfillment matches (nothing eligible): a useful message inside the first viewport;
 //   - no horizontal overflow at 390 px on any captured page; rows held for review carry no checkbox;
 //   - the sticky selection bar never covers the last result or the focused element (snack matches, all selected);
 //   - keyboard Tab order follows DOM and reading order with a visible focus ring (Research, Mary's brief, Matches);
-//   - source links are reachable (brief call prep, a match's Details, the facility record);
+//   - sources are reachable: the brief's call prep carries in-page claim attributions (Publisher · year → the
+//     excerpt), a match's "Evidence & details" and the facility record carry the source links;
 //   - no numeric lead score and no source date without a year in any captured page (text and tooltips);
 //   - the observed-defect probes are absent and the positive controls present (review-aware: a record held for
 //     review, or linked to the same site, is not an actionable prospect).
@@ -74,7 +77,7 @@ const KEEP_DB = flag("--keep-db");
 const BEFORE_DIR = path.resolve(arg("--before", path.join(ROOT, "test-results", "before")));
 const COMPARE_DIR = path.resolve(arg("--compare", path.join(ROOT, "test-results", "compare")));
 const NO_ASSERT = flag("--no-assert"); // BEFORE captures: measure only
-const SIZES = (arg("--sizes", "390x844,855x643,1440x900") ?? "")
+const SIZES = (arg("--sizes", "1366x768,840x900,390x844,855x643,1440x900") ?? "")
   .split(",")
   .map((s) => s.trim().match(/^(\d+)x(\d+)$/))
   .filter(Boolean)
@@ -254,7 +257,8 @@ function measureInPage(spec) {
         }
       : { found: eligibleRows.length ? "hidden" : "absent" };
     // The first-screen message (nothing eligible, all held, empty search).
-    const msg = [...document.querySelectorAll('[data-field="first-screen-message"], [data-field="empty"]')].filter(rendered)[0];
+    // Pilot pass: a zero-result search leads with its #edit-search block ("0 matches", why, Edit this search).
+    const msg = [...document.querySelectorAll('[data-field="first-screen-message"], [data-field="empty"], section#edit-search, [data-field="review-only"]')].filter(rendered)[0];
     out.firstScreenMessage = msg
       ? (() => {
           const b = box(msg);
@@ -301,8 +305,18 @@ function measureInPage(spec) {
   }
 
   if (spec.kind === "brief") {
-    // The labeled shortcut to the route and opener ("Jump to route and opener").
-    const a = document.querySelector('a[href="#prep-route"]');
+    // The labeled shortcut to the route and opener: "Contact the reference company" on a reference brief, "Jump to
+    // number and opener" (or the older "Jump to route and opener") on a local target.
+    const a = [...document.querySelectorAll('a[href="#reference-contact"], a[href="#prep-number"], a[href="#prep-route"]')].find(rendered) ?? null;
+    // Pilot pass (decision 5): a reference brief leads with its identity line and the local-matches action.
+    const at2 = (el) => {
+      if (!el || !rendered(el)) return { found: el ? "hidden" : "absent" };
+      const b = box(el);
+      return { found: "visible", y: b.y, withinViewport: b.y >= 0 && b.bottom <= vh, text: (el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 160) };
+    };
+    out.identityLine = at2(document.querySelector('[data-field="identity-line"]'));
+    out.localMatchesPrimary = at2([...document.querySelectorAll('#local-matches a.btn-primary, [data-field="local-matches"] a.btn-primary, [data-action="view-matches"]')].find(rendered) ?? null);
+    out.reference = !!document.querySelector('[data-field="reference-contact"]');
     if (a && rendered(a)) {
       const b = box(a);
       out.shortcut = { found: "visible", y: b.y, withinViewport: b.y >= 0 && b.y < vh, text: (a.textContent || "").trim() };
@@ -725,7 +739,7 @@ async function stickyBarCheck(page) {
   return { ok: end.lastRowClear && under.length === 0 && reachedBar, end, focusStops: steps.length, reachedBar, focusedUnderBar: under };
 }
 
-/** Sources one click (or one Tab) away: brief call prep, a match's Details, the facility record. */
+/** Sources one click (or one Tab) away: brief call prep (in-page claim attributions), a match's Evidence & details, the facility record. */
 async function sourceLinkChecks(page, load, pageUrl) {
   const out = {};
   const probeLinks = (root) =>
@@ -740,12 +754,23 @@ async function sourceLinkChecks(page, load, pageUrl) {
     });
   if (pageUrl["brief-marys"]) {
     await load(page, pageUrl["brief-marys"]);
-    out.briefCallPrep = await probeLinks(page.locator("#call-prep"));
+    // Claims in call prep cite their source in-page ("Publisher · year" → #ex-…); the original URL is in the source
+    // index. Count focusable attributions (in-page) and any external link.
+    out.briefCallPrep = await page.locator("#reference-contact, #call-prep").first().evaluate((el) => {
+      const ok = (a) => {
+        const r = a.getBoundingClientRect();
+        return r.width > 1 && r.height > 1 && getComputedStyle(a).visibility !== "hidden" && a.tabIndex >= 0;
+      };
+      const attrs = [...el.querySelectorAll('[data-field="claim-attribution"]')].filter(ok);
+      const ext = [...el.querySelectorAll('a[href^="http"]')].filter(ok);
+      const f = attrs[0] ?? ext[0] ?? null;
+      return { links: attrs.length + ext.length, attributions: attrs.length, external: ext.length, focusable: attrs.length + ext.length, first: f ? { text: (f.innerText || "").replace(/\s+/g, " ").trim().slice(0, 90), href: f.getAttribute("href") } : null };
+    });
   }
   if (pageUrl["matches-snack"]) {
     await load(page, pageUrl["matches-snack"]);
     const row = page.locator("[data-result]:not([data-review]):not([data-blocked])").first();
-    await row.getByRole("button", { name: /^Details\b/ }).click();
+    await row.getByRole("button", { name: /^Evidence & details\b/ }).click();
     const details = row.locator('[data-field="details"]');
     await details.waitFor({ state: "visible", timeout: 5000 });
     out.matchDetails = await probeLinks(details);
@@ -773,8 +798,16 @@ function buildAssertions({ measurements, obs }) {
     add(`${k} · snack matches: the first eligible facility name is in the first viewport`, inView(snack.firstEligible), { ...at(snack.firstEligible), viewportHeight: size.height });
     const m = pg("brief-marys");
     const sec = m.sections ?? {};
-    add(`${k} · Mary's brief: the site is in the first view`, inView(sec.siteTerritory), at(sec.siteTerritory?.text?.found === "visible" ? sec.siteTerritory.text : sec.siteTerritory));
-    add(`${k} · Mary's brief: the main unknown is in the first view`, inView(sec.keyUnknown), at(sec.keyUnknown));
+    if (m.reference) {
+      // Reference brief (pilot decision 5): the identity line ("Reference site · … · Outside territory") and the primary
+      // local-matches action lead; the site, key unknown, route and opener sit under "Contact the reference company",
+      // reached by the labeled shortcut checked below.
+      add(`${k} · Mary's brief (reference): the identity line with the site and "Outside territory" is in the first view`, inView(m.identityLine) && /Outside territory/.test(m.identityLine?.text ?? ""), m.identityLine);
+      add(`${k} · Mary's brief (reference): the primary local-matches action is in the first view`, inView(m.localMatchesPrimary), m.localMatchesPrimary);
+    } else {
+      add(`${k} · Mary's brief: the site is in the first view`, inView(sec.siteTerritory), at(sec.siteTerritory?.text?.found === "visible" ? sec.siteTerritory.text : sec.siteTerritory));
+      add(`${k} · Mary's brief: the main unknown is in the first view`, inView(sec.keyUnknown), at(sec.keyUnknown));
+    }
     add(`${k} · Mary's brief: route and opener in the first view, or the labeled shortcut to them`, (inView(sec.contactRoute) && inView(sec.opener)) || inView(m.shortcut), {
       route: at(sec.contactRoute),
       opener: at(sec.opener),
@@ -798,8 +831,8 @@ function buildAssertions({ measurements, obs }) {
     }
     add(`${k} · snack matches: the sticky selection bar never covers the last result or the focused control`, ia.stickyBar?.ok, ia.stickyBar);
     const src = ia.sources ?? {};
-    add(`${k} · Mary's brief: a source link is reachable in call prep`, (src.briefCallPrep?.focusable ?? 0) > 0, src.briefCallPrep ?? src.error);
-    add(`${k} · snack matches: a source link is reachable in a match's Details`, (src.matchDetails?.focusable ?? 0) > 0, src.matchDetails ?? src.error);
+    add(`${k} · Mary's brief: a source is reachable from call prep (claim attribution or link)`, (src.briefCallPrep?.focusable ?? 0) > 0, src.briefCallPrep ?? src.error);
+    add(`${k} · snack matches: a source link is reachable in a match's Evidence & details`, (src.matchDetails?.focusable ?? 0) > 0, src.matchDetails ?? src.error);
     add(`${k} · Firebrand facility: a source link is reachable`, (src.facility?.focusable ?? 0) > 0, src.facility ?? src.error);
   }
   for (const [key, s] of Object.entries(measurements.scans)) {
@@ -977,7 +1010,7 @@ try {
         contactRoute: ["^best route$", "^contact route$", "^best available route$", "^route$", "^who knows the work$"],
         // "Verify first" heads the opener while the site is unverified (the site-verification question).
         opener: ["^what to say$", "^say this$", "^verify first$", "^opener$", "^opening question$", "^switchboard$"],
-        primaryAction: ["^view (east bay )?matches$", "^view \\d+ (east bay )?matches$", "^add to campaign$"],
+        primaryAction: ["^view (east bay )?matches$", "^view \\d+ (east bay )?matches$", "^view \\d+ eligible( · .+)?$", "^review \\d+ held$", "^edit this search$", "^add to campaign$"],
       },
       texts: {
         siteTerritory: [c.site?.territoryLabel, c.site?.address].filter(Boolean),

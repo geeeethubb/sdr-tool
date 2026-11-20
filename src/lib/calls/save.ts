@@ -546,6 +546,7 @@ function write(db: DB, req: ParsedSaveCall, now: Date): Outcome {
       callNotes: req.notes,
       learned: req.learned,
       answeredBy,
+      completedFollowUpId: completesId,
       now,
     });
   }
@@ -607,7 +608,7 @@ function nextLeadStatus(cur: LeadStatus, outcome: CallOutcome, reached: boolean)
   return LEAD_RANK[cand] > LEAD_RANK[cur] ? cand : cur;
 }
 
-/** The number as Nick sees it, "(510) 555-0101 x12"; free text is kept if it is not a NANP number. */
+/** The number as the rep sees it, "(510) 555-0101 x12"; free text is kept if it is not a NANP number. */
 function dialedDisplay(raw: string | null, phone: PhoneRowLite | null): string | null {
   const withExt = (display: string, ext: string | null) => (ext ? `${display} x${ext}` : display);
   if (raw) {

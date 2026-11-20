@@ -1,26 +1,63 @@
 "use client";
 /**
- * Research tab, in reading order: title and the one batch action, then the lightly orange "Reference companies"
- * section (one row per reference: Open brief · View N matches, with eligible and needs-review counts in words),
- * then the white research tools (Research a company, Find similar plants), then compact, expandable research
- * history. Polls GET /api/batch every 2 s while any run is queued or running.
+ * Research tab, in reading order: the title with two secondary shortcuts (Find plants, Research a company) and the one
+ * batch action, then the lightly orange "Reference companies" section (one sentence bound to the active territory, one
+ * shared provenance line when every result shares it, one row per reference: Open brief · View N eligible / Review N
+ * held / 0 matches), then the white research tools (Research a company, Find similar plants), then compact, expandable
+ * research history. Polls GET /api/batch every 2 s while any run is queued or running.
  */
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { FlaskConical, KeyRound, LoaderCircle, MapPin, Play, RotateCcw } from "lucide-react";
 import type { BatchView, BriefSummary, ProviderStatus, RunView, SavedSearchSummary, WorkspaceView } from "@/lib/api-types";
+import { FIND_PLANTS, RESEARCH_A_COMPANY, START_NEW_RESEARCH, researchIntroText } from "@/lib/client/vocabulary";
 import { api, useApi } from "@/lib/client/api";
 import { ErrorNotice, Pill, Spinner } from "@/components/ui";
-import { batchActive, batchProgress, batchTerritoryName, buildRows, primaryAction, withRun, type ResearchRow, type RowContext } from "./batchRows";
+import { ICON, ICON_LG } from "@/components/ui/icons";
+import { batchActive, batchProgress, batchTerritoryName, buildRows, primaryAction, sharedProvenance, withRun, type ResearchRow, type RowContext } from "./batchRows";
 import { BatchTable } from "./BatchTable";
 import { liveResearchState, setupLine } from "./liveResearch";
 import { ResearchHistory } from "./ResearchLists";
 import { DiscoverTool, ResearchCompanyTool } from "./ResearchTools";
 import s from "./research.module.css";
 
+/** The two research tools the header shortcuts open (B10: /research#find-similar, /research#research-company). */
+const TOOL_IDS = ["find-similar", "research-company"] as const;
+
+/** Scroll a research tool into view and focus its first field. False when the tool is not on the page. */
+export function focusTool(id: string): boolean {
+  if (typeof document === "undefined") return false;
+  const el = document.getElementById(id);
+  if (!el) return false;
+  el.scrollIntoView({ block: "start", behavior: "auto" });
+  const first = el.querySelector<HTMLElement>("input:not([type=hidden]):not([disabled]), select, textarea");
+  first?.focus({ preventScroll: true });
+  return true;
+}
+
 /**
- * "Reference companies": the tinted starting point. Explains once how an out-of-territory reference seeds the
- * local search; the territory name comes from the saved searches (configurable in Settings), never hard-coded.
+ * "Find plants" and "Research a company" beside the title: secondary (never filled; the batch action stays the one
+ * primary), they scroll to the tool and focus its first field. Real links, so they also work before scripts run.
+ */
+export function ResearchShortcuts() {
+  const go = (id: string) => (e: MouseEvent<HTMLAnchorElement>) => {
+    if (focusTool(id)) e.preventDefault();
+  };
+  return (
+    <nav aria-label={START_NEW_RESEARCH} className={s.shortcuts} data-field="research-shortcuts">
+      <a href="#find-similar" className={`btn ${s.shortcut}`} onClick={go("find-similar")}>
+        {FIND_PLANTS}
+      </a>
+      <a href="#research-company" className={`btn ${s.shortcut}`} onClick={go("research-company")}>
+        {RESEARCH_A_COMPANY}
+      </a>
+    </nav>
+  );
+}
+
+/**
+ * "Reference companies": the tinted starting point. One sentence names the active territory (configurable in Settings,
+ * never hard-coded); when every finished brief and search shares its provenance and date, it is said once here.
  */
 export function ReferenceSection({
   rows,
@@ -35,17 +72,19 @@ export function ReferenceSection({
   onRetry?: (runId: string) => void;
   retrying?: Set<string>;
 }) {
-  const where = territoryName ? `the ${territoryName} territory` : "the configured territory";
+  const shared = rows ? sharedProvenance(rows) : null;
   return (
     <section className={s.refSection} aria-labelledby="ref-h">
       <h2 id="ref-h" className={s.sectionTitle}>
         Reference companies
       </h2>
-      <p className={s.refNote}>
-        Each reference company&rsquo;s brief seeds a search for similar plants in {where}. A reference can sit outside the territory; its matches
-        are local.
-      </p>
-      {rows ? <BatchTable rows={rows} onRetry={onRetry} retrying={retrying} /> : loading ? <Spinner label="Loading reference companies" /> : null}
+      <p className={s.refNote}>{researchIntroText(territoryName)}</p>
+      {shared?.line ? (
+        <p className={s.sharedProvenance} data-field="shared-provenance">
+          {shared.line}
+        </p>
+      ) : null}
+      {shared ? <BatchTable rows={shared.rows} onRetry={onRetry} retrying={retrying} /> : loading ? <Spinner label="Loading reference companies" /> : null}
     </section>
   );
 }
@@ -81,6 +120,24 @@ export function ResearchHome() {
   useEffect(() => {
     if (ws.data) setBatch((prev) => prev ?? ws.data!.batch);
   }, [ws.data]);
+
+  // B10: /research#find-similar and #research-company land on the tool with its first field focused — once the
+  // workspace has loaded (so the reference section above no longer moves the page), and on every later hash change.
+  const landed = useRef(false);
+  const settled = !ws.loading;
+  useEffect(() => {
+    if (!settled || typeof window === "undefined") return;
+    const land = () => {
+      const id = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+      if ((TOOL_IDS as readonly string[]).includes(id)) focusTool(id);
+    };
+    if (!landed.current) {
+      landed.current = true;
+      land();
+    }
+    window.addEventListener("hashchange", land);
+    return () => window.removeEventListener("hashchange", land);
+  }, [settled]);
 
   const polling = batchActive(batch) || launching || retrying.size > 0;
   useEffect(() => {
@@ -137,7 +194,9 @@ export function ResearchHome() {
     [batch?.launchedAt, searchConfigured, setupNeeded, briefsQ.data, searchesQ.data],
   );
   const rows = useMemo(() => (batch ? buildRows(batch, ctx) : []), [batch, ctx]);
-  const territoryName = useMemo(() => batchTerritoryName(batch, ctx.searches), [batch, ctx.searches]);
+  // The active territory (WorkspaceView.territory, B3 source table); the batch's search snapshots only as a fallback.
+  const activeTerritory = ws.data?.territory ?? null;
+  const territoryName = useMemo(() => activeTerritory?.name?.trim() || batchTerritoryName(batch, ctx.searches), [activeTerritory, batch, ctx.searches]);
   const primary = batch ? primaryAction(batch, rows, ctx) : null;
   const progress = batch ? batchProgress(batch) : null;
 
@@ -181,7 +240,7 @@ export function ResearchHome() {
     if (primary.kind === "pick") {
       primaryNode = (
         <Link href={primary.href} className="btn btn-primary btn-lg">
-          <MapPin size={18} aria-hidden />
+          <MapPin size={ICON_LG} aria-hidden />
           {primary.label}
         </Link>
       );
@@ -191,7 +250,7 @@ export function ResearchHome() {
       const Icon = primary.kind === "retry" ? RotateCcw : Play;
       primaryNode = (
         <button type="button" className="btn btn-primary btn-lg" onClick={onClick} disabled={busy} aria-busy={busy || undefined}>
-          {busy ? <LoaderCircle size={18} className="spin" aria-hidden /> : <Icon size={18} aria-hidden />}
+          {busy ? <LoaderCircle size={ICON_LG} className="spin" aria-hidden /> : <Icon size={ICON_LG} aria-hidden />}
           {primary.label}
         </button>
       );
@@ -199,24 +258,27 @@ export function ResearchHome() {
   }
 
   const fixtureSearch = providers?.search.provider === "fixture";
-  // Controls sit directly under the title; when nothing needs Nick the bar collapses instead of leaving a gap.
+  // Controls sit directly under the title; when nothing needs the rep the bar collapses instead of leaving a gap.
   const showBar = (!batch && ws.loading) || !!primaryNode || !!progress?.active || !!setup || fixtureSearch;
 
   return (
     <main className="app-main">
-      <h1 className={s.head}>Research</h1>
+      <div className={s.titleRow}>
+        <h1 className={s.head}>Research</h1>
+        <ResearchShortcuts />
+      </div>
       {showBar ? (
         <div className={s.actionBar}>
           {primaryNode}
           {progress?.active ? (
             <span className={s.progress}>
-              <LoaderCircle size={16} className="spin" aria-hidden />
+              <LoaderCircle size={ICON} className="spin" aria-hidden />
               Running · <span className="tnum">{progress.done} of {progress.total}</span>
             </span>
           ) : null}
           {setup ? (
             <Link href="/settings" className={s.setupLink}>
-              <KeyRound size={15} aria-hidden />
+              <KeyRound size={ICON} aria-hidden />
               {setup}
             </Link>
           ) : null}
@@ -251,7 +313,7 @@ export function ResearchHome() {
         tools={
           <>
             <ResearchCompanyTool setupLine={setup} />
-            <DiscoverTool briefs={briefsQ.data ?? []} setupLine={setup} />
+            <DiscoverTool briefs={briefsQ.data ?? []} setupLine={setup} activeTerritory={activeTerritory} />
           </>
         }
         history={

@@ -1,13 +1,14 @@
 /**
  * Where the workspace stands with the reference research, so the Workflow tab's first step names what the rep will
  * actually see on Research (pure, unit-tested). Uses the Research tab's own row model (batchRows.ts), so the labels
- * here are the labels on screen: "Run first research batch" in a fresh workspace; "Open brief" / "View 4 matches"
- * (or the saved versions, "Saved brief · Nov 18, 2026" / "2 saved matches", while live research needs setup) once the
- * batch has run.
+ * here are the labels on screen: "Run first research batch" in a fresh workspace; "View 2 eligible" / "Review 3 held"
+ * / "Open brief" (or the saved versions, "2 saved matches" / "Saved brief · Nov 18, 2026", while live research needs
+ * setup) once the batch has run.
  */
 import type { BatchView, BriefSummary, ProviderStatus, RunView, SavedSearchSummary } from "@/lib/api-types";
 import { batchActive, batchProgress, buildRows, primaryAction, type CellState, type RowContext } from "@/components/research/batchRows";
 import { liveResearchState } from "@/components/research/liveResearch";
+import { MATCHES_COLUMN } from "@/lib/client/vocabulary";
 import { WORKFLOW_STEPS, type CopyPart, type ReopenPreviewData, type WorkflowLink, type WorkflowStep } from "./steps";
 
 /** fresh: the batch has not been launched · running: launched, nothing to open yet · ready: a brief or match list
@@ -15,7 +16,7 @@ import { WORKFLOW_STEPS, type CopyPart, type ReopenPreviewData, type WorkflowLin
 export type ResearchPhase = "fresh" | "running" | "ready" | "attention";
 
 export interface CellLink {
-  /** The visible link text on Research ("Open brief", "View 2 matches", "Saved brief · Nov 18, 2026"). */
+  /** The visible link text on Research ("Open brief", "View 2 eligible", "Saved brief · Nov 18, 2026"). */
   label: string;
   href: string;
 }
@@ -159,52 +160,43 @@ function cellWords(state: string, beneath: string | undefined): string {
   return beneath ? `${state}, with the link ${beneath} beneath it` : state;
 }
 
-/** Step 1 for a workspace whose batch has been launched (the fresh-workspace copy is DESIGN.md's, unchanged). */
+/** Words for the illustration's description: the columns as Research shows them. */
+const REFERENCE_COLUMNS = `Reference company, Company brief and ${MATCHES_COLUMN}`;
+
+/**
+ * Step 1 for a workspace whose batch has been launched (the fresh-workspace copy is DESIGN.md's, unchanged). One short
+ * instruction (decision 11) naming the label the rep will see beside the first reference company: its matches when they
+ * open (View N eligible, Review N held, N saved matches …), else its brief. Why saved research is shown while live
+ * research needs setup is a small note under the links, not part of the instruction.
+ */
 export function firstStep(st: ResearchState): AdaptedStep {
   const fresh = WORKFLOW_STEPS[0];
   if (st.phase === "fresh") return fresh;
   const data = reopenPreview(st);
   const ex = st.example;
   const base = { n: 1, preview: "reopen" as const, previewData: data };
-  const describe = `Example of the Reference companies section after the batch has started: a row with the columns Reference company, Company brief and East Bay matches; the brief cell reads ${cellWords(data.brief, data.briefBeneath)} and the matches cell reads ${cellWords(data.matches, data.matchesBeneath)}.`;
+  const describe = `Example of one row of the Reference companies section, with the columns ${REFERENCE_COLUMNS}; the brief cell reads ${cellWords(data.brief, data.briefBeneath)} and the matches cell reads ${cellWords(data.matches, data.matchesBeneath)}.`;
 
   if (st.phase === "ready" && ex) {
-    const instruction: CopyPart[] = ["Open ", { b: "Research" }, ". Under ", { b: "Reference companies" }, ", choose "];
-    if (ex.brief) instruction.push({ b: ex.brief.label }, ` beside ${ex.company} to read its brief`);
-    if (ex.brief && ex.matches) instruction.push(", then ", { b: ex.matches.label }, " for its East Bay matches");
-    else if (ex.matches) instruction.push({ b: ex.matches.label }, ` beside ${ex.company} for its East Bay matches`);
-    instruction.push(".");
+    const lead = ex.matches ?? ex.brief!;
+    const instruction: CopyPart[] = ["On ", { b: "Research" }, ", choose ", { b: lead.label }, ` beside ${ex.company}.`];
+    const direct: WorkflowLink = ex.matches ? { href: ex.matches.href, label: `Open ${ex.company} matches` } : { href: ex.brief!.href, label: `Open ${ex.company} brief` };
+    const step: AdaptedStep = { ...base, title: "1. Reopen the research", instruction, links: [RESEARCH, direct], previewLabel: describe };
     if (st.setupNeeded) {
       // Only saved research is "the saved versions"; live results stay labeled Live research on Research.
-      instruction.push(
+      step.note =
         ex.savedResearch !== false
-          ? " Live research needs setup, so these are the saved versions until it runs."
-          : " Live research needs setup before new runs; these results stay open meanwhile.",
-      );
+          ? "Live research needs setup, so these are the saved versions until it runs."
+          : "Live research needs setup before new runs; these results stay open meanwhile.";
     }
-    const direct: WorkflowLink | null = ex.brief
-      ? { href: ex.brief.href, label: `Open ${ex.company} brief` }
-      : ex.matches
-        ? { href: ex.matches.href, label: `Open ${ex.company} matches` }
-        : null;
-    return { ...base, title: "1. Reopen the research", instruction, links: direct ? [RESEARCH, direct] : [RESEARCH], previewLabel: describe };
+    return step;
   }
 
   if (st.phase === "running") {
     return {
       ...base,
       title: "1. Let the research run",
-      instruction: [
-        "Open ",
-        { b: "Research" },
-        ". Each reference company shows ",
-        { b: "Queued" },
-        " or ",
-        { b: "Running" },
-        " until its brief is ready, then ",
-        { b: "Open brief" },
-        ". The line under the title counts the finished runs.",
-      ],
+      instruction: ["On ", { b: "Research" }, ", each reference company shows ", { b: "Queued" }, " or ", { b: "Running" }, " until its brief is ready, then ", { b: "Open brief" }, "."],
       links: [RESEARCH],
       previewLabel: describe,
     };
@@ -212,8 +204,8 @@ export function firstStep(st: ResearchState): AdaptedStep {
 
   // attention: launched and settled, nothing to open until the rep acts.
   const instruction: CopyPart[] = st.primary
-    ? ["Open ", { b: "Research" }, " and choose ", { b: st.primary }, " under the title. Each reference company’s row says what it is waiting for, and ", { b: "Why" }, " explains it."]
-    : ["Open ", { b: "Research" }, ". Each reference company’s row says what it is waiting for, and ", { b: "Why" }, " explains it. ", { b: "Setup needed" }, " opens Settings."];
+    ? ["On ", { b: "Research" }, ", choose ", { b: st.primary }, "; ", { b: "Why" }, " in each row says what it waits for."]
+    : ["On ", { b: "Research" }, ", each row says what it waits for: ", { b: "Why" }, " explains it and ", { b: "Setup needed" }, " opens Settings."];
   return { ...base, title: "1. Check the research", instruction, links: [RESEARCH], previewLabel: describe };
 }
 

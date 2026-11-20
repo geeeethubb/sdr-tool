@@ -1,18 +1,38 @@
 "use client";
 /**
- * Research tools under the reference companies: "Research a company" (name or domain -> brief or site picker) and
- * "Find similar plants" (plain-language request, optional reference brief -> saved search; deep link
- * /research#find-similar). Their submit buttons are secondary so the batch action stays the one primary action.
+ * Research tools under the reference companies: "Research a company" (name or domain -> brief or site picker; deep link
+ * /research#research-company) and "Find similar plants" (plain-language request, optional reference brief -> saved
+ * search; deep link /research#find-similar). Their submit buttons are secondary so the batch action stays the one
+ * primary action.
+ *
+ * Find similar plants is also the "Edit this search" form (decision 8, B10): /research?edit=<searchId>#find-similar
+ * reads the search's editDraft (GET only) and prefills the query, the reference brief and an editable name; the
+ * territory is shown read-only, with a note when the active territory differs from the search's. Nothing is posted
+ * before submit; submit starts a NEW run (POST /api/discover with editedFromSearchId) and opens the new search — the
+ * original search, its results and its history stay. /research?reference=<briefId>#find-similar preselects a reference.
  */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { KeyRound, LoaderCircle, RotateCcw } from "lucide-react";
-import type { BriefSummary, DiscoverRequest, RunDetail, RunView, StartedRun, TerritorySettings } from "@/lib/api-types";
+import type { BriefSummary, DiscoverRequest, EditSearchDraft, RunDetail, RunView, SavedSearchView, StartedRun, TerritorySettings } from "@/lib/api-types";
+import {
+  CANCEL_EDIT,
+  EDIT_RUN_NOTE,
+  EDIT_THIS_SEARCH,
+  FIND_PLANTS,
+  RESEARCH_A_COMPANY,
+  RUN_EDITED_SEARCH,
+  SEARCH_NAME_LABEL,
+  TERRITORY_FIELD_LABEL,
+  territoryDiffersNote,
+  territoryNameOr,
+} from "@/lib/client/vocabulary";
 import { api } from "@/lib/client/api";
 import { ErrorNotice, Spinner } from "@/components/ui";
+import { ICON } from "@/components/ui/icons";
 import { briefHref, searchHref } from "./batchRows";
-import { briefTitle, defaultReferenceQuery } from "./labels";
+import { briefTitle, defaultReferenceQuery, displayQueryText } from "./labels";
 import { useRunPoll } from "./useRunPoll";
 import s from "./research.module.css";
 
@@ -20,14 +40,69 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** The active territory's name (GET /api/settings/territory), or null when it cannot be read. */
-async function activeTerritoryName(): Promise<string | null> {
+export interface ActiveTerritory {
+  id: string;
+  name: string;
+}
+
+/** The active territory (GET /api/settings/territory), or null when it cannot be read. */
+async function readActiveTerritory(): Promise<ActiveTerritory | null> {
   try {
     const t = await api<TerritorySettings>("/api/settings/territory");
-    return t.territory?.name?.trim() || null;
+    const name = t.territory?.name?.trim();
+    return t.territory?.id && name ? { id: t.territory.id, name } : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The Edit this search prefill for a saved search: the server's editDraft (null for a saved public-records list, which
+ * has no run to revise), else the same fields derived from the search itself for an older payload.
+ */
+export function editDraftOf(view: SavedSearchView): EditSearchDraft | null {
+  if (view.editDraft !== undefined) return view.editDraft;
+  if (view.inputKind === "saved_records") return null;
+  const input = view.run?.input as { query?: string; kind?: EditSearchDraft["kind"] } | undefined;
+  const kind: EditSearchDraft["kind"] = input?.kind ?? (view.referenceBriefId ? "reference_brief" : "plain");
+  return {
+    query: input?.query?.trim() || displayQueryText(view.queryText, true),
+    kind,
+    referenceBriefId: view.referenceBriefId,
+    referenceOrgName: view.referenceOrgName,
+    name: view.name,
+    territoryId: view.territory?.id ?? null,
+    territoryName: view.territoryName ?? view.territory?.name ?? null,
+  };
+}
+
+/** The territory note in edit mode: null when the search ran in the active territory (or either is unknown). */
+export function editTerritoryNote(draft: Pick<EditSearchDraft, "territoryId" | "territoryName">, active: ActiveTerritory | null): string | null {
+  if (!active) return null;
+  const differs = draft.territoryId ? draft.territoryId !== active.id : !!draft.territoryName && draft.territoryName.trim() !== active.name.trim();
+  return differs ? territoryDiffersNote(draft.territoryName, active.name) : null;
+}
+
+/**
+ * The POST /api/discover body. A reference-only request (no text typed) is named after the active territory; an edit
+ * carries editedFromSearchId and the (edited) name, so the server creates a new run and saved search.
+ */
+export function discoverBody(a: {
+  query: string;
+  referenceBriefId: string | null;
+  referenceTitle: string | null;
+  territoryName: string | null;
+  name?: string | null;
+  editedFromSearchId?: string | null;
+}): DiscoverRequest {
+  const q = a.query.trim();
+  const body: DiscoverRequest = a.referenceBriefId
+    ? { query: q.length >= 2 ? q : defaultReferenceQuery(a.territoryName, a.referenceTitle), kind: "reference_brief", referenceBriefId: a.referenceBriefId }
+    : { query: q, kind: "plain" };
+  const name = a.name?.replace(/\s+/g, " ").trim();
+  if (name) body.name = name;
+  if (a.editedFromSearchId) body.editedFromSearchId = a.editedFromSearchId;
+  return body;
 }
 
 /** What to show when a run settles without something to open. */
@@ -49,7 +124,7 @@ function RunOutcome({
   if (run.status === "pending") {
     return (
       <div className={`notice notice-warn ${s.toolStatus}`} role="status">
-        <KeyRound size={16} aria-hidden style={{ flex: "none", marginTop: 2 }} />
+        <KeyRound size={ICON} aria-hidden style={{ flex: "none", marginTop: 2 }} />
         {setupLine ? <Link href="/settings">{setupLine}</Link> : <span>{reason ?? "Waiting on live research."}</span>}
       </div>
     );
@@ -61,7 +136,7 @@ function RunOutcome({
           <span style={{ flex: 1 }}>{reason ?? "Research failed."}</span>
           {run.canRetry ? (
             <button type="button" className="btn btn-sm" onClick={onRetry} disabled={retrying}>
-              {retrying ? <LoaderCircle size={14} className="spin" aria-hidden /> : <RotateCcw size={14} aria-hidden />}
+              {retrying ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : <RotateCcw size={ICON} aria-hidden />}
               Retry
             </button>
           ) : null}
@@ -152,8 +227,8 @@ export function ResearchCompanyTool({ setupLine }: { setupLine: string | null })
   const working = submitting || (!!runId && !settled && (!run || run.status === "queued" || run.status === "running"));
 
   return (
-    <section className={s.tool} aria-labelledby={`${inputId}-h`}>
-      <h2 id={`${inputId}-h`}>Research a company</h2>
+    <section className={s.tool} id="research-company" aria-labelledby={`${inputId}-h`}>
+      <h2 id={`${inputId}-h`}>{RESEARCH_A_COMPANY}</h2>
       <form className={s.toolForm} onSubmit={submit} noValidate>
         <div className={`field ${s.grow}`}>
           <label htmlFor={inputId}>Name or domain</label>
@@ -162,13 +237,13 @@ export function ResearchCompanyTool({ setupLine }: { setupLine: string | null })
             className="input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="e.g. Peerless Coffee or peerlesscoffee.com"
+            placeholder="e.g. a company name or its website"
             autoComplete="off"
             aria-invalid={!!error || undefined}
           />
         </div>
         <button type="submit" className="btn" disabled={working}>
-          {working ? <LoaderCircle size={15} className="spin" aria-hidden /> : null}
+          {working ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
           Research
         </button>
       </form>
@@ -193,18 +268,87 @@ export function ResearchCompanyTool({ setupLine }: { setupLine: string | null })
   );
 }
 
-export function DiscoverTool({ briefs, setupLine }: { briefs: BriefSummary[]; setupLine: string | null }) {
+/** Edit mode of Find similar plants: the search being revised and what it was asked with. */
+interface EditState {
+  searchId: string;
+  draft: EditSearchDraft | null;
+  loading: boolean;
+  error: string | null;
+}
+
+export function DiscoverTool({
+  briefs,
+  setupLine,
+  activeTerritory = null,
+}: {
+  briefs: BriefSummary[];
+  setupLine: string | null;
+  /** The active territory (WorkspaceView.territory); read from Settings when absent. */
+  activeTerritory?: ActiveTerritory | null;
+}) {
   const router = useRouter();
   const baseId = useId();
   const [query, setQuery] = useState("");
   const [refId, setRefId] = useState("");
+  const [name, setName] = useState("");
+  const [edit, setEdit] = useState<EditState | null>(null);
+  const [territory, setTerritory] = useState<ActiveTerritory | null>(activeTerritory);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [restartKey, setRestartKey] = useState(0);
   const [settled, setSettled] = useState<RunDetail | null>(null);
 
+  useEffect(() => {
+    if (activeTerritory) setTerritory(activeTerritory);
+  }, [activeTerritory]);
+
+  // ?edit=<searchId> prefills from that search (GET only); ?reference=<briefId> preselects a reference brief.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const reference = params.get("reference");
+    const editId = params.get("edit");
+    if (reference && !editId) setRefId(reference);
+    if (!editId) return;
+    let stopped = false;
+    setEdit({ searchId: editId, draft: null, loading: true, error: null });
+    void (async () => {
+      try {
+        const view = await api<SavedSearchView>(`/api/searches/${encodeURIComponent(editId)}`);
+        if (stopped) return;
+        const draft = editDraftOf(view);
+        setEdit({ searchId: editId, draft, loading: false, error: draft ? null : "This saved list has no search to edit. Start a new search below." });
+        if (draft) {
+          setQuery(draft.query);
+          setRefId(draft.referenceBriefId ?? "");
+          setName(draft.name);
+        }
+      } catch (e) {
+        if (!stopped) setEdit({ searchId: editId, draft: null, loading: false, error: errMsg(e) });
+      }
+    })();
+    return () => {
+      stopped = true;
+    };
+  }, []);
+
+  // The read-only territory in edit mode needs the active one; read it from Settings when the page did not pass it.
+  const editing = !!edit?.draft;
+  useEffect(() => {
+    if (!editing || territory) return;
+    let stopped = false;
+    void readActiveTerritory().then((t) => {
+      if (!stopped && t) setTerritory(t);
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [editing, territory]);
+
   const references = briefs.filter((b) => b.status === "ready" || b.status === "saved_only");
+  // A preselected or edited reference stays selectable even before (or without) its brief in the list.
+  const missingRef = refId && !references.some((b) => b.id === refId) ? refId : null;
 
   const { run, error: pollError } = useRunPoll(
     runId,
@@ -222,8 +366,11 @@ export function DiscoverTool({ briefs, setupLine }: { briefs: BriefSummary[]; se
     setRestartKey((k) => k + 1);
   });
 
+  const working = submitting || (!!runId && !settled && (!run || run.status === "queued" || run.status === "running"));
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (working) return;
     const q = query.trim();
     if (q.length < 2 && !refId) {
       setError("Describe the plants to find, or pick a reference brief.");
@@ -234,13 +381,16 @@ export function DiscoverTool({ briefs, setupLine }: { briefs: BriefSummary[]; se
     setError(null);
     setSettled(null);
     try {
-      const body: DiscoverRequest = refId
-        ? {
-            query: q.length >= 2 ? q : defaultReferenceQuery(await activeTerritoryName(), ref ? briefTitle(ref) : null),
-            kind: "reference_brief",
-            referenceBriefId: refId,
-          }
-        : { query: q, kind: "plain" };
+      const needsTerritory = !!refId && q.length < 2;
+      const territoryName = needsTerritory ? (territory?.name ?? (await readActiveTerritory())?.name ?? null) : null;
+      const body = discoverBody({
+        query: q,
+        referenceBriefId: refId || null,
+        referenceTitle: ref ? briefTitle(ref) : (edit?.draft?.referenceOrgName ?? null),
+        territoryName,
+        name: editing ? name : null,
+        editedFromSearchId: editing ? edit!.searchId : null,
+      });
       const started = await api<StartedRun>("/api/discover", { method: "POST", json: body });
       setRunId(started.runId);
       setRestartKey((k) => k + 1);
@@ -251,12 +401,35 @@ export function DiscoverTool({ briefs, setupLine }: { briefs: BriefSummary[]; se
     }
   };
 
-  const working = submitting || (!!runId && !settled && (!run || run.status === "queued" || run.status === "running"));
+  const cancelEdit = () => {
+    setEdit(null);
+    setQuery("");
+    setRefId("");
+    setName("");
+    setError(null);
+    router.replace("/research#find-similar");
+  };
+
+  const draft = edit?.draft ?? null;
+  const territoryNote = draft ? editTerritoryNote(draft, territory) : null;
 
   return (
-    <section className={s.tool} id="find-similar" aria-labelledby={`${baseId}-h`}>
-      <h2 id={`${baseId}-h`}>Find similar plants</h2>
+    <section className={s.tool} id="find-similar" aria-labelledby={`${baseId}-h`} data-mode={editing ? "edit" : undefined}>
+      <h2 id={`${baseId}-h`}>{editing ? EDIT_THIS_SEARCH : "Find similar plants"}</h2>
+      {edit?.loading ? <Spinner label="Loading the search" /> : null}
+      {edit?.error ? <p className="small muted">{edit.error}</p> : null}
+      {editing ? (
+        <p className={s.editNote} data-field="edit-run-note">
+          {EDIT_RUN_NOTE}
+        </p>
+      ) : null}
       <form className="stack-sm" onSubmit={submit} noValidate>
+        {editing ? (
+          <div className="field">
+            <label htmlFor={`${baseId}-name`}>{SEARCH_NAME_LABEL}</label>
+            <input id={`${baseId}-name`} className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" maxLength={200} />
+          </div>
+        ) : null}
         <div className="field">
           <label htmlFor={`${baseId}-q`}>What to find</label>
           <input
@@ -264,7 +437,7 @@ export function DiscoverTool({ briefs, setupLine }: { briefs: BriefSummary[]; se
             className="input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="e.g. East Bay snack makers packing bags into cases"
+            placeholder="e.g. snack makers packing bags into cases"
             autoComplete="off"
             aria-invalid={!!error || undefined}
           />
@@ -274,6 +447,7 @@ export function DiscoverTool({ briefs, setupLine }: { briefs: BriefSummary[]; se
             <label htmlFor={`${baseId}-ref`}>Reference brief</label>
             <select id={`${baseId}-ref`} className="select" value={refId} onChange={(e) => setRefId(e.target.value)}>
               <option value="">None</option>
+              {missingRef ? <option value={missingRef}>{draft?.referenceOrgName ?? "Reference brief"}</option> : null}
               {references.map((b) => (
                 <option key={b.id} value={b.id}>
                   {briefTitle(b)}
@@ -283,11 +457,26 @@ export function DiscoverTool({ briefs, setupLine }: { briefs: BriefSummary[]; se
             </select>
           </div>
           <button type="submit" className="btn" disabled={working}>
-            {working ? <LoaderCircle size={15} className="spin" aria-hidden /> : null}
-            Find plants
+            {working ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
+            {editing ? RUN_EDITED_SEARCH : FIND_PLANTS}
           </button>
         </div>
+        {editing ? (
+          <div className={s.readOnlyField} data-field="edit-territory">
+            <span className={s.readOnlyLabel}>{TERRITORY_FIELD_LABEL}</span>
+            {/* The search's own territory snapshot (B3 source table); the note says when a new run searches another. */}
+            <span>{territoryNameOr(draft?.territoryName ?? territory?.name)}</span>
+            {territoryNote ? <span className={s.territoryNote}>{territoryNote}</span> : null}
+          </div>
+        ) : null}
       </form>
+      {editing ? (
+        <p className={s.editCancel}>
+          <button type="button" className="text-button" onClick={cancelEdit}>
+            {CANCEL_EDIT}
+          </button>
+        </p>
+      ) : null}
       {error ? <p className="error-text" style={{ marginTop: 6 }}>{error}</p> : null}
       {working && runId ? (
         <div className={s.toolStatus}>

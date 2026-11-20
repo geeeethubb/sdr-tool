@@ -130,7 +130,7 @@ export function resolveSelection(
 
 /**
  * Queue row to mark as selected: the facility in the brief, or on phone (list and brief are separate views, so
- * nothing is "shown" while the list is up) the facility Nick last opened, so Back keeps his place.
+ * nothing is "shown" while the list is up) the facility the rep last opened, so Back keeps their place.
  */
 export function listSelectionId(shownId: string | null, lastViewedId: string | null, isMobile: boolean): string | null {
   return shownId ?? (isMobile ? lastViewedId : null);

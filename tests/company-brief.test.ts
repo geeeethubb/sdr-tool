@@ -69,12 +69,12 @@ describe("buildBriefContent from saved research", () => {
     expect(c.worthDiscussing.tags).toContainEqual({ kind: "work_step", value: "case packing", status: "hypothesis" });
     expect(c.worthDiscussing.workSteps[0]).toMatchObject({ text: "Crackers → shipping cases?", status: "hypothesis" });
     expect(c.worthDiscussing.workSteps.some((w) => w.text === "Case packing?")).toBe(true);
+    // Case packing is only a hypothesis at Reno: it is asked about once, whether it happens and how (never "Is case
+    // packing done by hand today?", which presupposes it), and the volume question does not assume cases (C3).
     expect(c.worthDiscussing.openQuestions).toEqual([
-      "Is case packing done by hand today?",
-      "How many cases go out on a typical production day?",
+      "Is case packing done at this site — and if so, by hand or on a machine?",
+      "How much finished product goes out on a typical production day?",
       "How many people work that step per shift?",
-      // Grammatical site question (U1 §2.8), was "Case packing at this site?".
-      "Is case packing done at this site?",
     ]);
   });
 
@@ -94,12 +94,12 @@ describe("buildBriefContent from saved research", () => {
       routeType: "direct_line",
     });
     expect(c.whoKnowsTheWork.emailFallback).toBe("drobinson@darefoods.com");
-    expect(c.talkTrack.question).toBe("Who owns the handoff from packaged crackers to shipping cases?");
-    expect(c.talkTrack.switchboardOpener).toBe("Hi, this is Nick with Formic. Who oversees packaging at the Reno plant?");
+    // The corpus question names only the confirmed product; the reception opener is the Calls wording (callprep).
+    expect(c.talkTrack.question).toBe("How do finished crackers get packed for shipping today?");
+    expect(c.talkTrack.switchboardOpener).toBe("Hi, this is Nick with Formic. I'm trying to reach whoever oversees packing at the Reno plant. Are you the right person?");
+    expect(c.talkTrack.unconfirmedNote).toBe("Packing method unconfirmed");
     expect(c.talkTrack.followUps.length).toBeLessThanOrEqual(2);
-    expect(c.nextStep).toBe(
-      "Call Dan Robinson on the direct business line (289) 925-8633 and ask: “Who owns the handoff from packaged crackers to shipping cases?”",
-    );
+    expect(c.nextStep).toBe("Call Dan Robinson on the direct business line (289) 925-8633 and ask: “How do finished crackers get packed for shipping today?”");
   });
 
   it("Mary's: strongest evidence, key unknown and peers come from stored records", () => {
@@ -109,7 +109,7 @@ describe("buildBriefContent from saved research", () => {
       "Reno facility address in the Nevada expansion filing: 9480 N Virginia St., Reno, NV 89506. (Nevada GOED board packet, dated Aug 7, 2025)",
     );
     expect(built.strongestEvidenceId).toBe(c.strongestEvidence?.evidenceIds[0]);
-    expect(c.keyUnknown).toBe("Packaging step unconfirmed: no source says how crackers get into shipping cases at Reno, NV.");
+    expect(c.keyUnknown).toBe("Packaging step unconfirmed: no source says how crackers are packed for shipping at Reno, NV.");
     expect(built.keyUnknown).toBe(c.keyUnknown);
     const fire = c.peers.find((p) => /Firebrand/.test(p.name));
     expect(fire).toMatchObject({ kind: "company_peer" });
@@ -141,7 +141,8 @@ describe("buildBriefContent from saved research", () => {
     expect(b.territoryStatus).toBe("inside");
     expect(b.content.talkTrack.question).toBe("Who runs packing for wholesale coffee orders?");
     expect(b.content.whoKnowsTheWork.emailFallback).toBe("cs@peerlesscoffee.com");
-    expect(b.content.worthDiscussing.openQuestions[0]).toBe("Is bagging done by hand today?");
+    // Bagging is a hypothesis at Peerless: one question asks whether it happens there and how.
+    expect(b.content.worthDiscussing.openQuestions[0]).toBe("Is bagging done at this site — and if so, by hand or on a machine?");
     expect(b.content.nextStep).toBe("Call the facility switchboard (510) 763-1763 and ask for the packaging manager.");
   });
 

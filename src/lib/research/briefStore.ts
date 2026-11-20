@@ -3,9 +3,13 @@
  */
 import type { DB } from "../db";
 import { parseJson } from "../db";
-import type { BriefSummary, BriefView, EvidenceView, RunView } from "../api-types";
-import type { BriefContent, CompanyResearchInput, Provenance } from "../types";
-import { evidenceForSubjects, facilityCards, searchCounts } from "../read";
+import type { BriefDerivedSearch, BriefSummary, BriefView, EvidenceView, RunView } from "../api-types";
+import type { BriefContent, CompanyResearchInput, Provenance, TerritoryConfig } from "../types";
+import { evidenceForSubjects, facilityCards, searchCounts, searchFacilitySets } from "../read";
+import { buildCallPrep } from "../calls/prep";
+import { acceptedFacilityTags, effectiveCriteria, parseFactLine } from "../review/content";
+import { EvidenceJudge } from "../review/evidence";
+import { TAXONOMY_FAMILIES, familiesOf } from "./taxonomy";
 import { newId, nowIso } from "../util/ids";
 import { getRunView } from "../batch/runs";
 import { writeBriefReferences } from "./references";
@@ -213,7 +217,7 @@ export function briefEvidence(db: DB, row: BriefRow, orgIds: string[]): Evidence
   return out;
 }
 
-export function getBriefView(db: DB, briefId: string): BriefView | null {
+export function getBriefView(db: DB, briefId: string, now: Date = new Date()): BriefView | null {
   const row = db.prepare(`${SUMMARY_SQL} WHERE b.id = ?`).get(briefId) as SummaryRow | undefined;
   if (!row) return null;
   const summary = toSummary(row);
@@ -223,29 +227,94 @@ export function getBriefView(db: DB, briefId: string): BriefView | null {
   const candidateIds = parseJson<string[]>(row.candidates_json, []);
   const cards = facilityCards(db, candidateIds);
   const derived = db
-    .prepare(`SELECT id, name, result_count, status FROM saved_searches WHERE reference_brief_id = ? ORDER BY created_at, id`)
-    .all(briefId) as { id: string; name: string; result_count: number; status: string }[];
+    .prepare(
+      `SELECT s.id, s.name, s.result_count, s.status, s.territory_id, s.territory_snapshot_json, s.run_id, t.name AS territory_row_name
+       FROM saved_searches s LEFT JOIN territories t ON t.id = s.territory_id
+       WHERE s.reference_brief_id = ? ORDER BY s.created_at, s.id`,
+    )
+    .all(briefId) as DerivedRow[];
   // The same distinct-canonical-facility counts the Research rows and the Matches header read (read.searchCounts).
   const counts = searchCounts(
     db,
     derived.map((d) => d.id),
   );
+  const judge = new EvidenceJudge(db);
+  const role: BriefView["role"] =
+    row.status === "needs_site_selection"
+      ? "needs_site"
+      : row.facility_id && row.f_territory === "inside"
+        ? "local_target"
+        : row.facility_id && derived.length > 0
+          ? "reference"
+          : undefined;
+  const prepFacilityId = briefPrepFacilityId(row, content);
   return {
     ...summary,
     content: content ?? emptyContent(summary.headline),
     candidates: candidateIds.map((id) => cards.get(id)).filter((c): c is NonNullable<typeof c> => !!c),
     evidence: briefEvidence(db, row, orgIds),
     run: runViewOf(db, row.run_id),
-    derivedSearches: derived.map((d) => ({
-      id: d.id,
-      name: d.name,
-      resultCount: Number(d.result_count),
-      status: d.status,
-      // Distinct canonical facilities after the credibility review.
-      eligibleCount: counts.get(d.id)?.eligible ?? null,
-      reviewCount: counts.get(d.id)?.review ?? null,
-    })),
+    derivedSearches: derived.map(
+      (d): BriefDerivedSearch => ({
+        id: d.id,
+        name: d.name,
+        resultCount: Number(d.result_count),
+        status: d.status,
+        // Distinct canonical facilities after the credibility review.
+        eligibleCount: counts.get(d.id)?.eligible ?? null,
+        reviewCount: counts.get(d.id)?.review ?? null,
+        removedCount: counts.get(d.id)?.removed ?? null,
+        callableCount: counts.get(d.id)?.callable ?? null,
+        // The search's own territory (its snapshot), never the active one or a literal.
+        territoryName: parseJson<TerritoryConfig | null>(d.territory_snapshot_json, null)?.name ?? d.territory_row_name ?? null,
+        connects: connectsFor(db, d.id, judge),
+        editable: !!d.run_id && !!db.prepare(`SELECT 1 FROM runs WHERE id = ?`).get(d.run_id),
+      }),
+    ),
+    ...(role ? { role } : {}),
+    // The same call prep as the facility page and Calls (decision 6). The UI picks the brief's site the same way
+    // (content.site.facilityId, else the row's facility), so the prep is set whenever that facility exists; null
+    // only without a selected facility.
+    callPrep: prepFacilityId ? buildCallPrep(db, prepFacilityId, { now, judge }) : null,
   };
+}
+
+/** The brief's selected site: the content's site record, else the row's facility (BriefView's own order). */
+function briefPrepFacilityId(row: Pick<SummaryRow, "facility_id">, content: BriefContent | null): string | null {
+  return content?.site?.facilityId ?? row.facility_id ?? null;
+}
+
+interface DerivedRow {
+  id: string;
+  name: string;
+  result_count: number;
+  status: string;
+  territory_id: string | null;
+  territory_snapshot_json: string | null;
+  run_id: string | null;
+  territory_row_name: string | null;
+}
+
+/**
+ * What connects a reference to its matches (decision 5, B1 BriefDerivedSearch.connects): the product family of the
+ * reference's surviving products and up to two of its verified processes that the search still uses (those also
+ * accepted at an eligible match first), e.g. "snacks & bakery · baking, mixing". Null when nothing survives.
+ */
+function connectsFor(db: DB, searchId: string, judge: EvidenceJudge): string | null {
+  const eff = effectiveCriteria(db, searchId, judge);
+  if (!eff) return null;
+  const facts = eff.criteria.derivedFrom.facts.map(parseFactLine).filter((f): f is { kind: string; value: string } => !!f);
+  const products = facts.filter((f) => f.kind === "product").map((f) => f.value);
+  const family = familiesOf(products.length ? products : eff.criteria.productTerms)[0] as keyof typeof TAXONOMY_FAMILIES | undefined;
+  const familyLabel = family ? TAXONOMY_FAMILIES[family]?.toLowerCase() : null;
+  const processes = [...new Set(facts.filter((f) => f.kind === "process").map((f) => f.value))];
+  const atMatches = new Set<string>();
+  for (const id of searchFacilitySets(db, [searchId]).get(searchId)?.eligible ?? []) {
+    for (const t of acceptedFacilityTags(db, id, judge)) atMatches.add(t.value.toLowerCase().trim());
+  }
+  const shared = [...processes.filter((p) => atMatches.has(p)), ...processes.filter((p) => !atMatches.has(p))].slice(0, 2);
+  const parts = [familyLabel, shared.length ? shared.join(", ") : null].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
 }
 
 function emptyContent(headline: string): BriefContent {

@@ -21,7 +21,7 @@
   align-items: center;
   gap: 2px;
   align-self: flex-start;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
   color: var(--text-2);
   text-decoration: none;
@@ -48,6 +48,18 @@
 .emptyBlock {
   max-width: 640px;
 }
+.emptyCreate {
+  margin-top: var(--space-task);
+}
+/* Campaigns list: callbacks due now (a link to that campaign's queue). */
+.dueLink {
+  font-weight: 650;
+}
+/* A member's callback that is due now. */
+.mdue {
+  font-weight: 600;
+  color: var(--text);
+}
 
 /* Calls / Members toggle */
 .viewToggle {
@@ -65,7 +77,7 @@
   border: 0;
   background: var(--surface);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--text-2);
   cursor: pointer;
@@ -107,12 +119,12 @@
 }
 .cname {
   font-weight: 650;
-  font-size: 16px;
+  font-size: var(--fs-body);
   overflow-wrap: anywhere;
 }
 .cdesc {
   display: block;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
@@ -149,7 +161,7 @@
   .ctable td[data-label]::before {
     content: attr(data-label);
     display: block;
-    font-size: 12px;
+    font-size: var(--fs-tag);
     font-weight: 650;
     letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -181,7 +193,7 @@
 .mpos {
   padding-top: 2px;
   text-align: right;
-  font-size: 13px;
+  font-size: var(--fs-tag);
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -193,11 +205,11 @@
 }
 .mname {
   font-weight: 650;
-  font-size: 16px;
+  font-size: var(--fs-body);
   overflow-wrap: anywhere;
 }
 .msub {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
@@ -206,7 +218,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -265,11 +277,46 @@
 .pop:focus {
   outline: none;
 }
-.popTitle {
+.popHead {
   padding: 10px 12px 6px;
-  font-size: 15px;
+}
+.popTitle {
+  font-size: var(--fs-body);
   font-weight: 700;
   color: var(--text);
+  overflow-wrap: anywhere;
+}
+.popSub {
+  margin-top: 2px;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.popSection {
+  padding: 6px 12px 2px;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-2);
+}
+/* What the server's plan says before anything is committed (held, reference site, outside territory, …). */
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 12px 6px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--border-control);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.preview ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.nothing {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
 }
 .popPad {
   padding: 8px 12px;
@@ -291,7 +338,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   font: inherit;
-  font-size: 15px;
+  font-size: 0.9375rem;
   color: var(--text);
   text-align: left;
   cursor: pointer;
@@ -313,6 +360,19 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.choiceText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.choiceSub {
+  font-size: var(--fs-meta);
+  font-weight: 450;
+  color: var(--text-2);
+}
+a.choice {
+  text-decoration-line: underline;
+}
 .newForm {
   display: flex;
   flex-direction: column;
@@ -322,6 +382,7 @@
 }
 .newRow {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 .newRow input {
@@ -330,8 +391,8 @@
 }
 /* Why Add to campaign is unavailable here (a held or linked site), in words beside the disabled button. */
 .blocked {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   line-height: 1.45;
   color: var(--text-2);
-  max-width: 60ch;
+  max-width: var(--measure);
 }

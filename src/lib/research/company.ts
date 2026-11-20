@@ -1,13 +1,13 @@
 /**
  * Named-company research (nationwide) and briefs (R2b) — question 1: what does the company actually do at its
- * facilities (operator, facility address, activities with evidence)? A site outside the East Bay is a benchmark.
+ * facilities (operator, facility address, activities with evidence)? A site outside the territory is a benchmark.
  *
  * - No research provider (no ANTHROPIC_API_KEY): build the brief from stored saved research for the org set
  *   (provenance "saved", original date) and leave live research pending (Setup needed).
  * - Live (Claude web search + web fetch) / fixture: ONE research job gathers search results and verbatim documents
  *   (fetched pages, PDFs, cited passages). Facts are extracted from that verbatim text with exact quotes, attributed
  *   only when the page is on the company's domain or names the company, then candidate sites are built and one is
- *   selected (Nick's choice, the batch lead's city, or the only site). Saved evidence stays in the brief, labeled saved.
+ *   selected (the rep's choice, the batch lead's city, or the only site). Saved evidence stays in the brief, labeled saved.
  * - Setup problem (rejected key, denied access, web search off, unknown model): status pending (Setup needed) with
  *   the provider's actionable message; saved work stays attached.
  * - Transient failure / no search ran: status failed (Retry); saved work stays attached and nothing is lost.
@@ -168,11 +168,11 @@ function siteScore(f: FacilityRow, db: DB): number {
   return (f.address_line ? 4 : 0) + (f.facility_type !== "unconfirmed" ? 2 : 0) + (f.facility_type_status !== "hypothesis" ? 1 : 0) + Math.min(Number(tags), 5) * 0.1;
 }
 
-/** Nick's choice, else the batch lead's city, else the only site; several sites -> Nick selects one. */
+/** The rep's choice, else the batch lead's city, else the only site; several sites -> the rep selects one. */
 export function selectSite(db: DB, candidateIds: string[], input: CompanyResearchInput, previousFacilityId: string | null): SiteSelection {
   const rows = candidateIds.map((id) => getFacilityRow(db, id)).filter((f): f is FacilityRow => !!f);
   if (input.selectedFacilityId && rows.some((r) => r.id === input.selectedFacilityId)) {
-    return { facilityId: input.selectedFacilityId, reason: "Site selected by Nick.", needsSelection: false };
+    return { facilityId: input.selectedFacilityId, reason: "Site selected by the rep.", needsSelection: false };
   }
   const city = input.hints?.expectedCity?.trim();
   const state = input.hints?.expectedState?.trim();
@@ -726,7 +726,7 @@ async function liveResearch(db: DB, input: CompanyResearchInput, ctx: ResearchCo
   set = resolveOrgSet(db, orgId, hints.relatedNames ?? []);
   const keepApart: Provenance[] = mode === "fixture" ? ["live"] : ["fixture"];
   // Candidate sites come only from orgs whose statements are this company's (root, structural links, research
-  // hints). A loosely related partner's page (teapigs, Mariani for World Pantry) may record the partner's own site,
+  // hints). A loosely related partner's page (a tea brand or an ingredient partner of a fulfillment company) may record the partner's own site,
   // but that site never becomes a candidate, and a city it names ("F.O.B. Newark, CA") never becomes a lead site.
   const ownPages = relevantPages.filter((p) => set.factIds.includes(p.orgId));
   const leadSite = expectedCitySite(db, pc, hints, ownPages, facilitiesForOrgSet(db, set.factIds, keepApart), mode, now);
@@ -976,7 +976,7 @@ export async function executeCompanyResearch(db: DB, input: CompanyResearchInput
   return liveResearch(db, input, ctx, orgId, query);
 }
 
-/** Nick picks one of several matching sites; completes the brief for that plant. */
+/** The rep picks one of several matching sites; completes the brief for that plant. */
 export function selectBriefSite(db: DB, briefId: string, facilityId: string): BriefView {
   const row = getBriefRow(db, briefId);
   if (!row) throw new BriefSelectionError(404, "Brief not found");
@@ -1014,7 +1014,7 @@ export function selectBriefSite(db: DB, briefId: string, facilityId: string): Br
     markResearched(db, [facilityId], nowIso(now));
     revalidateAfterWrite(db, now, { facilityIds: [facilityId], briefIds: [row.id] });
     if (row.run_id) {
-      // Keep Nick's choice on the run input so a retry researches the same plant.
+      // Keep the rep's choice on the run input so a retry researches the same plant.
       const run = db.prepare(`SELECT input_json FROM runs WHERE id = ?`).get(row.run_id) as { input_json: string } | undefined;
       if (run) {
         const runInput = parseJson<CompanyResearchInput>(run.input_json, input);
@@ -1032,7 +1032,7 @@ export function selectBriefSite(db: DB, briefId: string, facilityId: string): Br
       briefId: row.id,
       sufficientForDiscovery: sufficientFor(db, [facilityId], set),
       status: "succeeded",
-      statusReason: "Site selected by Nick.",
+      statusReason: "Site selected by the rep.",
       now,
     });
   }

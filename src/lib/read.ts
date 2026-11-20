@@ -24,6 +24,7 @@ import type {
 } from "./types";
 import { ROUTE_TYPE_LABEL } from "./types";
 import { isHistorical } from "./review/dates";
+import { publisherOf } from "./client/sources";
 
 /* ------------------------------------------------------------------ */
 /* Row types                                                           */
@@ -235,6 +236,8 @@ export function sourceView(r: SourceRow): SourceView {
     provenance: r.provenance,
     publishedAt: r.published_at,
     retrievedAt: r.retrieved_at,
+    // Readable publisher for claim attributions ("Nevada GOED board packet"), from the stored title / domain.
+    publisher: publisherOf({ title: r.title, domain: r.domain, url: r.url }),
   };
 }
 
@@ -342,6 +345,8 @@ function toEvidenceView(r: EvidenceRow & Record<string, unknown>): EvidenceView 
     acceptance: (r.acceptance as EvidenceAcceptance | null | undefined) ?? null,
     acceptanceReason: (r.acceptance_reason as string | null | undefined) ?? null,
     scope,
+    // A stored research question is a note, not a quotation (decision 7): never shown as a source excerpt.
+    ...(r.field === "question" ? { kind: "research_note" as const } : {}),
   };
 }
 
@@ -451,7 +456,7 @@ export function routeViews(db: DB, facilityId: string): RouteView[] {
 export function routeScore(r: RouteView, contactStatus: "active" | "left_company" | "retired" | null = "active"): number {
   if (!r.callable) return -1;
   if (contactStatus && contactStatus !== "active") return -1;
-  // Enrichment-only numbers are unverified until Nick or a call confirms them (which re-saves them as call/manual).
+  // Enrichment-only numbers are unverified until the rep or a call confirms them (which re-saves them as call/manual).
   const verified = r.provenance !== "apollo";
   const base: Record<RouteType, number> = {
     direct_line: 100,
@@ -615,15 +620,26 @@ export function carriedLinkedStatus(
   return reviewReasons(resultReasonsJson).some((r) => !LINK_REASON_CODES.has(r.code)) ? "needs_review" : "eligible";
 }
 
+/** Per saved search: the distinct canonical facilities in each bucket (a facility counts in one bucket only). */
+export interface SearchFacilitySets {
+  eligible: Set<string>;
+  /** Eligible facilities with a callable route. */
+  callable: Set<string>;
+  review: Set<string>;
+  removed: Set<string>;
+}
+
 /**
- * Counts per saved search, keyed by distinct canonical facility: a linked duplicate is never counted twice (its row is
- * shown on the canonical facility; when the canonical facility is not in the search, the linked row counts as the
- * canonical facility with its carried status), and a facility counts in one bucket only (eligible > review > removed).
+ * The facility sets behind the saved-search counts, keyed by distinct canonical facility: a linked duplicate is never
+ * counted twice (its row is shown on the canonical facility; when the canonical facility is not in the search, the
+ * linked row counts as the canonical facility with its carried status), and a facility counts in one bucket only
+ * (eligible > review > removed). Eligible = the row is eligible, the facility is inside the territory and not
+ * do-not-contact. Shared by searchCounts, the Calls start view and the campaign planner.
  */
-export function searchCounts(db: DB, searchIds: string[]): Map<string, SearchCounts> {
-  const out = new Map<string, SearchCounts>();
+export function searchFacilitySets(db: DB, searchIds: string[]): Map<string, SearchFacilitySets> {
+  const out = new Map<string, SearchFacilitySets>();
   const uniq = [...new Set(searchIds.filter(Boolean))];
-  for (const id of uniq) out.set(id, { eligible: 0, callable: 0, review: 0, removed: 0 });
+  for (const id of uniq) out.set(id, { eligible: new Set(), callable: new Set(), review: new Set(), removed: new Set() });
   if (!uniq.length) return out;
   const rows = db
     .prepare(
@@ -649,10 +665,8 @@ export function searchCounts(db: DB, searchIds: string[]): Map<string, SearchCou
     p.add(r.facility_id);
     present.set(r.saved_search_id, p);
   }
-  const per = new Map<string, { eligible: Set<string>; review: Set<string>; removed: Set<string> }>();
   for (const r of rows) {
-    const s = per.get(r.saved_search_id) ?? { eligible: new Set<string>(), review: new Set<string>(), removed: new Set<string>() };
-    per.set(r.saved_search_id, s);
+    const s = out.get(r.saved_search_id)!;
     const canonicalId = canon.get(r.facility_id) ?? null;
     const key = canonicalId ?? r.facility_id;
     let status: ResultReviewStatus = effectiveResultStatus(r.r_status, r.f_status, r.f_reasons);
@@ -666,16 +680,28 @@ export function searchCounts(db: DB, searchIds: string[]): Map<string, SearchCou
     else if (status === "needs_review") s.review.add(key);
     else if (card && card.territoryStatus === "inside" && !card.dnc) s.eligible.add(key);
   }
-  for (const [id, s] of per) {
-    const review = [...s.review].filter((k) => !s.eligible.has(k));
-    const removed = [...s.removed].filter((k) => !s.eligible.has(k) && !s.review.has(k));
-    out.set(id, {
-      eligible: s.eligible.size,
-      // Callable: an eligible facility with a callable phone route (company_line counts; DNC never does).
-      callable: [...s.eligible].filter((k) => cards.get(k)?.callable).length,
-      review: review.length,
-      removed: removed.length,
-    });
+  for (const s of out.values()) {
+    for (const k of [...s.review]) if (s.eligible.has(k)) s.review.delete(k);
+    for (const k of [...s.removed]) if (s.eligible.has(k) || s.review.has(k)) s.removed.delete(k);
+    // Callable: an eligible facility with a callable phone route (company_line counts; DNC never does).
+    for (const k of s.eligible) if (cards.get(k)?.callable) s.callable.add(k);
+  }
+  return out;
+}
+
+/** Eligible canonical facility ids per saved search (same rule as the counts). */
+export function searchEligibleSets(db: DB, searchIds: string[]): Map<string, Set<string>> {
+  return new Map([...searchFacilitySets(db, searchIds)].map(([id, s]) => [id, s.eligible]));
+}
+
+/**
+ * Counts per saved search, keyed by distinct canonical facility (searchFacilitySets): a linked duplicate is never
+ * counted twice, and a facility counts in one bucket only (eligible > review > removed).
+ */
+export function searchCounts(db: DB, searchIds: string[]): Map<string, SearchCounts> {
+  const out = new Map<string, SearchCounts>();
+  for (const [id, s] of searchFacilitySets(db, searchIds)) {
+    out.set(id, { eligible: s.eligible.size, callable: s.callable.size, review: s.review.size, removed: s.removed.size });
   }
   return out;
 }

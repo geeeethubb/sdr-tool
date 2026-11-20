@@ -91,7 +91,7 @@ function mainLine(
   return p && !p.extension ? p : null;
 }
 
-/** Retire a single route for a manual reason (Nick's correction). */
+/** Retire a single route for a manual reason (the rep's correction). */
 export function retireRoute(db: DB, routeId: string, reason: "wrong_person" | "manual", now: Date): void {
   const ts = nowIso(now);
   db.prepare(

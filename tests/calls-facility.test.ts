@@ -13,6 +13,8 @@ import { routeViews } from "@/lib/read";
 import { HttpError } from "@/lib/http";
 import { addAlias, linkOrgs, upsertOrganization } from "@/lib/repo";
 import type { BriefSummary, MatchReasonView } from "@/lib/api-types";
+import { buildCallPrep } from "@/lib/calls/prep";
+import { facilityTypeConfirmation } from "@/lib/review/content";
 import { NOW, at, call, count, seedCampaign, seedContact, seedContactRoute, seedFacility, tmpDb } from "./calls-fixtures";
 
 let db: DB;
@@ -132,6 +134,33 @@ describe("getFacilityDetail", () => {
     expect(d.matchReasons).toEqual([match]);
     expect(d.briefs).toEqual([brief]);
     expect(vi.mocked(matchReasonsForFacility)).toHaveBeenCalledWith(db, s.facilityId);
+
+    // Pilot pass BP3: the shared call prep (the same object Calls shows), the derived type confirmation, and each tag's
+    // evidence verdict.
+    expect(d.callPrep).toEqual(buildCallPrep(db, s.facilityId, { now: NOW }));
+    // The best route is the referral to Dana (the queue's route rule), so she is who to ask for.
+    expect(d.callPrep?.askFor).toEqual({ text: "Dana, Packaging lead", kind: "contact" });
+    expect(d.callPrep?.routeLine).toBe("Referral · Ask for Dana, Packaging lead");
+    expect(d.callPrep?.opener).toMatch(/^Hi, this is .+ with Formic\. I'm trying to reach whoever oversees packing at the .+\. Are you the right person\?$/);
+    const type = facilityTypeConfirmation(db, s.facilityId);
+    expect(d.facility.typeConfirmed).toBe(type.typeConfirmed);
+    expect(d.facility.typeBasis).toBe(type.typeBasis);
+    expect(d.tags.every((t) => t.acceptance === "accepted" || t.acceptance === "weak" || t.acceptance === "rejected")).toBe(true);
+  });
+
+  it("a directory-like record is not a confirmed type: identity unresolved, and its call prep verifies the site first (BP3)", () => {
+    const s = seedFacility(db, { name: "Best 30 Test Bakeries — Oakland site", city: "Oakland", zip: "94607", phone: "510-555-0130", routeType: "company_line" });
+    db.prepare(`UPDATE facilities SET review_status = 'needs_review', identity_basis = 'unresolved', suggested_name = 'Fortune Test Factory', review_reasons_json = ? WHERE id = ?`).run(
+      JSON.stringify([{ code: "directory_or_map_page", text: "Identity unresolved: a directory page lists several businesses." }]),
+      s.facilityId,
+    );
+    const d = getFacilityDetail(db, s.facilityId, NOW);
+    expect(d.facility.typeConfirmed).toBe(false);
+    expect(d.facility.typeBasis).toBe("identity_unresolved");
+    expect(d.callPrep?.siteVerified).toBe(false);
+    expect(d.callPrep?.question).toBeNull();
+    expect(d.callPrep?.verifyQuestion).toMatch(/^Is this Fortune Test Factory at .+ in Oakland\?$/);
+    expect(d.callPrep?.caveats).toContain("Identity unresolved");
   });
 
   it("404s for an unknown facility and shows the DNC reason", () => {

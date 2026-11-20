@@ -101,7 +101,7 @@ describe("chapter 6 · where a facility goes after Save & next", () => {
     expect(success).toMatch(/^“Saved · …” confirms the save/);
     const kept = (["no_answer", "voicemail", "gatekeeper", "live_conversation"] as const).map(outcomeLabel).join(", ");
     expect(success).toContain(`${kept} or a ${outcomeLabel("referral")} with no later callback: under Done (N), marked “Logged · <outcome>”`);
-    expect(success).toMatch(/A callback for later: under Upcoming callbacks \(N\)/);
+    expect(success).toMatch(/A callback for later: under Upcoming callbacks · not due yet \(N\) with its time/);
     expect(success).toMatch(/Meeting booked \(a handoff is drafted\) or Disqualified: off the queue, counted as “Closed”/);
     expect(success).toMatch(/Do not contact this account: off every queue/);
     expect(success).toMatch(/A Wrong number that retired its last number: under Needs a number \(N\)/);

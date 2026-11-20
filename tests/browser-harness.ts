@@ -50,10 +50,14 @@ import { HandoffList } from "@/components/handoff/HandoffList";
 import { HandoffEditor } from "@/components/handoff/HandoffEditor";
 import { PilotMetrics } from "@/components/calls/PilotMetrics";
 import { SettingsScreen } from "@/components/settings/SettingsScreen";
+import { SavedSearchView } from "@/components/research/SavedSearchView";
 
 // The same components the app routes render (src/app/<route>/page.tsx), chosen by path.
 function Page() {
   const p = window.location.pathname;
+  if (p.startsWith("/research/searches/")) return h(SavedSearchView, { id: decodeURIComponent(p.split("/")[3]) });
+  // A facility record stand-in: the match-list return trip only needs a page to leave to and come back from.
+  if (p.startsWith("/facilities/")) return h("main", { className: "app-main" }, h("h1", null, "Facility (test page)"));
   if (p.startsWith("/campaigns/")) return h("main", { className: "app-main" }, h(CampaignDetail, { campaignId: p.split("/")[2] }));
   if (p === "/campaigns") return h(CampaignList);
   if (p.startsWith("/handoffs/")) return h(HandoffEditor, { handoffId: decodeURIComponent(p.split("/")[2]) });

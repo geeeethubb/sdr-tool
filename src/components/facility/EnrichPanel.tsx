@@ -16,6 +16,7 @@ import type {
 } from "@/lib/api-types";
 import { api, useApi } from "@/lib/client/api";
 import { ErrorNotice, Pill } from "@/components/ui";
+import { ICON } from "@/components/ui/icons";
 import { splitList } from "@/components/settings/territoryForm";
 import f from "./facility.module.css";
 
@@ -26,7 +27,7 @@ function errMsg(e: unknown): string {
 function SetupNeeded({ missing }: { missing: string }) {
   return (
     <p className="notice notice-warn small" role="status">
-      <KeyRound size={15} aria-hidden style={{ flex: "none", marginTop: 2 }} />
+      <KeyRound size={ICON} aria-hidden style={{ flex: "none", marginTop: 2 }} />
       <span>
         Setup needed — add <span className="mono">{missing}</span>. <Link href="/settings">Settings</Link>
       </span>
@@ -110,7 +111,7 @@ export function EnrichPanel({ facilityId, onEnriched }: { facilityId: string; on
         </div>
         <div>
           <button type="submit" className="btn" disabled={searching || knownUnconfigured}>
-            {searching ? <LoaderCircle size={15} className="spin" aria-hidden /> : <UserSearch size={15} aria-hidden />}
+            {searching ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : <UserSearch size={ICON} aria-hidden />}
             Find people
           </button>
         </div>
@@ -161,8 +162,8 @@ export function EnrichPanel({ facilityId, onEnriched }: { facilityId: string; on
             })}
           </ul>
           <div className="inline" style={{ marginTop: 10 }}>
-            <button type="button" className="btn btn-dark" onClick={() => void enrich()} disabled={!selected || enriching}>
-              {enriching ? <LoaderCircle size={15} className="spin" aria-hidden /> : null}
+            <button type="button" className="btn btn-primary" onClick={() => void enrich()} disabled={!selected || enriching}>
+              {enriching ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
               Enrich
             </button>
             <span className="small faint">{selected ? "Saves this person as a contact." : "Select one person."}</span>
@@ -179,14 +180,14 @@ export function EnrichPanel({ facilityId, onEnriched }: { facilityId: string; on
           </div>
           {enriched.revealed.email ? (
             <p className="small inline" style={{ marginTop: 6, gap: 6 }}>
-              <Mail size={14} aria-hidden />
+              <Mail size={ICON} aria-hidden />
               {enriched.revealed.email}
               <span className="faint">Apollo · unverified</span>
             </p>
           ) : null}
           {enriched.revealed.phones.map((p) => (
             <p key={p} className="small inline tnum" style={{ marginTop: 4, gap: 6 }}>
-              <Phone size={14} aria-hidden />
+              <Phone size={ICON} aria-hidden />
               {p}
               <span className="faint">Apollo · unverified</span>
             </p>

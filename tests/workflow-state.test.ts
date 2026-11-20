@@ -1,9 +1,10 @@
 /**
  * The Quick start's first step follows the workspace (src/components/workflow/researchState.ts): a fresh workspace
- * keeps DESIGN.md's "Run the research" copy; once the batch has run the step names the labels the rep will see on
- * Research ("Open brief" / "View N matches", or the saved versions while live research needs setup); a running batch
- * and a batch that needs the rep (retry, pick a site, setup) get their own instruction. Pure fixtures; the real
- * saved-corpus workspace is exercised in tests/workflow-facts.test.ts.
+ * keeps DESIGN.md's "Run the research" copy; once the batch has run the step is one short instruction naming the label
+ * the rep will see on Research beside the first reference ("View N eligible", or the saved versions while live
+ * research needs setup, with why in a small note under the links); a running batch and a batch that needs the rep
+ * (retry, pick a site, setup) get their own instruction. Pure fixtures; the real saved-corpus workspace is exercised
+ * in tests/workflow-facts.test.ts.
  */
 import { describe, expect, it } from "vitest";
 import type { BatchView, BriefSummary, ProviderStatus, RunView, SavedSearchSummary } from "@/lib/api-types";
@@ -109,7 +110,7 @@ describe("researchState", () => {
     expect(quickStartSteps(FRESH_STATE)).toEqual([...WORKFLOW_STEPS]);
   });
 
-  it("ready after a live run: names Open brief and View N matches beside the first reference, with a direct link", () => {
+  it("ready after a live run: names View N eligible beside the first reference, with a direct link to its matches", () => {
     const runs = [
       run(1, { status: "succeeded", mode: "live", outputBriefId: "brief_1" }),
       run(2, { status: "succeeded", mode: "live", outputBriefId: "brief_2" }),
@@ -130,21 +131,21 @@ describe("researchState", () => {
     expect(st.example).toMatchObject({
       company: "Mary’s Gone Crackers",
       brief: { label: "Open brief", href: "/research/briefs/brief_1" },
-      matches: { label: "View 3 matches", href: "/research/searches/ss_1" },
+      matches: { label: "View 3 eligible", href: "/research/searches/ss_1" },
     });
     const step = firstStep(st);
     expect(step.title).toBe("1. Reopen the research");
-    expect(instructionMarkdown(step.instruction)).toBe(
-      "Open **Research**. Under **Reference companies**, choose **Open brief** beside Mary’s Gone Crackers to read its brief, then **View 3 matches** for its East Bay matches.",
-    );
+    expect(instructionMarkdown(step.instruction)).toBe("On **Research**, choose **View 3 eligible** beside Mary’s Gone Crackers.");
     expect(instructionText(step.instruction)).not.toContain("Run first research batch");
+    expect(step.note).toBeUndefined();
     expect(step.links).toEqual([
       { href: "/research", label: "Open Research" },
-      { href: "/research/briefs/brief_1", label: "Open Mary’s Gone Crackers brief" },
+      { href: "/research/searches/ss_1", label: "Open Mary’s Gone Crackers matches" },
     ]);
     expect(step.preview).toBe("reopen");
-    expect(step.previewData).toEqual({ brief: "Open brief", matches: "View 3 matches", briefOpens: true, matchesOpens: true, progress: null });
-    expect(step.previewLabel).toContain("Open brief");
+    expect(step.previewData).toEqual({ brief: "Open brief", matches: "View 3 eligible", briefOpens: true, matchesOpens: true, progress: null });
+    expect(step.previewLabel).toContain("the matches cell reads View 3 eligible");
+    expect(step.previewLabel).toContain("Reference company, Company brief and Matches");
     // Steps 2–6 stay DESIGN.md's.
     expect(quickStartSteps(st).slice(1)).toEqual(WORKFLOW_STEPS.slice(1));
   });
@@ -170,9 +171,8 @@ describe("researchState", () => {
     expect(st.setupNeeded).toBe(true);
     expect(st.example?.brief).toEqual({ label: "Saved brief · Nov 18, 2026", href: "/research/briefs/brief_1" });
     expect(st.example?.matches).toEqual({ label: "2 saved matches", href: "/research/searches/ss_1" });
-    expect(instructionText(firstStep(st).instruction)).toBe(
-      "Open Research. Under Reference companies, choose Saved brief · Nov 18, 2026 beside Mary’s Gone Crackers to read its brief, then 2 saved matches for its East Bay matches. Live research needs setup, so these are the saved versions until it runs.",
-    );
+    expect(instructionText(firstStep(st).instruction)).toBe("On Research, choose 2 saved matches beside Mary’s Gone Crackers.");
+    expect(firstStep(st).note).toBe("Live research needs setup, so these are the saved versions until it runs.");
   });
 
   it("saved research while live research needs setup: the illustration leads the brief cell with Setup needed and keeps the saved link beneath, as Research does", () => {
@@ -223,12 +223,11 @@ describe("researchState", () => {
       now: NOW,
     });
     expect(st.setupNeeded).toBe(true);
-    expect(st.example).toMatchObject({ brief: { label: "Open brief" }, matches: { label: "View 2 matches" }, savedResearch: false });
-    const text = instructionText(firstStep(st).instruction);
-    expect(text).not.toMatch(/saved versions/);
-    expect(text).toBe(
-      "Open Research. Under Reference companies, choose Open brief beside Mary’s Gone Crackers to read its brief, then View 2 matches for its East Bay matches. Live research needs setup before new runs; these results stay open meanwhile.",
-    );
+    expect(st.example).toMatchObject({ brief: { label: "Open brief" }, matches: { label: "View 2 eligible" }, savedResearch: false });
+    const step = firstStep(st);
+    expect(instructionText(step.instruction)).toBe("On Research, choose View 2 eligible beside Mary’s Gone Crackers.");
+    expect(step.note).not.toMatch(/saved versions/);
+    expect(step.note).toBe("Live research needs setup before new runs; these results stay open meanwhile.");
   });
 
   it("live results kept from an interrupted run (Partial brief) are not saved research either", () => {
@@ -243,7 +242,8 @@ describe("researchState", () => {
     const st = researchState({ batch: batch(runs, { launchedAt: LAUNCHED, status: "attention" }), briefs: [brief("brief_1", NAMES[0])], searches: [], providers: providers(false), now: NOW });
     expect(st.example?.brief).toEqual({ label: "Partial brief", href: "/research/briefs/brief_1" });
     expect(st.example).toMatchObject({ briefPlace: "beneath", savedResearch: false });
-    expect(instructionText(firstStep(st).instruction)).not.toMatch(/saved versions/);
+    expect(instructionText(firstStep(st).instruction)).toBe("On Research, choose Partial brief beside Mary’s Gone Crackers.");
+    expect(firstStep(st).note ?? "").not.toMatch(/saved versions/);
   });
 
   it("running: Queued / Running until a brief is ready, with the progress in the illustration", () => {
@@ -253,7 +253,7 @@ describe("researchState", () => {
     expect(st.progress).toEqual({ done: 0, total: 6 });
     const step = firstStep(st);
     expect(step.title).toBe("1. Let the research run");
-    expect(instructionMarkdown(step.instruction)).toContain("shows **Queued** or **Running** until its brief is ready, then **Open brief**");
+    expect(instructionMarkdown(step.instruction)).toBe("On **Research**, each reference company shows **Queued** or **Running** until its brief is ready, then **Open brief**.");
     expect(step.previewData).toMatchObject({ brief: "Running", briefOpens: false, progress: "Running · 0 of 6" });
   });
 
@@ -271,9 +271,7 @@ describe("researchState", () => {
     expect(st.primary).toBe("Retry Mary’s Gone Crackers brief");
     const step = firstStep(st);
     expect(step.title).toBe("1. Check the research");
-    expect(instructionMarkdown(step.instruction)).toBe(
-      "Open **Research** and choose **Retry Mary’s Gone Crackers brief** under the title. Each reference company’s row says what it is waiting for, and **Why** explains it.",
-    );
+    expect(instructionMarkdown(step.instruction)).toBe("On **Research**, choose **Retry Mary’s Gone Crackers brief**; **Why** in each row says what it waits for.");
   });
 
   it("cellLink opens only real results (never the Settings link of a Setup needed cell)", () => {

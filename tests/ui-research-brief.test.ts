@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { EvidenceView } from "@/lib/api-types";
+import type { BriefView, EvidenceView } from "@/lib/api-types";
 import type { BriefContent } from "@/lib/types";
 import {
+  briefRole,
   callPrepFact,
   callPrepOpener,
   callPrepUnknown,
@@ -9,7 +10,11 @@ import {
   citedEvidence,
   citedScope,
   groupEvidence,
+  isLocalTargetLayout,
   isSiteVerified,
+  leadsWithPrimary,
+  localMatchRow,
+  localMatchRows,
   normalizeBriefContent,
   sourceCount,
   sourceDatesText,
@@ -184,5 +189,46 @@ describe("groupEvidence", () => {
     ];
     const groups = groupEvidence(rows);
     expect(groups.map((g) => g.rows.map((r) => r.id))).toEqual([["q1", "q2"], ["s1"], ["s2"]]);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Pilot pass (UB1–UB3): brief role, local matches, source count       */
+/* ------------------------------------------------------------------ */
+
+describe("brief role and local matches", () => {
+  const d = (over: Partial<BriefView["derivedSearches"][number]>): BriefView["derivedSearches"][number] => ({ id: "ss", name: "Search (Fixture)", resultCount: 0, status: "succeeded", ...over });
+
+  it("the read model's role wins; an older payload falls back to the same rule (outside + a derived search = reference)", () => {
+    expect(briefRole({ role: "local_target", status: "ready", territoryStatus: "outside", derivedSearches: [] })).toBe("local_target");
+    expect(briefRole({ status: "ready", territoryStatus: "outside", derivedSearches: [d({})] })).toBe("reference");
+    expect(briefRole({ status: "ready", territoryStatus: "outside", derivedSearches: [] })).toBeNull();
+    expect(briefRole({ status: "ready", territoryStatus: "unverified", derivedSearches: [d({})] })).toBeNull();
+    expect(briefRole({ status: "ready", territoryStatus: "inside", derivedSearches: [d({})] })).toBe("local_target");
+    expect(briefRole({ status: "needs_site_selection", territoryStatus: "inside", derivedSearches: [] })).toBe("needs_site");
+    expect(isLocalTargetLayout({ status: "ready", territoryStatus: "inside", derivedSearches: [] })).toBe(true);
+    expect(isLocalTargetLayout({ status: "ready", territoryStatus: "unverified", derivedSearches: [] })).toBe(false);
+  });
+
+  it("variants from the counts (never loosened) and the order they lead in", () => {
+    expect(localMatchRow(d({ eligibleCount: 2, reviewCount: 1, resultCount: 5 })).variant).toBe("eligible");
+    expect(localMatchRow(d({ eligibleCount: 0, reviewCount: 3, resultCount: 8 })).variant).toBe("held");
+    expect(localMatchRow(d({ eligibleCount: 0, reviewCount: 0, resultCount: 2 })).variant).toBe("zero");
+    expect(localMatchRow(d({ resultCount: 4 })).variant).toBe("unreviewed");
+    expect(localMatchRow(d({ resultCount: 0 })).variant).toBe("zero");
+    expect(localMatchRow(d({ status: "pending" })).variant).toBe("running");
+    expect(localMatchRow(d({ status: "failed" })).variant).toBe("failed");
+    const rows = localMatchRows([d({ id: "a", status: "failed" }), d({ id: "b", eligibleCount: 0, reviewCount: 2 }), d({ id: "c", eligibleCount: 1, reviewCount: 0 })]);
+    expect(rows.map((r) => r.search.id)).toEqual(["c", "b", "a"]);
+    expect(rows.map((r) => leadsWithPrimary(r.variant))).toEqual([true, true, false]);
+  });
+
+  it("sources are counted per document (scheme, www., fragment and trailing slash aside); research notes are not sources", () => {
+    const rows = [
+      ev("a", { source: src("a", { url: "https://www.Example.test/about/" }) }),
+      ev("b", { source: src("b", { url: "http://example.test/about#team" }) }),
+      ev("q", { field: "question", source: null, quote: null }),
+    ];
+    expect(sourceCount(rows)).toBe(1);
   });
 });

@@ -6,6 +6,7 @@ import { computeQueue, endBlock, getQueue, reorderBlock, routeWording, skipInBlo
 import { routeViews } from "@/lib/read";
 import { HttpError } from "@/lib/http";
 import { addEvidence, upsertSource } from "@/lib/repo";
+import { chooseQuestion, unsupportedPresuppositions } from "@/lib/questions";
 import { NOW, at, call, seedCampaign, seedContact, seedContactRoute, seedFacility, tmpDb } from "./calls-fixtures";
 
 let db: DB;
@@ -187,44 +188,80 @@ describe("queue — buckets and exclusions", () => {
       "Production bakery in Alameda with a published facility switchboard; matches the Mary’s Gone Crackers search (wrapped product into retail cases).".replace("’", "'"),
     );
     expect(item.matchReasons).toEqual([{ searchName: "East Bay snack & bakery plants", reason: "Wrapped bread into wholesale cases, like crackers into shipping cases." }]);
-    // Built talk track: switchboard opener + stored question as the first follow-up.
-    expect(item.opener).toBe("Hi, this is Nick with Formic. Who oversees packaging at the Alameda plant?");
-    expect(item.followUpQuestions[0]).toBe("How are bagged loaves grouped into wholesale orders?");
+    // The shared call prep (decision 6), built live: the reception opener, then THE question. The stored question
+    // presupposes bagging, which this site does not confirm, so the open packing question is asked instead.
+    expect(item.opener).toBe("Hi, this is Nick with Formic. I'm trying to reach whoever oversees packing at the Alameda bakery. Are you the right person?");
+    expect(item.opener).toBe(item.callPrep?.opener);
+    // THE question (questions.chooseQuestion, owned by the content rules): never the stored bagging question.
+    expect(item.followUpQuestions[0]).toBe(item.callPrep?.question);
+    expect(item.followUpQuestions[0]).toBe(chooseQuestion({ stored: ["How are bagged loaves grouped into wholesale orders?"], confirmed: ["bread", "baking", "flow wrapping"], product: "bread" }));
+    expect(unsupportedPresuppositions(item.followUpQuestions[0], ["bread", "baking", "flow wrapping"])).toEqual([]);
+    expect(item.followUpQuestions.join(" ")).not.toMatch(/bagged/i);
+    expect(item.followUpQuestions.length).toBeLessThanOrEqual(2);
+    // Flow wrapping (a packing step) is confirmed here, so the packing question carries no "Packing method unconfirmed".
+    expect(item.callPrep?.questionCaveat).toBeNull();
+    expect(item.callPrep?.routeLine).toBe("Site switchboard · Ask for the packaging manager");
     expect(item.voicemail).toContain("Nick with Formic");
     expect(item.route?.phone?.display).toBe("(510) 868-0142");
     expect(item.route?.sourceDate).toBe("2026-10-15");
     expect(item.route?.sourceUrl).toContain("example.test");
     expect(item.contact).toEqual({ id: null, name: null, title: null, targetRole: null });
 
-    // With a brief: its talk track and target role win.
+    // With a brief: only its target role is taken. Its stored opener, question and voicemail are never reused verbatim
+    // (they name an old rep and presuppose bagging); the call prep is rebuilt live with the configured rep name.
     const talk = {
-      switchboardOpener: "Hi, this is Nick with Formic. Who oversees packaging for wholesale orders at the Alameda plant?",
+      switchboardOpener: "Hi, this is Robin with Formic. Who oversees packaging for wholesale orders at the Alameda plant?",
       operatorOpener: "Once the loaves are bagged, how do they get into wholesale cases?",
       followUps: ["Is that done by hand today?", "Who owns that step?"],
-      voicemail: "Hi, this is Nick with Formic — short voicemail.",
+      voicemail: "Hi, this is Robin with Formic — short voicemail.",
       question: "How are bagged loaves grouped into wholesale orders?",
     };
     db.prepare(
       `INSERT INTO briefs (id, facility_id, query, status, provenance, as_of, content_json, created_at, updated_at)
-       VALUES ('br1', ?, 'Firebrand', 'ready', 'saved', '2026-11-01', ?, ?, ?)`,
+       VALUES ('br1', ?, 'Invented bakery', 'ready', 'saved', '2026-11-01', ?, ?, ?)`,
     ).run(s.facilityId, JSON.stringify({ talkTrack: talk, whoKnowsTheWork: { targetRoles: ["Production / packing manager"] } }), NOW.toISOString(), NOW.toISOString());
     q = computeQueue(db, { campaignId: camp, now: NOW });
     item = q.items[0];
     expect(item.briefId).toBe("br1");
-    expect(item.opener).toBe(talk.switchboardOpener);
-    expect(item.followUpQuestions).toEqual([talk.question, talk.followUps[0]]);
-    expect(item.voicemail).toBe(talk.voicemail);
+    expect(item.opener).not.toBe(talk.switchboardOpener);
+    expect(item.opener).toBe("Hi, this is Nick with Formic. I'm trying to reach whoever oversees packing at the Alameda bakery. Are you the right person?");
+    expect(item.followUpQuestions).not.toContain(talk.question);
+    expect(item.followUpQuestions[0]).toBe(item.callPrep?.question);
+    expect(item.voicemail).not.toBe(talk.voicemail);
+    expect(item.voicemail).toContain("Nick with Formic");
     expect(item.contact).toEqual({ id: null, name: null, title: null, targetRole: "Production / packing manager" });
+    expect(item.callPrep?.askFor).toEqual({ text: "the production or packing manager", kind: "role" });
+    expect(item.callPrep?.routeLine).toBe("Site switchboard · Ask for the production or packing manager");
+
+    // The opener always carries the CURRENT configured rep name.
+    const prev = process.env.SDR_NAME;
+    process.env.SDR_NAME = "Dana";
+    try {
+      const again = computeQueue(db, { campaignId: camp, now: NOW }).items[0];
+      expect(again.opener).toBe("Hi, this is Dana with Formic. I'm trying to reach whoever oversees packing at the Alameda bakery. Are you the right person?");
+      expect(again.voicemail).toContain("Dana with Formic");
+    } finally {
+      if (prev === undefined) delete process.env.SDR_NAME;
+      else process.env.SDR_NAME = prev;
+    }
   });
 
-  it("uses the operator opener on a direct line and names the contact", () => {
+  it("names the contact on a direct line; the opener and first question are the call prep's", () => {
     const s = seedFacility(db, { name: "Direct Dial Plant", phone: "510-555-0401", phoneKind: "direct", routeType: "direct_line", tags: [["product", "crackers"], ["work_step", "case packing"]] });
     const c = seedContact(db, s.facilityId, { fullName: "Jo Park", title: "Packaging engineer", roleCategory: "packaging" });
     db.prepare(`UPDATE contact_routes SET contact_id = ? WHERE id = ?`).run(c, s.routeId);
     seedCampaign(db, "Direct", [s.facilityId]);
     const item = computeQueue(db, { campaignId: null, now: NOW }).items[0];
     expect(item.contact).toMatchObject({ id: c, name: "Jo Park" });
-    expect(item.opener).toBe("Hi, this is Nick with Formic — quick question about the Alameda plant. Once the crackers are packed, how do they get into shipping cases?");
+    expect(item.opener).toBe("Hi, this is Nick with Formic. I'm trying to reach whoever oversees packing at the Alameda plant. Are you the right person?");
+    expect(item.opener).toBe(item.callPrep?.opener);
+    expect(item.followUpQuestions[0]).toBe(item.callPrep?.question);
+    expect(item.followUpQuestions[0]).toBe(chooseQuestion({ stored: [], confirmed: ["crackers", "case packing"], product: "crackers" }));
+    expect(unsupportedPresuppositions(item.followUpQuestions[0], ["crackers", "case packing"])).toEqual([]);
+    // Case packing is confirmed at this site, so the packing question carries no caveat.
+    expect(item.callPrep?.questionCaveat).toBeNull();
+    expect(item.callPrep?.askFor).toEqual({ text: "Jo Park, Packaging engineer", kind: "contact" });
+    expect(item.callPrep?.routeLine).toBe("Direct line · Jo Park, Packaging engineer");
     expect(item.followUpQuestions).toHaveLength(2);
     expect(item.shortReason).toBe("New · snacks · direct line");
     expect(item.reason.startsWith("Snack plant in Alameda with a published direct line for Jo Park")).toBe(true);

@@ -3,12 +3,13 @@
  * Provider status: live research (Claude web search · model) Configured / Setup needed with the exact action and
  * the last setup error with its date; Apollo contact lookup and geocoding are optional. Keys are never shown.
  */
-import { AlertTriangle, CircleCheck, CircleDashed, FlaskConical, KeyRound } from "lucide-react";
+import { AlertTriangle, CircleCheck, FlaskConical, KeyRound } from "lucide-react";
 import type { ProviderStatus } from "@/lib/api-types";
 import { useApi } from "@/lib/client/api";
 import { ErrorNotice, Pill, Spinner } from "@/components/ui";
 import { providerRows, type ProviderRow } from "@/components/research/liveResearch";
 import s from "./settings.module.css";
+import { ICON } from "@/components/ui/icons";
 
 export { providerRows };
 
@@ -47,11 +48,8 @@ function StatePill({ row }: { row: ProviderRow }) {
         </Pill>
       );
     default:
-      return (
-        <Pill tone="outline" icon={CircleDashed}>
-          {row.stateLabel}
-        </Pill>
-      );
+      // "Optional" is not a consequential status: plain words, no pill.
+      return <span className={s.providerPlain}>{row.stateLabel}</span>;
   }
 }
 
@@ -59,9 +57,9 @@ function StatePill({ row }: { row: ProviderRow }) {
 export function ProvidersList({ status }: { status: ProviderStatus }) {
   return (
     <>
-      <ul className={s.providers}>
+      <ul className={`grid-list ${s.providers}`}>
         {providerRows(status).map((r) => (
-          <li key={r.key} className={s.provider} data-provider={r.key}>
+          <li key={r.key} className={`grid-row ${s.provider}`} data-provider={r.key}>
             <span className={s.providerName}>{r.name}</span>
             <span className={s.providerValue}>{r.value}</span>
             <span className={s.providerState}>
@@ -71,7 +69,7 @@ export function ProvidersList({ status }: { status: ProviderStatus }) {
               {r.action ? <p className={s.providerAction}>{withEnvVars(r.action)}</p> : null}
               {r.error ? (
                 <p className={s.providerError} role="status">
-                  <AlertTriangle size={14} aria-hidden />
+                  <AlertTriangle size={ICON} aria-hidden />
                   <span>{r.error}</span>
                 </p>
               ) : null}

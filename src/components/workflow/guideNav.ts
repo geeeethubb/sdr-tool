@@ -123,7 +123,7 @@ export interface BackNames {
 }
 
 /**
- * Words for the way back: "Back to World Pantry brief", "Back to East Bay snack & bakery plants", "Back to Calls",
+ * Words for the way back: "Back to World Pantry brief", "Back to Harbor snack plants", "Back to Calls",
  * "Back to the campaign", "Back to the facility record". Never empty.
  */
 export function backLabel(from: string, names: BackNames = {}): string {

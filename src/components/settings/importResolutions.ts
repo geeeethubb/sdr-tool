@@ -1,5 +1,5 @@
 /**
- * Pure CRM import review model (no React, unit-tested): Nick's choices per previewed row -> the commit body.
+ * Pure CRM import review model (no React, unit-tested): the rep's choices per previewed row -> the commit body.
  * Matched rows link to their match; ambiguous rows need an explicit choice; unmatched rows default to
  * "Create new" and can be skipped.
  */
@@ -16,7 +16,7 @@ export function defaultChoices(matches: ImportMatch[]): Choices {
   for (const m of matches) {
     if (m.status === "matched") out[m.importRowId] = m.candidates.length ? { action: "link", candidate: 0 } : { action: "new" };
     else if (m.status === "unmatched") out[m.importRowId] = { action: "new" };
-    else out[m.importRowId] = null; // ambiguous: Nick chooses
+    else out[m.importRowId] = null; // ambiguous: the rep chooses
   }
   return out;
 }

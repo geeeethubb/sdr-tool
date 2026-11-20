@@ -5,12 +5,17 @@
  *     page's import graph from src/app/<route>/page.tsx, the guide's own modules excluded);
  *   - every internal link maps to an app route, and every anchor to an id on that page;
  *   - the contextual help links on the brief, matches and calls point at existing chapters;
- *   - each chapter covers what docs/audit spec §4 asks of it.
+ *   - each chapter covers what docs/audit spec §4 asks of it;
+ *   - every bold label of the Quick start (steps.ts and the adapted step 1) is a registered control (UG5), and no
+ *     label the pilot pass renamed is still printed (decision 11).
  */
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { CONTROLS, GUIDE_CHAPTERS, chapterControls, chapterLinks, chapterSteps, chapterTexts, guideText, type GuideControl, type GuidePage } from "@/components/workflow/guide";
+import { CONTROLS, GUIDE_CHAPTERS, chapterControls, chapterLinks, chapterSteps, chapterTexts, guideText, quickStartControl, type GuideControl, type GuidePage } from "@/components/workflow/guide";
+import { WORKFLOW_STEPS } from "@/components/workflow/steps";
+import { firstStep, type ResearchState } from "@/components/workflow/researchState";
+import { HOW_TO_EVALUATE } from "@/lib/client/vocabulary";
 import { GUIDE_CHAPTER_IDS, GUIDE_SUBSECTIONS, isChapterId, matchRoute } from "@/components/workflow/guideNav";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -124,13 +129,13 @@ describe("operating guide chapters", () => {
     }
   });
 
-  it("chapter 1 adapts its first step: Run first research batch when fresh, Open brief / View N matches once launched", () => {
+  it("chapter 1 adapts its first step: Run first research batch when fresh, Open brief / View N eligible once launched", () => {
     const ch = GUIDE_CHAPTERS[0];
     const fresh = guideText(chapterSteps(ch, true)[0].parts);
     const launched = guideText(chapterSteps(ch, false)[0].parts);
     expect(fresh).toContain("choose Run first research batch");
     expect(launched).toContain("Run first research batch is gone");
-    expect(launched).toMatch(/Open brief[\s\S]*View N matches[\s\S]*Saved brief · date[\s\S]*N saved matches/);
+    expect(launched).toMatch(/Open brief[\s\S]*View N eligible[\s\S]*N need review[\s\S]*Saved brief · date[\s\S]*N saved matches/);
     expect(chapterSteps(ch, true)).toHaveLength(chapterSteps(ch, false).length);
   });
 
@@ -155,29 +160,29 @@ describe("each chapter covers what the spec asks of it", () => {
 
   it("1 · named lookup vs local discovery, choosing a reference, run status, resuming, empty or failed runs", () => {
     const t = text("run-research");
-    for (const s of ["Research a company", "Find similar plants", "Reference companies", "Queued", "Running", "Research history", "Saved searches", "Setup needed", "Retry", "Why", "0 matches", "outside the territory"]) {
+    for (const s of ["Research a company", "Find similar plants", "Find plants", "Reference companies", "Queued", "Running", "View N eligible", "Review N held", "Research history", "Saved searches", "Setup needed", "Retry", "Why", "0 matches", "Edit this search", "Search name", "Run edited search", "Cancel edit", "outside the territory"]) {
       expect(t, s).toContain(s);
     }
   });
 
-  it("2 · World Pantry’s Newark brief: site, territory, operator, fact, source, unknown, route, opener, next action", () => {
+  it("2 · World Pantry’s Newark brief: identity, local matches, the reference's call prep, fact, source, unknown, route, opener, next action", () => {
     const t = text("read-a-brief");
-    for (const s of ["World Pantry", "Newark", "Site", "Outside territory", "operator", "What we know", "source chip", "Confirm on the call", "Contact route", "Corporate office", "Verify first", "View East Bay matches", "Verify the site"]) {
+    for (const s of ["World Pantry", "Newark", "Site", "Reference site", "Outside territory", "operator", "Local matches", "View N eligible", "Edit this search", "Contact the reference company", "attribution", "Evidence", "Confirm on the call", "Corporate office", "Verify first", "Say this", "Once routed, ask:", "Verify the site"]) {
       expect(t, s).toContain(s);
     }
     // The separate Union City returns evidence stays distinct.
     expect(t).toMatch(/Union City[\s\S]*returns address[\s\S]*not say it is the Newark ship point/);
-    // Ask who operates the site before asking about kitting.
-    expect(t).toMatch(/Ask who operates the site before asking about kitting/);
-    // It ends with the choice between opening local matches and qualifying the reference.
+    // Ask who operates the site before asking about the work there.
+    expect(t).toMatch(/Ask who operates the site before asking about the work there/);
+    // It ends with the choice between the local search and qualifying the reference.
     const last = guideText(GUIDE_CHAPTERS[1].steps.at(-1)!.parts);
-    expect(last).toMatch(/View East Bay matches[\s\S]*Verify the site/);
+    expect(last).toMatch(/Local matches[\s\S]*View N eligible[\s\S]*Verify the site/);
     expect(guideText(GUIDE_CHAPTERS[1].success)).toMatch(/which site[\s\S]*which number[\s\S]*unverified[\s\S]*next/);
   });
 
   it("3 · peers vs workflow vs product comparisons, filters, details, sources, review holds, open vs select, hidden selections", () => {
     const t = text("evaluate-matches");
-    for (const s of ["Company peer", "Workflow comparison", "Product comparison", "Filter matches", "Callable", "Needs a number", "Process", "Details", "source", "Needs review (N)", "opens its record", "Select <facility>", "selected rows hidden by filters", "Show them", "Review selection"]) {
+    for (const s of ["Company peer", "Workflow comparison", "Product comparison", "Match types", "Match criteria", "Filter matches", "Filters (N)", "Callable", "Needs a number", "Process", "Packing method unconfirmed", "Ask for", "Evidence & details", "Opening question", "source", "Needs review (N)", "Ask first:", "Sources needing a business name (N)", "Name this business", "0 matches", "Edit this search", "opens its record", "Select <facility>", "N selected", "Clear selection", "N hidden by filters", "Show them"]) {
       expect(t, s).toContain(s);
     }
     expect(t).toMatch(/Opening is not selecting/);
@@ -185,35 +190,37 @@ describe("each chapter covers what the spec asks of it", () => {
 
   it("4 · territory basis, source age, CRM / do-not-contact, published vs rep-confirmed, correcting a contact, no Apollo", () => {
     const t = text("use-a-facility-record");
-    for (const s of ["Territory basis", "Documented in", "CRM status unknown", "Do not contact", "Published", "Rep-confirmed", "Correct", "Save contact", "Setup needed — add APOLLO_API_KEY", "Find people"]) {
+    for (const s of ["Territory basis", "In territory", "Packing method unconfirmed", "Formic customer", "Do not contact", "Call prep", "Say this", "Once routed, ask:", "Published", "Rep-confirmed", "Route details", "Verify facility identity", "Verify first", "Then ask the identity question above.", "Correct", "Save contact", "Setup needed — add APOLLO_API_KEY", "Find people"]) {
       expect(t, s).toContain(s);
     }
+    // The call-prep dates line starts with the route's basis (BE-PLUMBING 2.5 r1).
+    expect(t).toMatch(/where the number came from before its dates \(Published · Page date unknown · Retrieved …\)/);
   });
 
   it("5 · select eligible facilities, existing or new campaign, duplicates and held entries, reopen the queue", () => {
     const t = text("build-a-campaign");
-    for (const s of ["Select <facility>", "Add to campaign", "New campaign", "Create", "already in campaign", "held for review", "same site", "Open call queue", "Campaigns"]) {
+    for (const s of ["Select <facility>", "N selected", "Add to campaign", "Add N facilities to a campaign", "New campaign name", "Create campaign with N facilities", "Add N to <campaign>", "Already in <campaign> · Open in queue", "already in campaign", "held for review", "same site", "Open call queue", "Campaigns", "Add more from <search>"]) {
       expect(t, s).toContain(s);
     }
   });
 
   it("6 · route and opener, dial or copy, a dial is not an attempt, how to record and save the outcome", () => {
     const t = text("call-and-log");
-    for (const s of ["Opener", "Call", "Copy number", "not an attempt", "Log outcome", "No answer", "Meeting booked", "Notes", "Save & next", "Retry"]) {
+    for (const s of ["Review N eligible in <search>", "Find other plants", "never adds or dials", "Opener", "Once routed, ask:", "Call", "Copy number", "not an attempt", "Log outcome", "No answer", "Meeting booked", "Notes", "Save & next", "Retry"]) {
       expect(t, s).toContain(s);
     }
   });
 
   it("7 · who referred whom, time zone, due callbacks, retained notes, meeting handoff, CSV export", () => {
     const t = text("referrals-callbacks-meetings");
-    for (const s of ["Ask for (name)", "Referred by (name)", "Referrer role", "Time zone", "Callbacks due", "Callback due", "notes", "Meeting booked", "Territory rep", "Handoffs", "Download CSV", "Export CSV"]) {
+    for (const s of ["Ask for (name)", "Referred by (name)", "Referrer role", "Time zone", "Callbacks due", "Callback due", "Upcoming callbacks · not due yet", "Resume N callbacks due", "notes", "Meeting booked", "Territory rep", "Handoffs", "Next commitment", "Unassigned", "Agreed next step", "Research to verify", "Download CSV", "Export CSV"]) {
       expect(t, s).toContain(s);
     }
   });
 
   it("8 · date range, denominator and empty state; admin: provider status, territory editing, CRM import preview", () => {
     const t = text("metrics-and-setup");
-    for (const s of ["Date range", "All time", "Last 7 days", "denominator", "No completed attempts in this range.", "Dials opened", "Providers", "Edit territory details", "Save territory", "CRM import", "Preview"]) {
+    for (const s of ["Date range", "All time", "Last 7 days", "denominator", "No completed attempts in this range.", "Dials opened", "How these are counted", "Providers", "Edit territory details", "Save territory", "CRM import", "Preview"]) {
       expect(t, s).toContain(s);
     }
   });
@@ -239,46 +246,57 @@ describe("instructions say what the product actually does", () => {
     expect(chapterControls(ch("run-research"))).toContain(CONTROLS.research.soFar);
   });
 
-  it("2 · View East Bay matches leads only while the local search has matches; otherwise Verify the site", () => {
+  it("2 · on a reference brief the Local matches action leads (eligible, held or Edit this search); Add to campaign stays secondary", () => {
     const last = steps("read-a-brief").at(-1)!;
-    expect(last).not.toMatch(/the primary button for a reference outside the territory/);
-    expect(last).toMatch(/View East Bay matches opens the reference’s local matches; it is the orange primary button only while that search has matches or is still running/);
-    expect(last).toMatch(/Verify the site opens the site record to qualify World Pantry itself, and leads when the local search found nothing/);
-    // The product rule the step describes (BriefView): primary only when the paired search has results or is still filling.
+    expect(last).toMatch(/The first action in Local matches · <territory> is the orange primary button: View N eligible · <territory> when the local search has eligible plants, else Review N held or Edit this search\./);
+    expect(last).toMatch(/Verify the site opens the site record to qualify World Pantry itself/);
+    expect(last).toMatch(/Add to campaign stays secondary on a reference and is disabled, with the reason beside it, while the site is held for review/);
+    // The product rule the step describes (BriefView, briefContent): the first derived search leads on a reference
+    // brief for every finished variant; verify leads only when nothing else does; the reference's add is secondary.
     const brief = src("src/components/research/BriefView.tsx");
-    expect(brief).toMatch(/const matchesPrimary = outside && !!primarySearch && hasResults\(primarySearch\);/);
-    expect(brief).toMatch(/className=\{matchesPrimary \? "btn" : "btn btn-primary"\} data-action="verify-site"/);
+    expect(brief).toContain("const matchesPrimary = !local && (matchRows.length ? leadsWithPrimary(matchRows[0].variant) : true);");
+    expect(brief).toContain("const verifyPrimary = !siteVerified && !matchesPrimary && !addPrimary;");
+    expect(brief).toMatch(/<AddToCampaign\s+facilityIds=\{\[facilityId\]\}\s+onAdded=\{onAdded\}\s+variant="secondary"/);
+    expect(src("src/components/research/briefContent.ts")).toContain('return v === "eligible" || v === "unreviewed" || v === "held" || v === "zero";');
   });
 
   it("2 · the route step is generic (route type and its help line), with World Pantry's saved values marked as the saved brief", () => {
-    const route = steps("read-a-brief").find((s) => s.startsWith("Read Contact route"))!;
-    expect(route).toMatch(/^Read Contact route: the number, its route type and the line under the type, which says whom the number reaches\./);
+    const route = steps("read-a-brief").find((s) => s.startsWith("Read the number line"))!;
+    expect(route).toMatch(/^Read the number line: the number, its route type and, right under it, whom to ask for\./);
     expect(route).toMatch(/World Pantry’s saved brief shows a Corporate office number/);
     expect(route).toMatch(/A live brief can show another number or type; use the one on your screen\./);
     expect(guideText(ch("read-a-brief").whenToUse)).toMatch(/A brief from a live run can cite other sources or show another number/);
-    expect(guideText(ch("read-a-brief").success)).toMatch(/which number is usable \(the route under Contact route, read by its type: in the saved brief the corporate office line/);
+    expect(guideText(ch("read-a-brief").success)).toMatch(/which number is usable \(the number under Contact the reference company, read by its type: in the saved brief the corporate office line/);
+    // The call-prep block puts the routing instruction right under the number (CallPrepBlock).
+    expect(src("src/components/facility/CallPrepBlock.tsx")).toMatch(/data-prep="number"[\s\S]*data-prep="route-line"/);
   });
 
-  it("2 and 3 · a source chip shows dates and opens the original page; the excerpt is under Evidence", () => {
+  it("2 and 3 · a claim's attribution opens its saved excerpt; each source is one row with its publisher, date and excerpts", () => {
     const all = [...steps("read-a-brief"), ...steps("evaluate-matches")].join("\n");
-    expect(all).not.toMatch(/source chip for the excerpt|source chip with the excerpt/);
-    expect(steps("read-a-brief").join("\n")).toMatch(/Its source chip shows the source’s dates and opens the original page in a new tab; the saved excerpt is under Evidence\./);
-    expect(steps("evaluate-matches").join("\n")).toMatch(/the chip opens the original page in a new tab\. The saved excerpt itself is under Evidence \(N sources\)\./);
-    // The product: the chip is a link to the source in a new tab; the excerpt is only its hover title.
+    expect(all).not.toMatch(/source chip/);
+    expect(steps("read-a-brief").join("\n")).toMatch(/Its attribution, publisher · year, opens the saved excerpt under Evidence\./);
+    expect(steps("read-a-brief").join("\n")).toMatch(/In Evidence, each source is one row with its publisher, document date and number of excerpts\./);
+    expect(steps("evaluate-matches").join("\n")).toMatch(/each document is listed once with its publisher, date and number of excerpts; open it for the excerpts and the original page/);
+    // The product: the attribution is an in-page link to the excerpt; each source is one row (sourceIndex).
     const ev = src("src/components/research/Evidence.tsx");
-    expect(ev).toMatch(/target="_blank"/);
-    expect(ev).toMatch(/\(source, opens in new tab\)/);
+    expect(ev).toContain("aria-label={claimAttributionName(attr.text, attr.title)}");
+    expect(ev).toContain('data-field="source-row"');
   });
 
-  it("2 · Jump to route and opener is described (and registered) as a narrow-screen link, as it ships", () => {
-    expect(CONTROLS.brief.jump.when).toBe("narrow screens (side panel and phone)");
-    expect(steps("read-a-brief")[0]).toMatch(/On narrow screens \(side panel and phone\), Jump to route and opener skips to the route and opener\./);
+  it("2 · Contact the reference company (reference brief) and Jump to number and opener (local brief, narrow screens) are described as they ship", () => {
+    // A local-target brief (none ships in the saved records) is described in words; the facility page registers the link.
+    expect(steps("read-a-brief")[1]).toMatch(/on narrow screens, Jump to number and opener skips to it/);
+    expect(CONTROLS.facility.jump.when).toBe("narrow screens (side panel and phone)");
+    expect(steps("read-a-brief")[0]).toMatch(/Contact the reference company jumps to its call prep\./);
+    const brief = src("src/components/research/BriefView.tsx");
+    expect(brief).toMatch(/\{local \? \(\s*<a href=\{prep \? "#prep-number" : "#prep-route"\} className=\{b\.jump\}>\s*\{JUMP_TO_NUMBER\}/);
+    expect(brief).toContain('<a href="#reference-contact">{CONTACT_REFERENCE}</a>');
     expect(src("src/components/research/brief.module.css")).toMatch(/@media \(min-width: 1100px\) \{\s*\.jump \{\s*display: none;/);
   });
 
   it("3 and 4 · rep-rejected rows land under Rejected by a rep, apart from validation failures", () => {
     expect(steps("evaluate-matches").join("\n")).toMatch(/Removed by validation \(N\) keeps rows whose only evidence failed validation; Rejected by a rep \(N\) keeps rows a rep rejected \(on the row or on the site record\)/);
-    expect(steps("use-a-facility-record").join("\n")).toMatch(/a rejected facility moves to Rejected by a rep \(N\) on its match lists/);
+    expect(steps("use-a-facility-record").join("\n")).toMatch(/A rejected facility moves to Rejected by a rep \(N\) on its match lists/);
     expect(src("src/lib/review/content.ts")).toContain('{ code: "rep_rejected", text: "Removed by a rep" }');
     // The matches page splits a rep's own rejection (review code rep_rejected) from a validation failure.
     expect(src("src/components/research/searchFilters.ts")).toContain('x.code === "rep_rejected"');
@@ -290,6 +308,21 @@ describe("instructions say what the product actually does", () => {
     expect(t).toMatch(/When something was added it reads Added N to <campaign>/);
     expect(t).toMatch(/“All N already in <campaign>” or “Already in <campaign>”/);
     expect(t).toMatch(/when every site was held, “None added to <campaign>”/);
+  });
+
+  it("5 · the dialog shows what will be added before anything is saved; the commit names the count", () => {
+    const t = steps("build-a-campaign").join("\n");
+    expect(t).toMatch(/The dialog \(Add N facilities to a campaign\) says what will be added before anything is saved/);
+    expect(t).toMatch(/keep or edit New campaign name \(it starts as the search’s name\) and choose Create campaign with N facilities/);
+    // The product: the name is prefilled from the stored search name; the commit label counts what will be added.
+    expect(src("src/components/research/SavedSearchView.tsx")).toContain("suggestedName={data.name}");
+    expect(src("src/components/campaigns/AddToCampaign.tsx")).toContain("{createCampaignLabel(willAdd)}");
+  });
+
+  it("6 · empty Calls offers one next step from research and never adds or dials", () => {
+    const t = steps("call-and-log").join("\n");
+    expect(t).toMatch(/With nothing to call yet, Calls offers one next step from your research, such as Review N eligible in <search> \(Find other plants starts a new search\); opening it never adds or dials anyone\./);
+    expect(src("src/components/calls/CallsStart.tsx")).toMatch(/opening one never adds a facility or dials anyone/);
   });
 
   it("6 · names the visible wording of the campaign menu and the queue list", () => {
@@ -386,7 +419,104 @@ describe("internal links", () => {
 
   it("the help links' visible labels are the ones the guide names", () => {
     expect(fs.readFileSync(path.join(ROOT, "src/components/research/BriefView.tsx"), "utf8")).toContain("How to read this brief");
-    expect(fs.readFileSync(path.join(ROOT, "src/components/research/SavedSearchView.tsx"), "utf8")).toContain("How to evaluate matches");
+    expect(fs.readFileSync(path.join(ROOT, "src/components/research/SavedSearchView.tsx"), "utf8")).toContain("{HOW_TO_EVALUATE}");
+    expect(HOW_TO_EVALUATE).toBe("How to evaluate matches");
     expect(fs.readFileSync(path.join(ROOT, "src/components/calls/FacilityBriefPanel.tsx"), "utf8")).toContain("How to log a call");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Quick start labels (UG5) and renamed labels (decision 11)           */
+/* ------------------------------------------------------------------ */
+
+describe("the Quick start names registered controls", () => {
+  const registered = new Set(allControls());
+  const bold = (parts: readonly (string | { b: string })[]) => parts.flatMap((p) => (typeof p === "string" ? [] : [p.b]));
+  const st = (over: Partial<ResearchState>): ResearchState => ({ phase: "ready", progress: { done: 6, total: 6 }, example: null, primary: null, setupNeeded: false, ...over });
+  const example = (brief: string | null, matches: string | null) => ({
+    company: "Example Crackers Co.",
+    brief: brief ? { label: brief, href: "/research/briefs/b1" } : null,
+    matches: matches ? { label: matches, href: "/research/searches/s1" } : null,
+    briefState: "Ready",
+    matchesState: "Ready",
+  });
+
+  it("every bold run in steps.ts is a guide control", () => {
+    for (const s of WORKFLOW_STEPS) {
+      for (const b of bold(s.instruction)) {
+        const c = quickStartControl(b);
+        expect(c, `step ${s.n}: ${b}`).not.toBeNull();
+        expect(registered.has(c!), `step ${s.n}: ${b}`).toBe(true);
+      }
+    }
+  });
+
+  it("every bold run of the adapted step 1 is a guide control, whatever the Research tab shows", () => {
+    const states: ResearchState[] = [
+      st({ example: example("Open brief", "View 3 eligible") }),
+      st({ example: example("Open brief", "Review 2 held") }),
+      st({ example: example("Open brief", "0 matches") }),
+      st({ example: example("Open brief", null) }),
+      st({ example: example("Saved brief · Nov 18, 2026", "2 saved matches"), setupNeeded: true }),
+      st({ example: example("Partial brief", "3 matches so far"), setupNeeded: true }),
+      st({ example: example("Pick a site", null) }),
+      st({ phase: "running", example: example(null, null) }),
+      st({ phase: "attention", primary: "Retry Example Crackers Co. brief", example: example(null, null) }),
+      st({ phase: "attention", primary: null, example: example(null, null) }),
+    ];
+    for (const state of states) {
+      for (const b of bold(firstStep(state).instruction)) {
+        const c = quickStartControl(b);
+        expect(c, `${state.phase}: ${b}`).not.toBeNull();
+        expect(registered.has(c!), `${state.phase}: ${b}`).toBe(true);
+      }
+    }
+  });
+
+  it("each step is one short instruction (one sentence, under 140 characters)", () => {
+    for (const s of WORKFLOW_STEPS) {
+      const t = s.instruction.map((p) => (typeof p === "string" ? p : p.b)).join("");
+      expect(t.length, s.title).toBeLessThan(140);
+      expect(t.replace(/\.$/, "").includes(". "), s.title).toBe(false);
+    }
+  });
+});
+
+describe("no renamed label survives in the guide", () => {
+  const all = [
+    ...GUIDE_CHAPTERS.map((c) => guideText(chapterTexts(c))),
+    ...allControls().map((c) => c.label),
+    ...WORKFLOW_STEPS.map((s) => s.instruction.map((p) => (typeof p === "string" ? p : p.b)).join("")),
+  ].join("\n");
+
+  it("prints none of the labels the pilot pass retired", () => {
+    for (const old of [
+      "View East Bay matches",
+      "East Bay matches",
+      "View N matches",
+      "Review N matches",
+      "Review selection",
+      "Add to campaign adds",
+      "Jump to route and opener",
+      "What the match types mean",
+      "Route and next step",
+      "Ask for:",
+      "Evidence (N sources)",
+      "CRM status unknown",
+      "source chip",
+      "Upcoming callbacks (N)",
+    ]) {
+      expect(all, old).not.toContain(old);
+    }
+    // The row disclosure is "Evidence & details"; a bare "Details" control no longer exists.
+    expect(allControls().map((c) => c.label)).not.toContain("Details");
+  });
+
+  it("names no territory or rep outside a labeled example", () => {
+    for (const ch of GUIDE_CHAPTERS) {
+      const body = guideText([...ch.whenToUse, ...ch.steps.flatMap((s) => s.parts), ...ch.success]);
+      expect(body, ch.id).not.toMatch(/East Bay|\bNick\b/);
+    }
+    for (const s of WORKFLOW_STEPS) expect(`${s.previewLabel} ${s.instruction.map((p) => (typeof p === "string" ? p : p.b)).join("")}`).not.toMatch(/East Bay|\bNick\b/);
   });
 });

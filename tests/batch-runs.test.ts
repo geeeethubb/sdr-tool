@@ -80,6 +80,7 @@ import {
 } from "../src/lib/batch/runs";
 import { awaitBatchIdle, launchBatch, resumeBatch } from "../src/lib/batch/runner";
 import { batchView, workspaceView } from "../src/lib/batch/views";
+import { getActiveTerritory } from "../src/lib/research/territory";
 import { setSetting, upsertSource } from "../src/lib/repo";
 import { ProviderError } from "../src/lib/research/types";
 import { SAVED_CORPUS } from "../src/lib/saved/load";
@@ -947,6 +948,10 @@ describe("workspaceView", () => {
     expect(heldWithPhones).toBe(1);
     expect(w.counts.callableFacilities).toBe(withPhones - heldWithPhones);
     expect(w.counts).toMatchObject({ campaigns: 0, openFollowUps: 0, dueFollowUps: 0, callAttempts: 0 });
+    // Pilot pass BP10: the active territory, from data, so screens bind their copy to it.
+    const active = getActiveTerritory(db);
+    expect(w.territory).toEqual({ id: active.id, name: active.name, zoneCount: active.zones.length });
+    expect(w.territory?.zoneCount).toBeGreaterThan(0);
 
     await launchAndWait(db);
     expect(workspaceView(db).freshWorkspace).toBe(false);

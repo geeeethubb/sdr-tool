@@ -616,4 +616,14 @@ CREATE TABLE IF NOT EXISTS review_decisions (
 );
 `,
   },
+  {
+    // Pilot pass (docs/pilot/IMPLEMENTATION_PLAN.md decision 3): idempotent create-with-members. Additive only:
+    // one nullable column and a partial unique index; no existing row changes.
+    id: 4,
+    name: "campaign_create_key",
+    sql: `
+ALTER TABLE campaigns ADD COLUMN create_key TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_campaigns_create_key ON campaigns(create_key) WHERE create_key IS NOT NULL;
+`,
+  },
 ];

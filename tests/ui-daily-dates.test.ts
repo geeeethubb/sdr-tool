@@ -25,9 +25,10 @@ import { metricsPath } from "@/components/calls/metricsFormat";
 import { daysOverdue, defaultCallbackZone, fmtCallbackWhen, savedToast } from "@/components/calls/outcome";
 import { chipCounts, dateWithAge, notInQueueState, queueEmptyState, routeDatesLine } from "@/components/calls/queue";
 import { lastActivityLabel } from "@/components/campaigns/messages";
+import { callsStartModel, queueIsEntirelyEmpty } from "@/components/calls/start";
 import type { ActivityView, FollowUpView, QueueView } from "@/lib/api-types";
 import { call, seedCampaign, seedFacility, tmpDb } from "./calls-fixtures";
-import { card, campaignView, followUp, member, queueItem, queueView } from "./ui-daily-workflow-fixtures";
+import { callsStartView, card, campaignView, followUp, member, queueItem, queueView, startSource } from "./ui-daily-workflow-fixtures";
 import { tsxRenderer } from "./workflow-render-tsx";
 
 const text = (html: string) =>
@@ -194,7 +195,27 @@ describe("callback times carry their date beyond six days (same rule as the serv
 
     const camp = campaignView([{ ...member(card({ id: "fac_m" })), openFollowUp: later }]);
     const members = text(tsxRenderer("src/components/campaigns/CampaignMembers.tsx")("CampaignMembers", { campaign: camp, onChange: () => {}, now: fri }));
-    expect(members).toContain("Callback Mon, Nov 30 · 10:00 AM PT");
+    expect(members).toContain("Upcoming callback Mon, Nov 30 · 10:00 AM PT");
+  });
+
+  it("an upcoming callback says it is not due yet and carries the person, the referrer, the time and its zone (K32, K33)", () => {
+    const later = followUp({ dueAt: "2026-11-30T18:00:00.000Z", dueLocal: "2026-11-30T10:00", referrer: "Maria", createdAt: "2026-11-18T19:00:00.000Z", priorNotes: "Ask about the second line" });
+    const ex = tsxRenderer("src/components/calls/QueuePanel.tsx")("Excluded", { excluded: queueView({}, { futureCallbacks: [later] }).excluded, now: fri });
+    expect(text(ex)).toContain("Upcoming callbacks · not due yet (1)");
+    const row = ex.slice(ex.indexOf('data-field="upcoming-callback"'));
+    const rowText = text(row.slice(0, row.indexOf("</li>")));
+    for (const part of ["Mon, Nov 30 · 10:00 AM PT", "Dana — Fulfillment lead", "Referred by Maria on Nov 18", "Ask about the second line"]) expect(rowText).toContain(part);
+
+    // Campaign members: the same words; a due one reads "Callback due".
+    const membersOf = (fu: ReturnType<typeof followUp>) =>
+      tsxRenderer("src/components/campaigns/CampaignMembers.tsx")("CampaignMembers", { campaign: campaignView([{ ...member(card({ id: "fac_m" })), openFollowUp: fu }]), onChange: () => {}, now: fri });
+    const upcoming = membersOf(later);
+    expect(upcoming).toContain('data-field="upcoming-callback"');
+    expect(text(upcoming)).toContain("Upcoming callback Mon, Nov 30 · 10:00 AM PT · Dana — Fulfillment lead · Referred by Maria on Nov 18");
+    const dueNow = membersOf(followUp({ dueAt: "2026-11-20T18:00:00.000Z", isDue: true }));
+    expect(dueNow).toContain('data-field="callback-due"');
+    expect(text(dueNow)).toContain("Callback due 10:00 AM PT · Dana — Fulfillment lead");
+    expect(text(dueNow)).not.toContain("Upcoming callback");
   });
 });
 
@@ -316,6 +337,8 @@ describe("Calls empty states: one title, one detail, one matching action (real c
     const camp = seedCampaign(db, "Need numbers", ids);
     const q = computeQueue(db, { campaignId: camp, now: new Date("2026-11-20T18:00:00Z") });
     expect(q.emptyAction).toMatch(/open Research/); // the server's sentence, no longer shown
+    // Facilities held out of the queue keep the two columns (not the Calls start).
+    expect(queueIsEntirelyEmpty(q)).toBe(false);
     const e = queueEmptyState({ queue: q, chip: "all", campaignId: camp, memberCount: 3 });
     expect(e).toEqual({
       title: "Nothing to call in this campaign",
@@ -353,6 +376,10 @@ describe("Calls empty states: one title, one detail, one matching action (real c
       detail: null,
       action: { label: "Find facilities in Research", href: "/research" },
     });
+    // Pilot pass (UC1): that queue is entirely empty, so Calls shows one Calls start instead, from the start view.
+    expect(queueIsEntirelyEmpty(q)).toBe(true);
+    const start = callsStartModel({ queue: q, scopeId: null, campaigns: [], start: callsStartView() });
+    expect(start).toMatchObject({ state: "no_research", primary: { label: "Find plants", href: "/research#find-similar" } });
   });
 
   it("a due callback with no working number is counted, explained and opened by default", () => {
@@ -430,21 +457,38 @@ describe("Calls empty states: one title, one detail, one matching action (real c
 
 describe("an empty campaign's Members view offers one action", () => {
   const detail = () => tsxRenderer("src/components/campaigns/CampaignDetail.tsx");
-  const membersOf = (c: ReturnType<typeof campaignView>) => tsxRenderer("src/components/campaigns/CampaignMembers.tsx")("CampaignMembers", { campaign: c, onChange: () => {} });
+  const membersOf = (c: ReturnType<typeof campaignView>, start: unknown = null) =>
+    tsxRenderer("src/components/campaigns/CampaignMembers.tsx")("CampaignMembers", { campaign: c, onChange: () => {}, start });
 
-  it("no header link while empty; the empty state carries Add from Research", () => {
+  it("no header link while empty; the empty state carries the one way back to research (UC2, UC7)", () => {
     const empty = campaignView([]);
     expect(detail()("MembersToolbar", { campaign: empty })).toBe("");
     expect(detail()("MembersToolbar", { campaign: null })).toBe("");
     const html = membersOf(empty);
-    expect(text(html)).toContain("No facilities in this campaign");
-    expect(html.match(/href="\/research"/g)).toHaveLength(1);
-    expect(html).toMatch(/<a [^>]*href="\/research"[^>]*>Add from Research<\/a>/);
+    expect(html).toMatch(/<section class="empty-page" data-empty-state="" data-state="empty_campaign"><h2[^>]*>No facilities in this campaign<\/h2>/);
+    expect(html.match(/href="\/research[^"]*"/g)).toHaveLength(1);
+    expect(html).toMatch(/<a [^>]*href="\/research#find-similar"[^>]*>Add from Research<\/a>/);
+    // With saved research in scope it names the top list instead.
+    const withStart = membersOf(empty, callsStartView({ sources: [startSource()] }));
+    expect(withStart).toMatch(/<a [^>]*href="\/research\/searches\/srch_bakery"[^>]*>Add more from Harbor snack &amp; bakery plants<\/a>/);
   });
 
-  it("positive control: with members the header link returns", () => {
+  it("with members the header link returns, naming the search most members came from (K29)", () => {
     const c = campaignView([member(card())]);
-    expect(detail()("MembersToolbar", { campaign: c })).toMatch(/<a [^>]*href="\/research"[^>]*>Add from Research<\/a>/);
-    expect(membersOf(c)).not.toContain('href="/research"');
+    expect(detail()("MembersToolbar", { campaign: c })).toMatch(/<a [^>]*href="\/research#find-similar"[^>]*>Add from Research<\/a>/);
+    expect(membersOf(c)).not.toContain('href="/research');
+    const from = (id: string, name: string) => ({ id, name });
+    const sourced = campaignView([
+      { ...member(card({ id: "f1" }), 1), addedFromSearch: from("s_a", "Bakeries A") },
+      { ...member(card({ id: "f2" }), 2), addedFromSearch: from("s_b", "Snacks B") },
+      { ...member(card({ id: "f3" }), 3), addedFromSearch: from("s_b", "Snacks B") },
+    ]);
+    expect(detail()("MembersToolbar", { campaign: sourced })).toMatch(/<a [^>]*href="\/research\/searches\/s_b"[^>]*>Add more from Snacks B<\/a>/);
+  });
+
+  it("campaign not found uses the page composition with the way back", () => {
+    const html = detail()("CampaignNotFound", {});
+    expect(html).toMatch(/<section class="empty-page" data-empty-state="" data-state="not_found"><h2[^>]*>Campaign not found<\/h2>/);
+    expect(html).toMatch(/<a [^>]*href="\/campaigns"[^>]*>All campaigns<\/a>/);
   });
 });

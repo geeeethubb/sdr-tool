@@ -4,7 +4,7 @@
  * Pacific call is recorded and shown on the day it happened, and the claim text and the route date agree.
  * TEST DATA ONLY: invented businesses on example.test, temp databases (never ./data).
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DB } from "@/lib/db";
 import { saveCall } from "@/lib/calls/save";
 import { upsertFacilityContact } from "@/lib/calls/facility";
@@ -67,6 +67,17 @@ describe("workspace-zone dates", () => {
   });
 
   it("the repair rewrites a call-confirmed date stored as the UTC day, once (repeatable); a published date is never touched", () => {
+    // The repair reads the confirmation instant from the rows' own timestamps (written from the wall clock), so pin the
+    // clock to the evening call: otherwise the case passes only while the real clock is between 4 PM and midnight Pacific.
+    vi.useFakeTimers({ now: EVENING, toFake: ["Date"] });
+    try {
+      repairCase();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  function repairCase() {
     const s = seedFacility(db, { name: "Repair Test Plant", phone: "510-555-0840" });
     saveCall(
       db,
@@ -86,5 +97,5 @@ describe("workspace-zone dates", () => {
     expect((db.prepare(`SELECT source_date FROM phone_numbers WHERE e164 = '+15105550841'`).get() as { source_date: string }).source_date).toBe("2026-11-19");
     expect(routeViews(db, s.facilityId).find((r) => r.id === s.routeId)!.sourceDate).toBe(published);
     expect(repairConfirmationDates(db, { facilityIds: null })).toBe(0);
-  });
+  }
 });

@@ -19,7 +19,7 @@ export type LiveResearchKind = "ready" | "fixture" | "missing_key" | "off" | "se
 
 export interface LiveResearchState {
   kind: LiveResearchKind;
-  /** Live research cannot run until Nick changes configuration (missing key, setup error, turned off). */
+  /** Live research cannot run until the rep changes configuration (missing key, setup error, turned off). */
   setupNeeded: boolean;
   /** "Claude web search · claude-opus-5-5", "Fixture corpus …". */
   label: string;

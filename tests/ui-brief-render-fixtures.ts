@@ -7,6 +7,7 @@
  */
 import type {
   BriefView,
+  CallPrepView,
   ContactView,
   EvidenceView,
   FacilityDetail,
@@ -344,6 +345,115 @@ export function facilityDetail(over: Partial<FacilityDetail> = {}, fac: Partial<
     followUps: [],
     crm: { status: "unknown", owner: null, rows: [] },
     formicReferences: [],
+    ...over,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Call prep (pilot pass, docs/pilot/IMPLEMENTATION_PLAN.md UB3/UB4/UB7) */
+/* ------------------------------------------------------------------ */
+
+/** The configured rep name in these fixtures (from configuration in the app, never a literal in components). */
+export const REP = "Sam Rep (Fixture)";
+export const FIT_TEXT = "Baking and mixing documented here in 2022.";
+export const GUARDED_QUESTION = "How do finished loaves get packed for wholesale orders today?";
+export const ROUTING = "Company line · Ask for the Alameda Point bakery, then the production or packing manager";
+export const OPENER = `Hi, this is ${REP} with Formic. I'm trying to reach whoever oversees packing at the Alameda Point bakery. Are you the right person?`;
+/** A stored question that presupposes an unconfirmed step (bagging): never shown once call prep comes from the server. */
+export const PRESUPPOSING_QUESTION = "How are bagged loaves packed into cases at the Alameda Point bakery?";
+
+/** The bakery's call prep as buildCallPrep returns it: company line, site clock, historical fit with a packing caveat. */
+export function callPrepView(over: Partial<CallPrepView> = {}): CallPrepView {
+  return {
+    siteVerified: true,
+    whyThisSite: { text: FIT_TEXT, year: 2022, scope: "historical", evidenceIds: ["e_eq1"], caveat: "Packing method unconfirmed" },
+    route: {
+      routeId: "rt_footer",
+      routeType: "company_line",
+      phoneDisplay: "(510) 555-0142",
+      telUri: "tel:+15105550142",
+      dates: "Page date unknown · Retrieved Nov 18, 2026",
+      datedAt: null,
+      timeZone: "America/Los_Angeles",
+      timeScope: "site",
+    },
+    askFor: { text: "the production or packing manager", kind: "role" },
+    routeLine: "Company line · Ask for the production or packing manager",
+    routingInstruction: ROUTING,
+    opener: OPENER,
+    question: GUARDED_QUESTION,
+    questionCaveat: "Packing method unconfirmed",
+    verifyQuestion: null,
+    followUps: ["Is any of that step done by hand today?"],
+    voicemail: `Hi, this is ${REP} with Formic. I'm trying to reach whoever oversees packing at the Alameda Point bakery.`,
+    caveats: ["Company line", "Historical evidence (2022)"],
+    restriction: null,
+    ...over,
+  };
+}
+
+/** An unresolved site's call prep: verify first, no packing question. */
+export function verifyCallPrep(over: Partial<CallPrepView> = {}): CallPrepView {
+  const q = "Does your team operate a bakery at 221 7th St, and what work happens there?";
+  return callPrepView({
+    siteVerified: false,
+    whyThisSite: null,
+    opener: `Hi, this is ${REP} with Formic. ${q}`,
+    question: null,
+    questionCaveat: null,
+    verifyQuestion: q,
+    caveats: ["Identity unresolved"],
+    restriction: { kind: "needs_review", text: "Held for review: verify the identity before calling." },
+    ...over,
+  });
+}
+
+/**
+ * A brief for a site inside the territory (local target) with call prep from the server. No such brief exists in the
+ * workspace: this fixture is the evidence for the in-territory layout (UB4, B6). Its stored talk track still holds a
+ * question that presupposes bagging, which must not appear anywhere (B27).
+ */
+export function localTargetBrief(over: Partial<BriefView> = {}): BriefView {
+  const d = facilityDetail();
+  const base = referenceBrief();
+  const content: BriefContent = {
+    ...base.content,
+    headline: "Alameda, CA bakery operated by Harbor Bakery (Fixture)",
+    site: {
+      facilityId: "fac_x",
+      whatHappensHere: { text: "Production bakery — bread", status: "published", evidenceIds: ["e_eq1"] },
+      facilityType: "production_plant",
+      address: "707 W. Tower Avenue, Suite A, Alameda, CA 94501",
+      territoryLabel: "Inside the territory (Alameda Point)",
+    },
+    whoKnowsTheWork: { targetRoles: ["Production / packing manager"], contacts: [], bestRoute: { routeId: "rt_footer", summary: "Company line (510) 555-0142", routeType: "company_line", sourceDate: "2026-11-18" }, emailFallback: null },
+    talkTrack: {
+      switchboardOpener: `Hi, this is ${REP} with Formic. ${PRESUPPOSING_QUESTION}`,
+      operatorOpener: `Hi, this is ${REP} with Formic — quick question. ${PRESUPPOSING_QUESTION}`,
+      followUps: ["Is the bagging done by hand?"],
+      voicemail: "",
+      question: PRESUPPOSING_QUESTION,
+    },
+    keyUnknown: "Packing method unconfirmed: no source says how finished loaves get packed at this site.",
+    nextStep: "Call the company line and ask for the production or packing manager.",
+    strongestEvidence: null,
+  };
+  return {
+    ...base,
+    id: "brf_local",
+    query: "Harbor Bakery",
+    orgName: "Harbor Bakery (Fixture)",
+    facilityId: "fac_x",
+    facilityName: d.facility.name,
+    city: "Alameda",
+    state: "CA",
+    territoryStatus: "inside",
+    role: "local_target",
+    headline: content.headline,
+    content,
+    evidence: [...d.evidence, ev("e_q", { field: "question", claim: "Research question", quote: null, value: PRESUPPOSING_QUESTION, source: null })],
+    derivedSearches: [],
+    callPrep: callPrepView(),
     ...over,
   };
 }

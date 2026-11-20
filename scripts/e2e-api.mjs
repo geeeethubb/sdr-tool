@@ -3,7 +3,7 @@
 //   npm run build && node scripts/e2e-api.mjs [A] [B] [C]      (no argument = all scenarios)
 //
 // Scenario A (FIXTURE): SEARCH_PROVIDER=fixture — labeled offline test corpus exercising the live code paths.
-// Scenario B (NO KEY):  no ANTHROPIC_API_KEY — saved research + pending live work (also with Brave/OpenAI keys set).
+// Scenario B (NO KEY):  no ANTHROPIC_API_KEY — saved research + pending live work (also with Brave / other vendors' keys set).
 // Scenario C (CLAUDE MOCK): ANTHROPIC_API_KEY=test-key + ANTHROPIC_BASE_URL pointing at a local mock of the Anthropic
 //   Messages API (scripts/lib/mock-anthropic.mjs), so the app's real @anthropic-ai/sdk client streams hosted web
 //   search / web fetch results, citations, pause_turn and errors. Sub-scenarios (fresh databases): no_search, empty,
@@ -275,12 +275,161 @@ async function scenarioFixture() {
       m1.data?.completedAttempts === 3 && m1.data?.reachedPerson?.count === 3 && m1.data?.openedNextStep?.count === 2 && m1.data?.openedNextStep?.denominator === 3,
       m1.data,
     );
+    if (mt.data?.handoffId) {
+      // Pilot pass (K41/K42): a blank territory rep stays blank (the UI says "Unassigned"); the agreed next step and
+      // research to verify are separate fields, and the CSV appends their two columns at the end.
+      const h2 = (await api("GET", `/api/handoffs/${mt.data.handoffId}`)).data;
+      const csvAll = await (await fetch(`${srv.url}/api/handoffs/csv`)).text();
+      c.ok(
+        "handoff: owner blank when no territory rep, nextStep and researchToVerify present, CSV ends with Agreed next step, Unverified from research",
+        h2?.fields?.territoryRep === "" && typeof h2?.fields?.nextStep === "string" && typeof h2?.fields?.researchToVerify === "string" && /Agreed next step,Unverified from research\s*$/.test(csvAll.split(/\r?\n/)[0] ?? ""),
+        { territoryRep: h2?.fields?.territoryRep, nextStep: h2?.fields?.nextStep, head: (csvAll.split(/\r?\n/)[0] ?? "").slice(-100) },
+      );
+    }
+    // Pilot routes on the same temp workspace (read models, preview, atomic create, edit lineage).
+    await pilotRoutes(c, api, dbPath, searches[4], [searches[4], searches[5], searches[6]]);
+    await pilotEditSearch(c, api, searches[4]);
   } catch (e) {
     c.ok("scenario completed without exceptions", false, String(e?.stack ?? e));
   } finally {
     await srv.stop();
   }
   results.push({ scenario: c.title, results: c.results });
+}
+
+/* ------------------------------------------------------------------ */
+/* Pilot routes (docs/pilot/IMPLEMENTATION_PLAN.md B9, QA6)            */
+/* ------------------------------------------------------------------ */
+
+/** Row counts of the tables a read must never touch (a READONLY connection on the scenario's temp database). */
+async function tableCounts(dbPath) {
+  const { default: Database } = await import("better-sqlite3");
+  const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+  try {
+    const out = {};
+    for (const t of ["campaigns", "campaign_members", "call_activities", "dial_events", "call_blocks", "saved_searches", "search_results", "runs", "audit_log", "follow_ups"]) {
+      out[t] = db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
+    }
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
+const isEligibleRow = (r) =>
+  (r?.reviewStatus ?? "eligible") === "eligible" && (r?.facility?.reviewStatus ?? "eligible") === "eligible" && !r?.facility?.dnc && !["outside", "unverified"].includes(r?.facility?.territoryStatus);
+
+/**
+ * Calls start and the add preview are read-only; create-with-members is atomic and idempotent per requestKey; an
+ * all-held selection is refused with 409 and no campaign row; Edit this search validates its lineage. Runs on the
+ * scenario's temp database before any campaign exists.
+ */
+async function pilotRoutes(c, api, dbPath, snack, allSearches = [snack]) {
+  const before = await tableCounts(dbPath);
+  const start = await api("GET", "/api/calls/start");
+  const s = start.data ?? {};
+  const union = new Set((s.sources ?? []).flatMap((x) => x.facilityIds ?? []));
+  const sum = (s.sources ?? []).reduce((n, x) => n + (x.eligibleCount ?? 0), 0);
+  c.ok(
+    "GET /api/calls/start: 200 with state, territory, dueByCampaign, campaigns and ranked sources",
+    start.status === 200 &&
+      ["callbacks_due", "eligible_research", "no_eligible", "no_research"].includes(s.state) &&
+      Array.isArray(s.sources) &&
+      Array.isArray(s.dueByCampaign) &&
+      typeof s.campaigns?.active === "number" &&
+      s.sources.every((x) => typeof x.searchId === "string" && typeof x.name === "string" && Array.isArray(x.facilityIds) && x.eligibleCount === x.facilityIds.length),
+    { status: start.status, state: s.state, sources: (s.sources ?? []).map((x) => [x.name, x.eligibleCount, x.overlapCount]) },
+  );
+  c.ok("Calls start: distinctEligible is the union of the sources' facility ids (never the sum)", s.distinctEligible === union.size && s.distinctEligible <= sum, { distinctEligible: s.distinctEligible, union: union.size, sum });
+  c.ok("Calls start with eligible research and no campaign: state eligible_research", s.state === "eligible_research", s.state);
+
+  const eligible = (snack?.results ?? []).filter(isEligibleRow);
+  const first = eligible[0]?.facility.id ?? null;
+  const pv = await api("GET", `/api/campaigns/add-preview?ids=${encodeURIComponent(first ?? "")}&from=${encodeURIComponent(snack?.id ?? "")}`);
+  c.ok(
+    "GET /api/campaigns/add-preview: the stored search name is suggested and one facility will be added",
+    pv.status === 200 && pv.data?.suggestedName === String(snack?.name ?? "").slice(0, 80) && pv.data?.fromSearch?.id === snack?.id && pv.data?.newCampaign?.willAdd === 1,
+    { status: pv.status, suggestedName: pv.data?.suggestedName, willAdd: pv.data?.newCampaign?.willAdd },
+  );
+  const noIds = await api("GET", "/api/campaigns/add-preview?ids=");
+  const emptyId = await api("GET", `/api/campaigns/add-preview?ids=${encodeURIComponent(`${first},,x`)}`);
+  const tooMany = await api("GET", `/api/campaigns/add-preview?ids=${Array.from({ length: 201 }, (_, i) => `fac_${i}`).join(",")}`);
+  c.ok("add-preview validation: no ids, an empty id and > 200 ids are 400", noIds.status === 400 && emptyId.status === 400 && tooMany.status === 400, [noIds.status, emptyId.status, tooMany.status]);
+  const unknown = await api("GET", "/api/campaigns/add-preview?ids=fac_unknown_e2e");
+  c.ok("add-preview: an unknown id is reported in plan.unknown, never a 404", unknown.status === 200 && (unknown.data?.newCampaign?.unknown ?? []).includes("fac_unknown_e2e"), { status: unknown.status, unknown: unknown.data?.newCampaign?.unknown });
+  c.ok("Calls start and the add preview wrote nothing", JSON.stringify(await tableCounts(dbPath)) === JSON.stringify(before), { before, after: await tableCounts(dbPath) });
+
+  const key = `e2e_${crypto.randomUUID().replace(/-/g, "")}`;
+  const body = { name: "Pilot create-with-members (fixture)", facilityIds: [first], fromSearchId: snack?.id, requestKey: key };
+  const cr1 = await api("POST", "/api/campaigns", body);
+  const cr2 = await api("POST", "/api/campaigns", body);
+  const afterCreate = await tableCounts(dbPath);
+  c.ok("POST /api/campaigns with members: 201 created, the facility added", cr1.status === 201 && cr1.data?.created === true && cr1.data?.added === 1 && cr1.data?.campaign?.members?.length === 1, { status: cr1.status, created: cr1.data?.created, added: cr1.data?.added });
+  c.ok(
+    "the same requestKey replayed: 200 created:false, the same campaign and counts, nothing new",
+    cr2.status === 200 && cr2.data?.created === false && cr2.data?.campaign?.id === cr1.data?.campaign?.id && cr2.data?.added === cr1.data?.added && afterCreate.campaigns === before.campaigns + 1 && afterCreate.campaign_members === before.campaign_members + 1,
+    { status: cr2.status, created: cr2.data?.created, same: cr2.data?.campaign?.id === cr1.data?.campaign?.id, counts: afterCreate },
+  );
+  const held = [...new Set(allSearches.flatMap((sv) => sv?.results ?? []).filter((r) => (r.reviewStatus ?? "eligible") === "needs_review" || r.facility?.reviewStatus === "needs_review").map((r) => r.facility.id))];
+  // An already-member-only selection is "nothing to add" too: the first facility again, into a campaign that has it.
+  const nothing = await api("POST", "/api/campaigns", { name: "Pilot nothing to add (fixture)", facilityIds: held.length ? held : [first], requestKey: `e2e_${crypto.randomUUID().replace(/-/g, "")}` });
+  if (held.length) {
+    c.ok(
+      "an all-held selection is 409 nothing_to_add with the plan, and no campaign row",
+      nothing.status === 409 && /nothing_to_add/.test(JSON.stringify(nothing.data)) && (await tableCounts(dbPath)).campaigns === afterCreate.campaigns,
+      { status: nothing.status, data: JSON.stringify(nothing.data).slice(0, 300) },
+    );
+  } else {
+    // The fixture corpus has no held row; the 409 path is covered by tests/campaigns-plan.test.ts. A NEW campaign with
+    // one eligible facility is created here, which the counts below allow for.
+    c.ok("all-held 409: no held row in the fixture corpus (covered by tests/campaigns-plan.test.ts); the request still answered", nothing.status === 201 || nothing.status === 409, { status: nothing.status });
+    if (nothing.status === 201) afterCreate.campaigns += 1;
+  }
+  const unknownPost = await api("POST", "/api/campaigns", { name: "Unknown ids (fixture)", facilityIds: ["fac_unknown_e2e"], requestKey: `e2e_${crypto.randomUUID().replace(/-/g, "")}` });
+  c.ok("create with an unknown facility id is refused (4xx) and writes no campaign", unknownPost.status >= 400 && unknownPost.status < 500 && (await tableCounts(dbPath)).campaigns === afterCreate.campaigns, { status: unknownPost.status });
+  const badKey = await api("POST", "/api/campaigns", { name: "Bad key (fixture)", facilityIds: [first], requestKey: "x" });
+  const longName = await api("POST", "/api/campaigns", { name: "n".repeat(81), facilityIds: [first], requestKey: `e2e_${crypto.randomUUID().replace(/-/g, "")}` });
+  c.ok("create validation: a malformed requestKey and an 81-character name are 400", badKey.status === 400 && longName.status === 400, [badKey.status, longName.status]);
+  const camps = (await api("GET", "/api/campaigns")).data ?? [];
+  c.ok("GET /api/campaigns carries dueCallbackCount", camps.length > 0 && camps.every((x) => typeof x.dueCallbackCount === "number"), camps.map((x) => [x.name, x.dueCallbackCount]));
+
+  const sv = (await api("GET", `/api/searches/${snack?.id}`)).data;
+  c.ok("GET /api/searches/<id> carries editDraft (query, name, reference, territory)", !!sv?.editDraft && typeof sv.editDraft.query === "string" && sv.editDraft.name === sv.name, sv?.editDraft);
+  const badEdit = await api("POST", "/api/discover", { query: sv?.editDraft?.query ?? "snack plants", kind: sv?.editDraft?.kind ?? "plain", editedFromSearchId: "ss_does_not_exist" });
+  c.ok("POST /api/discover with an unknown editedFromSearchId is 400 and starts nothing", badEdit.status === 400 && (await tableCounts(dbPath)).runs === afterCreate.runs, { status: badEdit.status });
+  const fac = first ? (await api("GET", `/api/facilities/${first}?searchId=${encodeURIComponent(snack?.id ?? "")}`)).data : null;
+  c.ok("GET /api/facilities/<id>?searchId= carries callPrep (opener from configuration, routing line)", !!fac?.callPrep && /^Hi, this is .+ with Formic\./.test(fac.callPrep.opener ?? "") && typeof fac.callPrep.routingInstruction === "string", fac?.callPrep && { opener: fac.callPrep.opener, routing: fac.callPrep.routingInstruction, question: fac.callPrep.question });
+  const wsv = (await api("GET", "/api/workspace")).data;
+  c.ok("GET /api/workspace carries the active territory", typeof wsv?.territory?.name === "string" && wsv.territory.name.length > 0, wsv?.territory);
+  return { campaignId: cr1.data?.campaign?.id ?? null };
+}
+
+/** Edit this search: a NEW run and saved search with lineage; the original search and its rows stay untouched. */
+async function pilotEditSearch(c, api, snack) {
+  const searchesBefore = (await api("GET", "/api/searches")).data ?? [];
+  const orig = (await api("GET", `/api/searches/${snack.id}`)).data;
+  const d = orig?.editDraft;
+  if (!d) {
+    c.ok("Edit this search: editDraft present", false, orig?.id);
+    return;
+  }
+  const started = await api("POST", "/api/discover", { query: d.query, kind: d.kind, referenceBriefId: d.referenceBriefId, name: `${d.name} (edited)`, editedFromSearchId: snack.id });
+  c.ok("POST /api/discover with editedFromSearchId: 202, a new run", started.status === 202 && !!started.data?.runId, { status: started.status, data: started.data });
+  const run = await waitFor(
+    async () => {
+      const r = (await api("GET", `/api/runs/${started.data?.runId}`)).data;
+      return r && terminal.has(r.status) ? r : null;
+    },
+    { what: "edited search run", timeoutMs: 120000 },
+  ).catch(() => null);
+  const after = (await api("GET", "/api/searches")).data ?? [];
+  const edited = after.find((x) => x.editedFromSearchId === snack.id);
+  const origAfter = (await api("GET", `/api/searches/${snack.id}`)).data;
+  c.ok(
+    "the edited run is a NEW saved search with lineage; the original search and its results are unchanged",
+    !!run && after.length === searchesBefore.length + 1 && !!edited && edited.id !== snack.id && edited.editedFromName === orig.name && JSON.stringify((origAfter?.results ?? []).map((r) => r.id)) === JSON.stringify((orig.results ?? []).map((r) => r.id)),
+    { run: run?.status, searches: [searchesBefore.length, after.length], edited: edited && { id: edited.id, name: edited.name, from: edited.editedFromName } },
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -291,14 +440,17 @@ async function scenarioNoKey() {
   console.log(`\n=== ${c.title} ===`);
   const dir = tempDir("e2e-nokey");
   const dbPath = path.join(dir, "sdr.sqlite");
-  const env = {}; // startServer: ANTHROPIC_API_KEY "", no ANTHROPIC_BASE_URL, no Brave/OpenAI keys
+  const env = {}; // startServer: ANTHROPIC_API_KEY "", no ANTHROPIC_BASE_URL, no Brave or other vendors' keys
   const srv = await startServer({ dbPath, env, label: "nokey" });
   const api = makeClient(srv.url);
   try {
     const ws = await api("GET", "/api/workspace");
     const ps = ws.data?.providers?.search;
     c.ok("missing provider is exposed as ANTHROPIC_API_KEY", ps?.configured === false && ps?.provider === "none" && /ANTHROPIC_API_KEY/.test(ps?.missing ?? ""), ws.data?.providers);
-    c.ok("provider status never mentions Brave or OpenAI", !/brave|openai/i.test(JSON.stringify(ws.data?.providers ?? {})), ws.data?.providers);
+    // Only the Anthropic and Apollo keys are ever named; no other search or model vendor.
+    const providerText = JSON.stringify(ws.data?.providers ?? {});
+    const keyNames = providerText.match(/[A-Z][A-Z0-9]*_API_KEY/g) ?? [];
+    c.ok("provider status names only the Anthropic and Apollo keys (no Brave or other vendor)", !/brave/i.test(providerText) && keyNames.every((k) => k === "ANTHROPIC_API_KEY" || k === "APOLLO_API_KEY"), ws.data?.providers);
     await api("POST", "/api/batch/launch");
     const batch = await waitForBatch(api);
     const bySlot = Object.fromEntries(batch.runs.map((r) => [r.slot, r]));
@@ -353,12 +505,13 @@ async function scenarioNoKey() {
 /* Scenario B2: other providers' keys never stand in for Anthropic     */
 /* ------------------------------------------------------------------ */
 async function scenarioOtherKeysOnly(mock) {
-  const c = new Checks("B2 · BRAVE_API_KEY + OPENAI_API_KEY set, no ANTHROPIC_API_KEY (still Setup needed)");
+  const c = new Checks("B2 · BRAVE_API_KEY + another vendor's model key set, no ANTHROPIC_API_KEY (still Setup needed)");
   console.log(`\n=== ${c.title} ===`);
   mock.reset();
   const dbPath = path.join(tempDir("e2e-otherkeys"), "sdr.sqlite");
-  // Base URLs point at the mock so any call the app made with these keys would be recorded.
-  const env = { BRAVE_API_KEY: "test-key", OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: mock.url, ANTHROPIC_BASE_URL: mock.url };
+  // Base URLs point at the mock so any call the app made with these keys would be recorded. The vendor variable is an
+  // invented name; named vendors' keys are covered by tests/research-providers.test.ts and tests/claude-research.test.ts.
+  const env = { BRAVE_API_KEY: "test-key", MODEL_VENDOR_API_KEY: "test-key", MODEL_VENDOR_BASE_URL: mock.url, ANTHROPIC_BASE_URL: mock.url };
   const srv = await startServer({ dbPath, env, label: "otherkeys" });
   const leaks = [];
   const api = guardedClient(srv.url, leaks);

@@ -1,5 +1,7 @@
 /** Pure copy helpers for campaign actions (tested in tests/ui-campaigns.test.ts). */
-import type { AddMembersResponse, CampaignSummary, FacilityCard } from "@/lib/api-types";
+import type { AddMembersResponse, AddPlan, AddPlanNote, CampaignSummary, FacilityCard } from "@/lib/api-types";
+import { CAMPAIGN_NAME_MAX } from "@/lib/types";
+import { ADD_PLAN_NOTE_LABEL, plural } from "@/lib/client/vocabulary";
 import { dateWithAge } from "@/components/calls/queue";
 
 /** The Members view's way back to Research (the operating guide names this label). */
@@ -12,7 +14,7 @@ export function lastActivityLabel(iso: string, now: Date = new Date()): string {
 }
 
 /**
- * "Added 3 to East Bay snacks · 1 already in campaign" / "Already in East Bay snacks" / "All 4 already in …".
+ * "Added 3 to Harbor snacks · 1 already in campaign" / "Already in Harbor snacks" / "All 4 already in …".
  * "None added to …" when nothing was added or already present (everything selected was held for review).
  */
 export function addedMessage(r: Pick<AddMembersResponse, "added" | "alreadyPresent"> & { campaign: { name: string } }): string {
@@ -25,7 +27,7 @@ export function addedMessage(r: Pick<AddMembersResponse, "added" | "alreadyPrese
 
 /**
  * The full one-line result after Add to campaign: the actual added / already-present / held counts, e.g.
- * "Added 3 to East Bay snacks · 1 already in campaign · 1 held for review". The held clause appears only when the
+ * "Added 3 to Harbor snacks · 1 already in campaign · 1 held for review". The held clause appears only when the
  * server held facilities back, so the existing confirmation strings are unchanged otherwise.
  */
 export function addResultLine(r: Pick<AddMembersResponse, "added" | "alreadyPresent" | "held"> & { campaign: { name: string } }): string {
@@ -64,10 +66,10 @@ export function sortCampaigns(list: CampaignSummary[]): CampaignSummary[] {
     .sort((a, b) => (b.lastActivityAt ?? b.updatedAt).localeCompare(a.lastActivityAt ?? a.updatedAt) || a.name.localeCompare(b.name));
 }
 
-/** Campaign names are trimmed and collapsed; empty names are rejected. */
-export function cleanCampaignName(raw: string): string | null {
-  const v = raw.replace(/\s+/g, " ").trim();
-  return v ? v.slice(0, 120) : null;
+/** Campaign names are trimmed and collapsed, and cut to CAMPAIGN_NAME_MAX (the server's limit); empty names are rejected. */
+export function cleanCampaignName(raw: string | null | undefined): string | null {
+  const v = (raw ?? "").replace(/\s+/g, " ").trim().slice(0, CAMPAIGN_NAME_MAX).trim();
+  return v ? v : null;
 }
 
 /**
@@ -80,4 +82,56 @@ export function memberReadiness(f: Pick<FacilityCard, "dnc" | "callable" | "best
   if (f.reviewStatus === "needs_review") return "held";
   if (f.reviewStatus === "linked") return "linked";
   return f.callable && f.bestPhone ? "callable" : "needs_number";
+}
+
+/* ------------------------------------------------------------------ */
+/* Campaign picker (UC3): the server's plan in words                    */
+/* ------------------------------------------------------------------ */
+
+/** Order the noted groups read in: what cannot be called first, then where the site is. */
+const NOTE_ORDER: AddPlanNote[] = ["held_in_search", "do_not_contact", "customer", "needs_number", "reference_site", "outside_territory", "territory_unverified"];
+
+/**
+ * One line per noted group of the facilities that will be added (decision 3: reported, never a new block), e.g.
+ * "Reference site — outside the territory" for one facility, "2 facilities: Needs a number — not callable yet" for
+ * several. A reference site is not also reported as outside the territory.
+ */
+export function planNoteLines(plan: Pick<AddPlan, "noted">, total: number): string[] {
+  const noted = plan.noted ?? {};
+  const out: string[] = [];
+  for (const k of NOTE_ORDER) {
+    const n = noted[k] ?? 0;
+    if (n <= 0) continue;
+    if (k === "outside_territory" && (noted.reference_site ?? 0) >= n) continue;
+    out.push(total <= 1 ? ADD_PLAN_NOTE_LABEL[k] : `${plural(n, "facility", "facilities")}: ${ADD_PLAN_NOTE_LABEL[k]}`);
+  }
+  return out;
+}
+
+/**
+ * The canonical facility Open call queue lands on: the first requested facility that was added or already there
+ * (plan order), else the first requested one not held (through any same-site mapping), else the first already-present
+ * one; null when none.
+ */
+export function queueFocusId(r: {
+  queueFacilityId?: string | null;
+  plan?: Pick<AddPlan, "facilities"> | null;
+  alreadyPresentFacilityIds?: readonly string[] | null;
+  mapped?: readonly { fromFacilityId: string; toFacilityId: string }[] | null;
+  requested?: readonly string[] | null;
+  held?: readonly { facilityId: string }[] | null;
+}): string | null {
+  if (r.queueFacilityId) return r.queueFacilityId;
+  const fromPlan = r.plan?.facilities.find((f) => f.outcome === "add" || f.outcome === "already_member");
+  if (fromPlan) return fromPlan.canonicalId;
+  const held = new Set((r.held ?? []).map((h) => h.facilityId));
+  const first = (r.requested ?? []).find((id) => !held.has(id));
+  if (first) return r.mapped?.find((m) => m.fromFacilityId === first)?.toFacilityId ?? first;
+  return r.alreadyPresentFacilityIds?.[0] ?? null;
+}
+
+/** "/campaigns/<id>?f=<facility>" — that facility's entry in the campaign's call queue; the queue itself without one. */
+export function queueHref(campaignId: string, facilityId: string | null | undefined): string {
+  const base = `/campaigns/${encodeURIComponent(campaignId)}`;
+  return facilityId ? `${base}?f=${encodeURIComponent(facilityId)}` : base;
 }

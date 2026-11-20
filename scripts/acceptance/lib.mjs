@@ -153,3 +153,82 @@ export function writeResults(name, checks, extra = {}) {
   if (failed.length) console.log("Failed:\n- " + failed.map((f) => f.name).join("\n- "));
   return failed.length === 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* Pilot pass: temp copies of the workspace snapshot                   */
+/* ------------------------------------------------------------------ */
+
+/** The rules-v2 snapshot of the rep's workspace the pilot captures run on (gitignored; never written). */
+export const PILOT_DB = path.join(ROOT, "test-results", "pilot-baseline", "workspace-copy.sqlite");
+
+/**
+ * Copy `src` (default PILOT_DB) into a new folder under os.tmpdir() with the SQLite backup API from a READONLY
+ * connection, so the source is never opened for writing. Returns { dir, dbPath, cleanup }.
+ */
+export async function copyWorkspaceDb(label, src = PILOT_DB) {
+  if (!fs.existsSync(src)) throw new Error(`workspace snapshot not found: ${path.relative(ROOT, src)} (see docs/pilot/analysis/baseline.md)`);
+  const dir = tempDir(label);
+  const dbPath = path.join(dir, "sdr.sqlite");
+  assertTempDb(dbPath);
+  const { default: Database } = await import("better-sqlite3");
+  const db = new Database(src, { readonly: true, fileMustExist: true });
+  try {
+    await db.backup(dbPath);
+  } finally {
+    db.close();
+  }
+  return {
+    dir,
+    dbPath,
+    cleanup() {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* Windows may hold the file briefly */
+      }
+    },
+  };
+}
+
+/** Row counts from a READONLY connection on a temp database (`tables` default: the call and campaign tables). */
+export async function rowCounts(dbPath, tables = ["campaigns", "campaign_members", "dial_events", "call_activities", "follow_ups", "saved_searches", "search_results"]) {
+  assertTempDb(dbPath);
+  const { default: Database } = await import("better-sqlite3");
+  const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+  try {
+    return Object.fromEntries(tables.map((t) => [t, db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n]));
+  } finally {
+    db.close();
+  }
+}
+
+/** Visible-focus probe for the element that has focus (keyboard acceptance). */
+export async function focusState(page) {
+  return page.evaluate(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) return { tag: "BODY" };
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    return {
+      tag: el.tagName,
+      text: (el.innerText || el.value || "").replace(/\s+/g, " ").trim().slice(0, 80),
+      label: el.getAttribute("aria-label"),
+      action: el.getAttribute("data-action"),
+      field: el.getAttribute("data-field"),
+      haspopup: el.getAttribute("aria-haspopup"),
+      expanded: el.getAttribute("aria-expanded"),
+      checked: el.type === "checkbox" ? el.checked : undefined,
+      visible: el.matches(":focus-visible") && ((cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== "none") && r.width > 0 && r.height > 0,
+    };
+  });
+}
+
+/** Press Tab until `want(focusState)` holds (at most `max` presses); returns the state or null. */
+export async function tabUntil(page, want, max = 150) {
+  for (let i = 0; i < max; i++) {
+    await page.keyboard.press("Tab");
+    const f = await focusState(page);
+    if (want(f)) return f;
+  }
+  return null;
+}

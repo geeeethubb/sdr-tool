@@ -1,14 +1,14 @@
 /**
- * Research tab rendered to static HTML: the lightly orange "Reference companies" section comes first, each reference
- * row offers "Open brief" and "View N matches" with eligible vs needs-review counts in words, the territory in the
- * explanation comes from the saved searches, the research tools follow, and the research history (saved searches,
- * briefs, saved public records) sits last as compact disclosures that keep every link. No numeric scores.
- * TEST DATA only.
+ * Research tab rendered to static HTML: the lightly orange "Reference companies" section comes first, with one intro
+ * sentence bound to the active territory and one shared provenance line; each reference row offers "Open brief" and the
+ * shared match action ("View N eligible" with "M need review" beneath, "Review N held", "0 matches" + Edit this search);
+ * the research tools follow, and the research history (saved searches, briefs, saved public records) sits last as
+ * compact disclosures that keep every link, each row name · count · date. No numeric scores. TEST DATA only.
  */
 import { describe, expect, it } from "vitest";
 import type { BatchView, BriefSummary, RunView, SavedSearchSummary } from "@/lib/api-types";
 import { buildRows, type RowContext } from "@/components/research/batchRows";
-import { searchCountText } from "@/components/research/ResearchLists";
+import { historyDateText, searchCountText } from "@/components/research/ResearchLists";
 import { tsxRenderer } from "./workflow-render-tsx";
 import { NOW } from "./ui-research-matches-fixtures";
 
@@ -145,40 +145,70 @@ describe("Research tab order", () => {
     expect(html.indexOf('href="/research/searches/ss_4"')).toBeLessThan(html.indexOf('id="history-h"'));
   });
 
-  it("explains once how an out-of-territory reference seeds local searches, naming the configured territory", () => {
-    const t = text(home("ReferenceSection", { rows, territoryName: "East Bay waterfront" }));
-    expect(t).toContain("seeds a search for similar plants in the East Bay waterfront territory. A reference can sit outside the territory");
+  // Pilot pass (R1, G2): one sentence bound to the active territory's name, which stands alone as a value.
+  it("one intro sentence names the active territory (never a literal); neutral when unknown", () => {
+    const t = text(home("ReferenceSection", { rows, territoryName: "Harbor District" }));
+    expect(t).toContain("Use a reference company to find similar plants in the territory (Harbor District).");
     const unnamed = text(home("ReferenceSection", { rows, territoryName: null }));
-    expect(unnamed).toContain("similar plants in the configured territory");
+    expect(unnamed).toContain("Use a reference company to find similar plants in the territory.");
+    expect(unnamed).not.toMatch(/\byour\b/i);
+  });
+
+  it("the shortcuts beside the title: Find plants and Research a company, secondary links to the tools", () => {
+    const html = home("ResearchShortcuts");
+    expect(html).toMatch(/<nav aria-label="Start new research"[^>]*data-field="research-shortcuts"/);
+    expect(html).toMatch(/<a href="#find-similar" class="btn [^"]*">Find plants<\/a>/);
+    expect(html).toMatch(/<a href="#research-company" class="btn [^"]*">Research a company<\/a>/);
+    expect(html).not.toContain("btn-primary");
   });
 });
 
 describe("reference rows", () => {
-  const html = home("ReferenceSection", { rows, territoryName: "East Bay waterfront" });
+  const html = home("ReferenceSection", { rows, territoryName: "Harbor District" });
   const t = text(html);
   /** Text of the table row whose row header is `name` (link names repeat the company in sr-only text). */
   const rowText = (name: string) => text(html.split("<tr").find((tr) => tr.includes(`<th scope="row"`) && tr.includes(`>${name}<`)) ?? "");
+  /** The opening <a …> tag whose href is exactly `href`. */
+  const anchor = (href: string) => {
+    const at = html.indexOf(`href="${href}"`);
+    expect(at, href).toBeGreaterThan(-1);
+    return html.slice(html.lastIndexOf("<a", at), html.indexOf(">", at) + 1);
+  };
 
-  it("one row per reference with its city, Open brief and View N matches (N = eligible facilities)", () => {
-    expect(rowText(NAMES[0])).toMatch(/Mary’s Gone Crackers \(Fixture\) Reno, NV .*Open brief .*View 2 matches .*2 eligible · 2 need review/);
+  it("one row per reference with its city, Open brief and View N eligible with 'M need review' beneath (R2)", () => {
+    expect(rowText(NAMES[0])).toMatch(/Mary’s Gone Crackers \(Fixture\) Reno, NV .*Open brief .*View 2 eligible .*2 need review/);
+    expect(rowText(NAMES[0])).not.toContain("2 eligible · 2 need review");
     expect(html).toMatch(/<a[^>]*href="\/research\/briefs\/brf_1"[^>]*>.*?Open brief<span class="sr-only"> — Mary’s Gone Crackers \(Fixture\) company brief<\/span>/s);
-    expect(html).toMatch(/<a[^>]*href="\/research\/searches\/ss_4"[^>]*>.*?View 2 matches<span class="sr-only">/s);
+    expect(anchor("/research/searches/ss_4")).toContain('data-field="match-action"');
+    expect(html).toMatch(/href="\/research\/searches\/ss_4"[^>]*>.*?View 2 eligible<span class="sr-only"> — Mary’s Gone Crackers \(Fixture\) matches/s);
+    expect(anchor("/research/searches/ss_4#needs-review")).toContain('data-field="match-secondary"');
+    expect(html).toMatch(/href="\/research\/searches\/ss_4#needs-review"[^>]*>2 need review<span class="sr-only">/);
   });
 
-  it("nothing eligible: 0 matches only when nothing waits for review; otherwise Review N matches", () => {
-    expect(rowText(NAMES[1])).toMatch(/Open search .*0 matches/);
+  it("nothing eligible: '0 matches' + Edit this search only when nothing is held; otherwise Review N held", () => {
+    expect(rowText(NAMES[1])).toMatch(/0 matches .*Edit this search .*2 removed by validation/);
     expect(rowText(NAMES[1])).not.toMatch(/View \d/);
-    expect(rowText(NAMES[2])).toMatch(/Review 3 matches .*0 eligible · 3 need review/);
+    expect(anchor("/research/searches/ss_5#edit-search")).toContain('data-field="match-action"');
+    expect(anchor("/research?edit=ss_5#find-similar")).toContain('data-field="match-secondary"');
+    expect(html).toMatch(/href="\/research\?edit=ss_5#find-similar"[^>]*>Edit this search/);
+    expect(rowText(NAMES[2])).toMatch(/Review 3 held .*0 eligible/);
+    expect(anchor("/research/searches/ss_6#needs-review")).toContain('data-field="match-action"');
     expect(rowText(NAMES[2])).not.toMatch(/\b0 matches\b/);
   });
 
-  it("labels the provenance of each finished result with the shared vocabulary", () => {
-    expect(t).toContain("Fixture (test data)");
+  it("states the shared provenance once when every result shares it (R3), not on each cell", () => {
+    expect(t).toContain("All briefs and searches · Fixture (test data)");
+    expect(t.split("Fixture (test data)")).toHaveLength(2);
+    expect(html).toContain('data-field="shared-provenance"');
   });
 
-  it("drops the decorative slot numbers; statuses keep words beside icons", () => {
+  it("drops the decorative slot numbers, the column labels and the link icons; unfinished states keep words beside icons", () => {
     expect(html).not.toMatch(/class="[^"]*\bslot\b/);
-    expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*>/);
+    expect(html).not.toMatch(/<a [^>]*>(?:(?!<\/a>).)*<svg/s);
+    expect(t).not.toContain("East Bay");
+    expect(html).toContain("<th scope=\"col\">Matches</th>");
+    const pending = buildRows({ ...batch, runs: [run(1, { status: "queued", outputBriefId: null, mode: null })] }, ctx);
+    expect(home("ReferenceSection", { rows: pending, territoryName: null })).toMatch(/<svg[^>]*aria-hidden="true"[^>]*>.*Queued/s);
   });
 
   it("keeps failed / pending states and their actions", () => {
@@ -220,6 +250,35 @@ describe("research history", () => {
     expect(searchCountText(searches[1])).toBe("0 matches");
     expect(searchCountText(summary("ss_x", { status: "failed", resultCount: 0 }))).toBeNull();
     expect(searchCountText(summary("ss_y", { resultCount: 4 }))).toBe("4 matches");
+  });
+
+  // Pilot pass (R6): name · count · date; provenance only when not live; a pill only when not done; query on expand.
+  it("history rows read name, count and date; the query sits in a closed disclosure; pills only for unfinished runs", () => {
+    const live = summary("ss_live", { provenance: "live", name: "Harbor snack plants (Fixture)", queryText: "Snack makers packing bags · from brief: crackers", resultCount: 3, eligibleCount: 2, reviewCount: 1 });
+    const failed = summary("ss_fail", { provenance: "live", status: "failed", name: "Ridge bakeries (Fixture)", resultCount: 0 });
+    const edited = summary("ss_edit", { provenance: "live", name: "Harbor snack plants (Fixture) v2", editedFromSearchId: "ss_live", editedFromName: "Harbor snack plants (Fixture)" });
+    const html = lists("SavedSearchLists", { searches: [live, failed, edited, searches[3]], loading: false, error: null, onReload: () => {}, searchConfigured: true, defaultOpen: true });
+    const item = (id: string) => {
+      const start = html.indexOf(`href="/research/searches/${id}"`);
+      return html.slice(html.lastIndexOf("<li", start), html.indexOf("</li>", start));
+    };
+    const liveRow = text(item("ss_live"));
+    expect(liveRow).toMatch(/^Harbor snack plants \(Fixture\) 2 eligible · 1 needs review Nov 18, 2026 Query Snack makers packing bags · from brief: crackers$/);
+    expect(item("ss_live")).toMatch(/<details[^>]*><summary>Query<\/summary>/);
+    expect(item("ss_live")).not.toMatch(/<details[^>]*\sopen/);
+    expect(liveRow).not.toContain("Live research");
+    expect(item("ss_live")).not.toContain('class="pill');
+    expect(text(item("ss_fail"))).toContain("Retry");
+    expect(item("ss_fail")).toContain('class="pill');
+    expect(text(item("ss_edit"))).toContain("Edited from Harbor snack plants (Fixture)");
+    // Not live: the provenance leads the date (saved public records; fixtures always say so).
+    expect(text(item("ss_demo"))).toContain("Saved public record · Nov 18, 2026");
+    expect(historyDateText("fixture", "2026-11-18")).toBe("Fixture (test data) · Nov 18, 2026");
+    expect(historyDateText("live", "2026-11-18")).toBe("Nov 18, 2026");
+    // A ready brief carries no pill; one that needs a site does.
+    const briefHtml = lists("BriefList", { briefs: [briefs[0], { ...briefs[1], status: "needs_site_selection" }], loading: false, error: null, onReload: () => {}, defaultOpen: true });
+    expect(briefHtml.match(/class="pill/g)).toHaveLength(1);
+    expect(text(briefHtml)).toContain("Pick a site");
   });
 });
 

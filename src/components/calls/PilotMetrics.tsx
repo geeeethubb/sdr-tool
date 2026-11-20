@@ -1,9 +1,10 @@
 "use client";
 /**
  * Pilot metrics as plain counts with their denominators in words (no charts, no scores). Leads with completed
- * attempts, people reached and next steps opened; dials (opening the dialer or copying a number) are shown apart
- * because they are not attempts. A range with no completed attempts says when numbers appear and links to Calls;
- * the detailed tables sit underneath in a disclosure.
+ * attempts, people reached and next steps opened, with dials (opening the dialer or copying a number) as a quieter
+ * figure on the same row because they are not attempts. The counting definition is stated once, with the full rules
+ * behind "How these are counted". A range with no completed attempts says so and links to Calls; the detailed tables
+ * sit underneath in a disclosure.
  */
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -12,7 +13,9 @@ import type { MetricsView } from "@/lib/api-types";
 import { CALL_OUTCOMES } from "@/lib/types";
 import { useApi } from "@/lib/client/api";
 import { plural } from "@/lib/client/format";
-import { ErrorNotice, Spinner } from "@/components/ui";
+import { EmptyState, ErrorNotice, Spinner } from "@/components/ui";
+import { ICON } from "@/components/ui/icons";
+import { COUNTING_DEFINITION, COUNTING_RULES, DIALS_OPENED, HOW_COUNTED, NOT_ATTEMPTS, NO_ATTEMPTS_IN_RANGE, OPEN_CALLS } from "@/lib/client/vocabulary";
 import { METRICS_RANGES, fmtMinutes, metricsPath, pct, ratioText, type MetricsRange } from "./metricsFormat";
 import s from "./metrics.module.css";
 
@@ -43,7 +46,10 @@ export function PilotMetrics() {
   );
 }
 
-/** Lead figures, the dials line, an honest empty range, then the detailed tables (presentational; no fetching). */
+/**
+ * Lead figures with dials as a quieter fourth on the same row, the counting definition once (full rules on demand), an
+ * honest empty range, then the detailed tables (presentational; no fetching).
+ */
 export function MetricsBody({ data, busy }: { data: MetricsView; busy?: boolean }) {
   const none = data.completedAttempts === 0;
   return (
@@ -57,7 +63,6 @@ export function MetricsBody({ data, busy }: { data: MetricsView; busy?: boolean 
             <dt>Completed attempts</dt>
             <dd>
               <span className={s.figureNum}>{data.completedAttempts}</span>
-              <span className={s.figureSub}>Calls with a saved outcome</span>
             </dd>
           </div>
           <div className={s.figure} data-figure="reached">
@@ -74,22 +79,40 @@ export function MetricsBody({ data, busy }: { data: MetricsView; busy?: boolean 
               <span className={s.figureSub}>{ratioText(data.openedNextStep)}</span>
             </dd>
           </div>
+          <div className={`${s.figure} ${s.quiet}`} data-quiet-figure="dials">
+            <dt>{DIALS_OPENED}</dt>
+            <dd>
+              <span className={s.figureNum}>{data.dialsOpened}</span>
+              <span className={s.figureSub}>{NOT_ATTEMPTS}</span>
+            </dd>
+          </div>
         </dl>
-        <p className={s.dials}>
-          Dials opened: <span className="strong tnum">{data.dialsOpened}</span> — dialer or copy actions, not attempts. An attempt counts once its
-          outcome is saved.
+        <p className={s.definition} data-field="counting-definition">
+          {COUNTING_DEFINITION}
         </p>
+        <details className={s.howCounted}>
+          <summary>
+            <ChevronRight size={ICON} aria-hidden className={s.chev} />
+            {HOW_COUNTED}
+          </summary>
+          <ul className={s.rules}>
+            {COUNTING_RULES.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </details>
       </section>
 
       {none ? (
-        <div className={s.emptyRange}>
-          <p>
-            <span className="strong">No completed attempts in this range.</span> Numbers appear after you save an outcome in Calls.
-          </p>
-          <Link href="/calls" className="btn btn-primary">
-            <Phone size={16} aria-hidden /> Open Calls
-          </Link>
-        </div>
+        <EmptyState
+          title={NO_ATTEMPTS_IN_RANGE}
+          state="no_attempts"
+          action={
+            <Link href="/calls" className="btn btn-primary">
+              <Phone size={ICON} aria-hidden /> {OPEN_CALLS}
+            </Link>
+          }
+        />
       ) : null}
 
       <details className="disclosure" open={!none || undefined}>
@@ -141,10 +164,7 @@ export function MetricsBody({ data, busy }: { data: MetricsView; busy?: boolean 
                   </tr>
                 ))}
                 <tr>
-                  <th scope="row">
-                    Dials opened
-                    <span className={s.sub}>Dialer or copy; not attempts</span>
-                  </th>
+                  <th scope="row">{DIALS_OPENED}</th>
                   <td className={s.num}>{data.dialsOpened}</td>
                   <td className={s.num} />
                   <td className={s.num} />
@@ -163,7 +183,7 @@ export function MetricsBody({ data, busy }: { data: MetricsView; busy?: boolean 
             {data.researchToFirstDial.samples.length ? (
               <details className={s.samples}>
                 <summary>
-                  <ChevronRight size={14} aria-hidden className={s.chev} />
+                  <ChevronRight size={ICON} aria-hidden className={s.chev} />
                   Samples <span className="tnum">({data.researchToFirstDial.samples.length})</span>
                 </summary>
                 <ul className={s.sampleList}>

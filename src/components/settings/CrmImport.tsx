@@ -23,6 +23,7 @@ import {
   type RowChoice,
 } from "./importResolutions";
 import s from "./settings.module.css";
+import { ICON } from "@/components/ui/icons";
 
 const SAMPLE_ROWS = 3;
 
@@ -253,8 +254,8 @@ export function CrmImport() {
             </select>
           </div>
         ) : null}
-        <button type="submit" className="btn btn-dark" disabled={!file || previewing}>
-          {previewing ? <LoaderCircle size={15} className="spin" aria-hidden /> : <Upload size={15} aria-hidden />}
+        <button type="submit" className="btn" disabled={!file || previewing}>
+          {previewing ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : <Upload size={ICON} aria-hidden />}
           Preview
         </button>
       </form>
@@ -317,8 +318,8 @@ export function CrmImport() {
           ) : null}
 
           <div className="inline" style={{ marginTop: 16 }}>
-            <button type="button" className="btn btn-dark" onClick={() => void commit()} disabled={committing || unresolved.length > 0}>
-              {committing ? <LoaderCircle size={15} className="spin" aria-hidden /> : null}
+            <button type="button" className="btn btn-primary" onClick={() => void commit()} disabled={committing || unresolved.length > 0}>
+              {committing ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
               Import
             </button>
             <button type="button" className="btn btn-ghost" onClick={reset} disabled={committing}>
@@ -345,7 +346,7 @@ export function CrmImport() {
             ))}
           </div>
           <button type="button" className="btn btn-sm" style={{ marginTop: 12 }} onClick={reset}>
-            <RotateCcw size={14} aria-hidden />
+            <RotateCcw size={ICON} aria-hidden />
             Import another file
           </button>
         </div>

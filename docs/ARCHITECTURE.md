@@ -71,9 +71,9 @@ UI-B owns `@/components/facility/EnrichPanel` (`{ facilityId: string }`).
 | GET `/api/briefs` | → `BriefSummary[]` | R2b |
 | GET `/api/briefs/[id]` | → `BriefView` | R2b |
 | POST `/api/briefs/[id]/select-site` | `SelectSiteRequest` → `BriefView` | R2b |
-| POST `/api/discover` | `DiscoverRequest` → `StartedRun` (202) | R2b |
-| GET `/api/searches` | → `SavedSearchSummary[]` | R2b |
-| GET `/api/searches/[id]` | → `SavedSearchView` | R2b |
+| POST `/api/discover` | `DiscoverRequest` (+ optional `name`, `editedFromSearchId`) → `StartedRun` (202). With `editedFromSearchId` ("Edit this search") it always creates a NEW run and saved search; the original search, its results and history are untouched; 400 when the id names no saved search | R2b, pilot |
+| GET `/api/searches` | → `SavedSearchSummary[]` (+ `editedFromSearchId`, `editedFromName`, `callableCount`) | R2b, pilot |
+| GET `/api/searches/[id]` | → `SavedSearchView` (+ `editDraft`, result `fit` / `routeLine` / `askForKind` / `campaigns` / held-row fields) | R2b, pilot |
 | GET `/api/queue?campaignId=` | → `QueueView` (active block for scope if any) | C |
 | POST `/api/queue/block` | `StartBlockRequest` → `QueueView` (start or resume) | C |
 | POST `/api/queue/block/[id]/skip` | `SkipRequest` → `QueueView` | C |
@@ -81,7 +81,7 @@ UI-B owns `@/components/facility/EnrichPanel` (`{ facilityId: string }`).
 | POST `/api/queue/block/[id]/end` | → `QueueView` | C |
 | POST `/api/calls` | `SaveCallRequest` → `SaveCallResponse` (idempotent on `idempotencyKey`) | C |
 | GET `/api/followups?status=open\|due\|all` | → `FollowUpView[]` | C |
-| GET `/api/facilities/[id]` | → `FacilityDetail` | C |
+| GET `/api/facilities/[id]?searchId=` | → `FacilityDetail` (+ `callPrep`, `typeConfirmed`, `typeBasis`, `tags[].acceptance`; `searchId` picks the fit line of the search the rep came from) | C, pilot |
 | POST `/api/facilities/[id]/contacts` | `UpsertContactRequest` → `FacilityDetail` | C |
 | PATCH `/api/routes/[id]` | `UpdateRouteRequest` → `RouteView` | C |
 | POST `/api/organizations/[id]/dnc` | `DncRequest` → `{ ok: true, orgId, dnc }` | C |
@@ -90,7 +90,9 @@ UI-B owns `@/components/facility/EnrichPanel` (`{ facilityId: string }`).
 | GET `/api/handoffs` | → `HandoffView[]` | C |
 | GET/PATCH `/api/handoffs/[id]` | `UpdateHandoffRequest` → `HandoffView` | C |
 | GET `/api/handoffs/[id]/csv`, GET `/api/handoffs/csv` | → `text/csv` attachment | C |
-| GET/POST `/api/campaigns` | `CreateCampaignRequest` → `CampaignSummary[]` / `CampaignView` | D |
+| GET/POST `/api/campaigns` | `CreateCampaignRequest` → `CampaignSummary[]` (+ `dueCallbackCount`) / `CampaignView`. With `facilityIds` + `requestKey`: create-with-members in ONE transaction → `CreateCampaignWithMembersResponse` (201 `created: true`; 200 `created: false` when the key was used, with the original counts); 409 `nothing_to_add` (no row written, key not consumed); 400 for a name outside 1–80 characters or a malformed key | D, pilot |
+| GET `/api/campaigns/add-preview?ids=&from=` | → `AddPreview` (read-only; the same `planAdd()` as the commit; unknown ids in `plan.unknown`; 400 for no ids, an empty id or > 200 ids) | pilot |
+| GET `/api/calls/start` | → `CallsStartView` (read-only: what an empty Calls screen offers; counts are distinct canonical facilities, unions across searches) | pilot |
 | GET `/api/campaigns/[id]` | → `CampaignView` | D |
 | POST/PATCH `/api/campaigns/[id]/members` | `AddMembersRequest` → `AddMembersResponse` / `UpdateMembersRequest` → `CampaignView` | D |
 | POST `/api/import/preview` | multipart `file` → `ImportPreview` | D |
@@ -100,6 +102,11 @@ UI-B owns `@/components/facility/EnrichPanel` (`{ facilityId: string }`).
 | POST `/api/enrich/people-search` | `PeopleSearchRequest` → `PeopleSearchResponse` | D |
 | POST `/api/enrich/person` | `EnrichPersonRequest` → `EnrichPersonResponse` | D |
 | POST `/api/review-decisions` | `ReviewDecisionRequest` → `ReviewDecisionResponse` (see [Review decisions](#review-decisions)) | BE-2 |
+
+Pilot fields (docs/pilot/IMPLEMENTATION_PLAN.md B1) are all optional too: `CallPrepView` on `QueueItem`, `FacilityDetail` and
+`BriefView`; `BriefView.role` and the derived-search fields; `EvidenceView.kind` ("research_note" for stored questions);
+`SourceView.publisher`; `WorkspaceView.territory`; `HandoffFields.nextStep` / `researchToVerify`. Absent means the old
+behavior.
 
 Review fields on the views (`EvidenceView.acceptance`/`scope`, `FacilityCard.reviewStatus`/`reviewReasons`/`linkedTo`,
 `SearchResultView.reviewStatus`/`shortReason`, `SavedSearchSummary.eligibleCount`/`reviewCount`/`removedCount`/`callableCount`,
@@ -388,6 +395,11 @@ Apollo (unverified).
 - Inside a sentence (route summaries, next actions, match reasons, brief lines) the same words are lowercased.
 - "Old" is judged against the stored reference date, never the wall clock, so stored text doesn't change between passes.
 
+**Claim attribution (pilot exception).** A claim's attribution reads "Publisher · year" with the DOCUMENT year (or
+"undated"), not a full date: it is a pointer to the excerpt, and the full date words (document date and retrieval date)
+are in its `title` / accessible name and inside the source row ("Document date: …", "Retrieved: …"). Built by
+`claimAttribution` in `src/lib/client/sources.ts`.
+
 ### Site-verification openers
 
 `talktrack.ts` and `src/lib/research/brief.ts`.
@@ -512,9 +524,51 @@ and each facility lands in one bucket only (eligible > review > removed).
 **Queue.** Bucket 3 (new research-backed prospects) skips needs-review and linked facilities and lists them in
 `QueueView.excluded.needsReview`. Due callbacks, pending referrals and engaged leads always surface.
 
+## Pilot pass (docs/pilot)
+
+The usability pass and the visual redesign (`docs/pilot/IMPLEMENTATION_PLAN.md`, handoffs in `docs/pilot/HANDOFF.md`).
+
+**Call-prep path (one shared server path, decision 6).** Every surface that says what to ask renders the same strings:
+1. `src/lib/questions.ts` (pure): the presupposition guard. `unsupportedPresuppositions(question, confirmed)` lists the
+   work steps a question names that the site has not confirmed (taxonomy hits plus `STEP_EQUIV` partners; a yes/no
+   question may name the one step it asks about). `chooseQuestion` takes, in order, stored research questions (newest
+   first), the request's hint and `generatedQuestion`, using each only when the guard passes.
+2. `src/lib/callprep.ts` (pure): the fit line ("Baking and mixing documented here in 2022.", document year only) and
+   its caveat ("Packing method unconfirmed", `packingNote`), the routing instruction ("Company line · Ask for the
+   production or packing manager"), the stored next-action format `nextActionLine` (no phone number), the reception
+   opener ("Hi, this is {SDR_NAME} with Formic. I'm trying to reach whoever oversees packing at the {site}. Are you the
+   right person?") and the verify opener.
+3. `src/lib/calls/prep.ts` (server): `buildCallPrep(db, facilityId, …)` picks the queue's route and role and returns the
+   `CallPrepView` that `QueueItem`, `FacilityDetail`, match rows (`fit`, `routeLine`) and briefs carry. The rep's name
+   always comes from configuration (`SDR_NAME`), never from a literal.
+
+**Calls start** (`src/lib/calls/start.ts`, `GET /api/calls/start`): the read-only model behind the empty Calls and
+Campaigns screens (callbacks due elsewhere, a finished queue, eligible saved research named by its stored search name,
+no eligible research, no research). Opening it never adds or dials.
+
+**Campaign plan** (`src/lib/campaigns/`): one `planAdd()` computes the add preview and the commit (held, linked →
+canonical, already a member, do not contact, outside the territory, reference site — reported, never a new block).
+Create-with-members is atomic and idempotent per dialog `requestKey`. `CAMPAIGN_NAME_MAX` = 80 is shared by client and
+server.
+
+**Migration 4 `campaign_create_key`** (the last migration): `campaigns.create_key` (nullable) and a partial unique
+index on it. Additive; no existing row changes.
+
+**Rules version 3.** `CREDIBILITY_RULES_VERSION` is 3 (`src/lib/review/version.ts`). The first bootstrap at version 3
+rebuilds stored brief content and search-row text (questions, openers, next actions) through the guarded path. It is
+repeatable and preserves ids, evidence rows, rep corrections, campaign memberships and history; the previous content is
+audited as `credibility_rebuild`. Stored research questions are research notes, not quotations: they are never shown as
+source excerpts. `tests/acceptance-data-rebuild.test.ts` runs the rebuild on a temp copy of the workspace snapshot.
+
+**Checks added in the pilot pass:** `npm run acceptance:first-use` (first use from empty Calls, keyboard-only selection
+and campaign creation), `npm run acceptance:interrupted` (retry after a failed save, return to the match list, campaign
+scope switching, a returned search keeping its scope), and `node scripts/acceptance/pilot-capture.mjs … --check` (the
+view-only AFTER capture on a temp copy of the workspace snapshot, with the E2 targets in `targets.json`).
+
 ## Visual system
 
-The tokens are on `:root` in `src/app/globals.css`. Contrast pairs are in `docs/audit/analysis/U2-ui.md` §1.4.
+The tokens are on `:root` in `src/app/globals.css` (decision 10 of the pilot pass; the comment block at the end of
+the file documents the utilities). Contrast pairs are in `docs/audit/analysis/U2-ui.md` §1.4.
 
 | Group | Tokens |
 |---|---|
@@ -524,13 +578,23 @@ The tokens are on `:root` in `src/app/globals.css`. Contrast pairs are in `docs/
 | Focus | `--focus`: a 2 px outline with a 2 px offset · `--focus-on-fill`: inner ring on filled controls |
 | Disabled | `--disabled-bg` / `--disabled-text` / `--disabled-border`. Never opacity |
 | Status | `--ok`, `--warn`, `--bad`, `--info`, each with a `-bg`. A status always pairs an icon with words; color never carries meaning alone |
-| Spacing | `--space-task` 32 px (24 px on phone) · `--space-panel` 16 px (20 px wide) · `--space-row` 12 px |
+| Spacing | `--space-task` 32 px between sections (28 px at ≤ 720) · `--pad-row` 16 px row padding (20 px at ≥ 1100) · `--space-xs` 4 / `--space-sm` 8 / `--space-md` 12 px · `--space-panel` 16 px (20 px wide) · `--divider` hairline row dividers |
+| Uncertainty | `.uncertain` (amber text with a 16 px icon and a text label, `--uncertain` / `--uncertain-bg`); never color alone |
 
-**Type:** 16 px body at 1.5 line height, 14 px metadata (`.small`), 20 px section titles (h2), 24 px page titles (h1).
-Prose (`.prose`) is capped at 70ch.
+**Type:** `--fs-title` 28 px page titles (26 px at ≤ 720), `--fs-section` 20 px section titles, `--fs-body` 16 px working
+text at 1.5, `--fs-meta` 14 px metadata, `--fs-tag` 13 px tags and pills (nothing smaller; no fractional px sizes).
+Prose, notices and the opener callout are capped at `--measure` (35em, about 60–70 characters).
 
-**Tiers:** wide ≥ 1100 px, side panel 721–1099 px (checked at 855×643), phone ≤ 720 px. The acceptance sizes are 390×844,
-855×643 and 1440×900.
+**Rules:** the filled button (`.btn-primary`) is only for the one primary action of a view; pills are only for
+selectable filters and consequential status (provenance and published/confirmed are plain metadata text); icons are
+16–18 px outline icons (`ICON`, `ICON_LG` in `src/components/ui/icons.ts`) with one cue per action and an accessible
+name. The call-prep block is a white `--surface` panel; the opener callout `.say` is its only `--ref-bg` element.
+Page-level empty states share one left-aligned composition (`EmptyState` with a title → `.empty-page`, root
+`data-empty-state`). Instructional visuals in the guide sit in `.illus` frames (unfilled buttons, a ringed target) so
+they never look like live controls.
+
+**Tiers:** wide ≥ 1100 px, side panel 721–1099 px (checked at 855×643), phone ≤ 720 px. The pilot capture sizes are
+1366×768, 840×900 and 390×844; the older acceptance sizes 855×643 and 1440×900 are still captured.
 
 There is no lint tool; `npm run typecheck` is the static check.
 
@@ -551,6 +615,14 @@ row, the facility record and Calls:
 
 Server text uses the same words (`review/dates.ts` imports from this file). The operating guide imports these
 constants too.
+
+Pilot labels live in the same file: the shared builders (`researchMatchAction` — "View N eligible" with "N need
+review", "Review N held", "0 matches" + "Edit this search"; `callsShortcutLabel` — "Review N eligible in <stored search
+name>"; `createCampaignLabel`; `alreadyInLabel`; `identityLine`; `localMatchesLabel`; `PACKING_UNCONFIRMED`,
+`ASK_FIRST`, `NEEDS_A_NUMBER`, `UNDATED`, `ADD_PLAN_NOTE_LABEL`, …) and one marked block per owner
+(`// <wave1:OWNER>` … `// </wave1:OWNER>`) for labels only one screen uses. Territory and rep names are values from
+data or configuration; labels never build "in the {territory}". Every rep-visible label a component shows comes from
+here, so the guide's `CONTROLS.source` can name the constant.
 
 ## Workflow operating guide
 

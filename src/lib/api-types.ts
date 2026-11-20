@@ -82,6 +82,8 @@ export interface WorkspaceView {
   };
   /** true until the first batch has been launched — UI shows "Run first research batch". */
   freshWorkspace: boolean;
+  /** Active territory, so screens bind copy to it without another request. */
+  territory?: { id: string; name: string; zoneCount: number } | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -97,6 +99,8 @@ export interface SourceView {
   provenance: Provenance;
   publishedAt: string | null;
   retrievedAt: string;
+  /** Readable publisher for claim attributions, from publisherOf() (src/lib/client/sources.ts). */
+  publisher?: string | null;
 }
 
 export interface EvidenceView {
@@ -116,6 +120,8 @@ export interface EvidenceView {
   acceptanceReason?: string | null;
   /** What this claim supports: this site, the company in general, a dated record (historical), or unverified. */
   scope?: EvidenceScope | null;
+  /** "research_note" = a stored research question or other non-quoted note (field "question"). Never shown as a source excerpt. Absent = "claim". */
+  kind?: "claim" | "research_note";
 }
 
 export interface RunView {
@@ -206,7 +212,13 @@ export interface BriefView extends BriefSummary {
    * Saved searches derived from this brief (discovery). eligibleCount / reviewCount: distinct canonical facilities
    * after the credibility review (null = not reviewed yet; resultCount is the raw row count).
    */
-  derivedSearches: { id: string; name: string; resultCount: number; status: string; eligibleCount?: number | null; reviewCount?: number | null }[];
+  derivedSearches: BriefDerivedSearch[];
+  /** reference: site not inside the territory AND the brief seeds ≥1 saved search; local_target: inside; needs_site: status needs_site_selection. */
+  role?: "reference" | "local_target" | "needs_site";
+  /** buildCallPrep(db, brief.facilityId, {now}) — the same strings as the facility page and Calls (decision 6). Rendered
+   *  by CallPrepBlock in "Contact the reference company" (reference) and the call-prep-first layout (local target).
+   *  The stored content_json.talkTrack is the fallback only when this is absent. Null when the brief has no facility. */
+  callPrep?: CallPrepView | null;
 }
 
 /** POST /api/briefs/[id]/select-site */
@@ -262,7 +274,7 @@ export interface ContactView {
   status: "active" | "left_company" | "retired";
   provenance: Provenance;
   email: string | null;
-  referredBy: string | null; // display text of who referred Nick
+  referredBy: string | null; // display text of who referred the rep
   routes: RouteView[];
   evidenceStatus: EvidenceStatus | null;
   /** ok · first_name_only · role_only (no name published) · needs_review (malformed; never recommended until confirmed) · rejected (not a person). */
@@ -316,6 +328,7 @@ export interface MatchReasonView {
   createdAt: string;
   reviewStatus?: ResultReviewStatus;
   reviewReasons?: ReviewReason[];
+  fit?: FitLine | null;
 }
 
 export interface ActivityView {
@@ -374,8 +387,11 @@ export interface FacilityDetail {
     parentName: string | null;
     aliases: string[];
     dncReason: string | null;
+    /** Derived, read-only: verified type AND (no type evidence OR some accepted type evidence) AND identity not unresolved. */
+    typeConfirmed?: boolean;
+    typeBasis?: "accepted" | "weak_only" | "identity_unresolved" | "rep" | null;
   };
-  tags: { kind: TagKind; value: string; status: EvidenceStatus }[];
+  tags: { kind: TagKind; value: string; status: EvidenceStatus; acceptance?: EvidenceAcceptance | null }[];
   contacts: ContactView[];
   routes: RouteView[]; // facility-level routes (contact_id NULL) + all contact routes
   evidence: EvidenceView[];
@@ -396,6 +412,7 @@ export interface FacilityDetail {
     links: { facilityId: string; name: string; relation: "same_site" | "possible_duplicate" | "distinct"; origin: "auto" | "rep"; isCanonical: boolean }[];
     decisions: { decision: string; decidedAt: string; note: string | null }[];
   };
+  callPrep?: CallPrepView | null;
 }
 
 /** POST /api/facilities/[id]/contacts — add or correct a contact and/or route (manual, rep-confirmed). */
@@ -443,7 +460,10 @@ export interface DialResponse {
 /* ------------------------------------------------------------------ */
 
 /** POST /api/discover -> StartedRun */
-export type DiscoverRequest = Pick<DiscoveryInput, "query" | "kind" | "referenceBriefId" | "name">;
+export type DiscoverRequest = Pick<DiscoveryInput, "query" | "kind" | "referenceBriefId" | "name"> & {
+  /** Edit this search: the saved search this run revises. Must exist (400 otherwise). Stored in the run input; the original is untouched. */
+  editedFromSearchId?: string | null;
+};
 
 export interface SavedSearchSummary {
   id: string;
@@ -466,6 +486,9 @@ export interface SavedSearchSummary {
   reviewCount?: number | null;
   removedCount?: number | null;
   callableCount?: number | null;
+  /** Set when this search was created through Edit this search. */
+  editedFromSearchId?: string | null;
+  editedFromName?: string | null;
 }
 
 export interface SearchResultView {
@@ -500,10 +523,34 @@ export interface SearchResultView {
   /** One specific clause for the collapsed row ("2022 city record lists a flow wrapper; manual packing unknown"). */
   shortReason?: string | null;
   /** Route and next step for the collapsed row. */
-  bestRoute?: { routeType: RouteType; label: string; phoneDisplay: string | null; basis: string | null; sourceDate: string | null } | null;
+  bestRoute?: {
+    routeType: RouteType;
+    label: string;
+    phoneDisplay: string | null;
+    basis: string | null;
+    sourceDate: string | null;
+    /** The route's dates with their kind (already sent at runtime; now typed). */
+    dates?: string | null;
+    /** Document (page) date only, ISO. Drives routeAgeLabel(). */
+    datedAt?: string | null;
+  } | null;
+  fit?: FitLine | null;
+  /** Row form of the routing instruction: "Company line · Ask for the production or packing manager". */
+  routeLine?: string | null;
+  askForKind?: "contact" | "role" | null;
+  /** Held rows only: directory/map/job/tagline sources group under SOURCES_NEEDING_NAME (by source kind, even with a suggested name). */
+  heldGroup?: "named" | "needs_business_name" | null;
+  /** Held rows only: the one fact that is missing, "Business name at <street>, <city>", "Evidence that sausages are made here". */
+  missingFact?: string | null;
+  /** Held rows only: the yes/no question to ask first. A suggested name is asked about, never asserted. */
+  verifyQuestion?: string | null;
+  /** Held identity rows: the page the record came from. */
+  identitySource?: { url: string; title: string | null; domain: string | null } | null;
+  /** Active campaigns this facility (canonical) is in, for "In {name}" links to /campaigns/{id}?f={id}. */
+  campaigns?: { id: string; name: string }[];
 }
 
-/** A factual line shown to Nick with a clickable source and its retrieval date beside it. */
+/** A factual line shown to the rep with a clickable source and its retrieval date beside it. */
 export interface CitedClaim {
   text: string;
   status: EvidenceStatus;
@@ -525,6 +572,8 @@ export interface SavedSearchView extends SavedSearchSummary {
   territory: TerritoryConfig | null;
   run: RunView | null;
   results: SearchResultView[];
+  /** Null for saved_records lists. */
+  editDraft?: EditSearchDraft | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -542,6 +591,8 @@ export interface CampaignSummary {
   lastActivityAt: string | null; // latest saved outcome for any member facility in this campaign
   createdAt: string;
   updatedAt: string;
+  /** Open follow-ups due now for this campaign's active members. */
+  dueCallbackCount?: number;
 }
 
 export interface CampaignMemberView {
@@ -563,6 +614,11 @@ export interface CampaignView extends CampaignSummary {
 export interface CreateCampaignRequest {
   name: string;
   description?: string;
+  /** When present: create and add in one transaction (decision 3). */
+  facilityIds?: string[];
+  fromSearchId?: string | null;
+  /** One per picker opening (crypto.randomUUID()). A repeat returns the first result; nothing is created twice. */
+  requestKey?: string | null;
 }
 
 /** POST /api/campaigns/[id]/members — idempotent: selecting the same site twice adds it once. */
@@ -578,6 +634,9 @@ export interface AddMembersResponse {
   held?: { facilityId: string; name: string; reason: string }[];
   /** Linked duplicates mapped to their canonical facility (selecting both adds one member). */
   mapped?: { fromFacilityId: string; toFacilityId: string }[];
+  alreadyPresentFacilityIds?: string[];
+  /** The plan that was applied (same shape as the preview). */
+  plan?: AddPlan;
 }
 
 /** PATCH /api/campaigns/[id]/members — reorder or remove */
@@ -640,6 +699,8 @@ export interface QueueItem {
   campaignIds: string[];
   crm: { status: CrmStatus; owner: string | null };
   blockState: "pending" | "skipped" | "done";
+  /** For prospects: opener === callPrep.opener and followUpQuestions[0] === callPrep.question. Callbacks/referrals keep their personal opener. */
+  callPrep?: CallPrepView | null;
 }
 
 export interface QueueView {
@@ -893,3 +954,205 @@ export interface ReviewDecisionResponse {
   ok: true;
   facilityId: string | null;
 }
+
+/* ------------------------------------------------------------------ */
+/* Pilot pass (docs/pilot/IMPLEMENTATION_PLAN.md). Absent = old behavior. */
+/* ------------------------------------------------------------------ */
+
+/** One supported reason a site fits, built only by fitLine() in src/lib/callprep.ts. Same object on match rows, facility and Calls. */
+export interface FitLine {
+  /** "Baking and mixing documented here in 2022." / "Crackers documented here in 2025; no shared work step documented." */
+  text: string;
+  /** Document (publication) year of the supporting evidence. Null when undated or when the years differ. Never a retrieval year. */
+  year: number | null;
+  /** [first, last] document years when the supporting sources span several years. */
+  yearRange?: [number, number] | null;
+  scope: EvidenceScope | null;
+  /** Evidence rows behind the sentence, in citation order (the claim attribution focuses the first). */
+  evidenceIds: string[];
+  /** PACKING_UNCONFIRMED ("Packing method unconfirmed") when a packing step is unconfirmed at this site; else null. */
+  caveat: string | null;
+}
+
+/** Who to ask for. kind "contact" = a named person; "role" = a role to request. */
+export interface AskFor {
+  text: string; // "the production or packing manager" | "<Name>, <Title>"
+  kind: "contact" | "role";
+}
+
+/** Call prep for one facility. Built by buildCallPrep() (src/lib/calls/prep.ts); Calls and the facility page render it verbatim. */
+export interface CallPrepView {
+  /** false when the site is unresolved (identity under review, no street address, unverified type): verify first. */
+  siteVerified: boolean;
+  whyThisSite: FitLine | null;
+  route: {
+    routeId: string;
+    routeType: RouteType;
+    phoneDisplay: string | null;
+    telUri: string | null;
+    /**
+     * Where the number came from, then its dates (Calls' routeDatesLine words; built by routeDatesWithBasis in
+     * src/lib/calls/prep.ts): "Published · Page date unknown · Retrieved Nov 18, 2026",
+     * "Rep-confirmed · Confirmed by rep Nov 20, 2026". Renderers must not prepend ROUTE_BASIS_LABEL again.
+     */
+    dates: string | null;
+    /** The route's document (page) date only, ISO; null when unknown. Never a retrieval date. */
+    datedAt: string | null;
+    /** IANA zone to show beside the number, and whether it is the contact's ("route") or the site's ("site"). */
+    timeZone: string | null;
+    timeScope: "route" | "site" | null;
+  } | null;
+  askFor: AskFor | null;
+  /** Row form: "Company line · Ask for the production or packing manager". */
+  routeLine: string | null;
+  /** Call form: "Company line · Ask for the <site> bakery, then the production or packing manager". */
+  routingInstruction: string | null;
+  /** Reception line: "Hi, this is {SDR_NAME} with Formic. I'm trying to reach whoever oversees packing at the {site}. Are you the right person?". Null for do-not-contact. */
+  opener: string | null;
+  /** Asked once routed (label ONCE_ROUTED). Passed the presupposition guard. Null when siteVerified is false or DNC. */
+  question: string | null;
+  /** PACKING_UNCONFIRMED when the question is about packing and no site-confirmed packing step exists. */
+  questionCaveat: string | null;
+  /** Identity / site verification question (talktrack.identityQuestion); set when siteVerified is false. */
+  verifyQuestion: string | null;
+  followUps: string[];
+  voicemail: string | null;
+  /** Short caveat labels shown at the point of decision: "Company line", "Historical evidence (2022)", "Identity unresolved", "Number dated 2021". */
+  caveats: string[];
+  /** Shown instead of a call path: do not contact, Formic customer (route through owner), held for review, needs a number. */
+  restriction: { kind: "dnc" | "customer" | "needs_review" | "needs_number"; text: string } | null;
+}
+
+/** GET /api/calls/start — read-only. What empty Calls should offer, from current-scope saved research. */
+export interface CallsStartSource {
+  searchId: string;
+  /** Stored search name, verbatim (decision 2). */
+  name: string;
+  /** "saved_records" for curated public-record lists (no run, provenance saved); else "discovery". */
+  kind: "discovery" | "saved_records";
+  provenance: Provenance;
+  isDemo: boolean;
+  status: SavedSearchSummary["status"];
+  referenceOrgName: string | null;
+  referenceBriefId: string | null;
+  executedAt: string | null;
+  /** Distinct canonical facilities, same rule as SavedSearchSummary counts. */
+  eligibleCount: number;
+  callableCount: number;
+  reviewCount: number;
+  removedCount: number;
+  /** Eligible facilities not active members of any active campaign (canonical-mapped). */
+  notInCampaignCount: number;
+  /** Eligible facilities already counted by a higher-ranked source. */
+  overlapCount: number;
+  /** Canonical eligible facility ids. */
+  facilityIds: string[];
+}
+export interface CallsStartView {
+  /** Active territory; lists are scoped to it. */
+  territory: { id: string; name: string } | null;
+  /** Open follow-ups due now for active members of active campaigns, canonical-mapped. */
+  dueCallbacks: number;
+  /** dueCallbacks split by campaign, count desc then name. The UI drops the campaign it is scoped to (UC1 case 1). */
+  dueByCampaign: { id: string; name: string; count: number }[];
+  campaigns: { active: number; withMembers: number; withCallable: number };
+  /**
+   * In-scope saved searches. Order: eligibleCount > 0 first (live non-demo discovery, then saved_records, then demo;
+   * ties by notInCampaignCount desc, executedAt desc); then held-only (review > 0); then zero-result succeeded runs.
+   */
+  sources: CallsStartSource[];
+  /** |union of sources[].facilityIds| — never a sum. */
+  distinctEligible: number;
+  distinctNotInCampaign: number;
+  state: "callbacks_due" | "eligible_research" | "no_eligible" | "no_research";
+  generatedAt: string;
+}
+
+/** Why a planned add is flagged. Reported, never a new block (decision 3). */
+export type AddPlanNote =
+  | "outside_territory"
+  | "territory_unverified"
+  | "reference_site" // the facility of a brief that seeds a saved search and is not inside the territory
+  | "do_not_contact"
+  | "customer"
+  | "needs_number"
+  | "held_in_search"; // eligible facility whose result is held in fromSearchId
+
+export interface AddPlanFacility {
+  facilityId: string; // as requested
+  canonicalId: string; // after linked → canonical mapping
+  name: string;
+  city: string | null;
+  state: string | null;
+  territoryStatus: TerritoryStatus;
+  outcome: "add" | "already_member" | "held" | "duplicate_in_request";
+  /** Held reason in words (outcome "held"). */
+  reason: string | null;
+  notes: AddPlanNote[];
+}
+
+/** planAdd() result. The preview and the commit use the same function (decision 3). */
+export interface AddPlan {
+  campaignId: string | null; // null = a new campaign
+  willAdd: number;
+  alreadyPresent: number;
+  alreadyPresentFacilityIds: string[]; // canonical
+  held: { facilityId: string; name: string; reason: string }[];
+  mapped: { fromFacilityId: string; toFacilityId: string }[];
+  facilities: AddPlanFacility[];
+  /** Requested ids that do not exist. Not counted. */
+  unknown: string[];
+  /** Number of facilities that will be added and carry each note. */
+  noted: Partial<Record<AddPlanNote, number>>;
+}
+
+/** GET /api/campaigns/add-preview?ids=a,b&from=<searchId> — read-only. */
+export interface AddPreview {
+  /** Decision 3: the source search's stored name (else the single facility's name), cut to CAMPAIGN_NAME_MAX. Null for several facilities with no source search. */
+  suggestedName: string | null;
+  fromSearch: { id: string; name: string } | null;
+  newCampaign: AddPlan;
+  /** One plan per active campaign, most recent activity first. */
+  campaigns: (AddPlan & { campaignId: string; name: string })[];
+}
+
+/** POST /api/campaigns with facilityIds → this (201 created; 200 on a replayed requestKey with created: false).
+ *  A replay returns the ORIGINAL added / alreadyPresent / held / mapped / plan (read from the campaign's first
+ *  "add_members" audit row, written in the create transaction) and the campaign's current state. The UI shows the same
+ *  success note for created true and false (never an "already in campaign" note for a double click). */
+export type CreateCampaignWithMembersResponse = AddMembersResponse & { created: boolean };
+
+/** Lineage and prefill for "Edit this search" (decision 8). */
+export interface EditSearchDraft {
+  /** run.input.query, else queryText without its " · from brief:" tail. */
+  query: string;
+  kind: DiscoveryInput["kind"];
+  referenceBriefId: string | null;
+  referenceOrgName: string | null;
+  /** Stored search name; the form shows it editable. */
+  name: string;
+  /** From the search's territory snapshot. The new run always uses the active territory; the UI notes any difference. */
+  territoryId: string | null;
+  territoryName: string | null;
+}
+
+/** One derived search on a brief. */
+export interface BriefDerivedSearch {
+  id: string;
+  name: string;
+  resultCount: number;
+  status: string;
+  eligibleCount?: number | null;
+  reviewCount?: number | null;
+  removedCount?: number | null;
+  callableCount?: number | null;
+  /** From the search's territory snapshot. */
+  territoryName?: string | null;
+  /** What connects the reference to its matches: product family + up to 2 shared verified processes, "snacks & bakery · baking, mixing". */
+  connects?: string | null;
+  /** True when the run input exists (Edit this search can prefill). */
+  editable?: boolean;
+}
+
+// <wave1:BE-PLUMBING>
+// </wave1:BE-PLUMBING>

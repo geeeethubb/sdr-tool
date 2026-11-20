@@ -126,9 +126,11 @@ describe("1. do not contact and outside territory are never selectable or counte
   it("when every row is do not contact, the first screen says so (never selectable rows under '0 matches')", () => {
     const html = body(search({ results: [DNC_ROW], eligibleCount: 0, reviewCount: 0, removedCount: 0, resultCount: 1 }));
     const t = text(html);
+    // Pilot pass: the zero-result block (#edit-search) says why — the do-not-contact row — and links to it.
     expect(t).toContain("0 matches");
-    expect(t).toContain("1 match is do not contact or not confirmed inside the territory, so not counted or added to a campaign.");
+    expect(t).toContain("Not counted as eligible and not selectable for a campaign: marked do not contact.");
     expect(html).toMatch(/<a href="#not-eligible"[^>]*>See them<\/a>/);
+    expect(html.indexOf('id="edit-search"')).toBeLessThan(html.indexOf('id="not-eligible"'));
     expect(html).not.toMatch(/type="checkbox"/);
     expect(t).not.toContain("Facility ·");
     expect(firstScreenMessage("succeeded", { eligible: 0, review: 0, removed: 0, blocked: 1 })?.jump).toBe("blocked");
@@ -164,9 +166,13 @@ describe("2. held rows carry no settled match kind", () => {
     expect(html.match(/id="match-kind-help"/g)).toHaveLength(1);
   });
 
-  it("an identity-only review page shows no kind tag, so no definitions are needed", () => {
+  // Pilot pass (decision 8): one glossary in the header help row, closed at rest, on every match list.
+  it("an identity-only review page shows no kind tag; the one glossary stays closed in the header", () => {
     const html = body(search({ results: [DIRECTORY], eligibleCount: 0, reviewCount: 1, removedCount: 0, resultCount: 1 }));
-    expect(html).not.toContain('id="match-kind-help"');
+    expect(html.match(/id="match-kind-help"/g)).toHaveLength(1);
+    expect(html.indexOf('id="match-kind-help"')).toBeLessThan(html.indexOf("</header>"));
+    expect(html).toMatch(/aria-expanded="false" aria-controls="match-types"/);
+    expect(text(rowHtml(html, DIRECTORY.id))).not.toMatch(/Company peer|Proposed:/);
   });
 });
 
@@ -212,7 +218,7 @@ describe("3. removed and rejected rows: distinct facilities, honest labels", () 
 
   it("only removed rows: the message counts the distinct facility", () => {
     const html = body(search({ results: [factory, sameSite], eligibleCount: 0, reviewCount: 0, removedCount: 1, resultCount: 2 }));
-    expect(text(html)).toContain("1 result was removed by validation");
+    expect(text(html)).toContain("No facility in this search could be confirmed: 1 removed by validation.");
   });
 
   it("a rep's own rejection is listed under 'Rejected by a rep', never as a validation failure", () => {

@@ -1,7 +1,8 @@
 "use client";
-/** "Add or correct contact" — POST /api/facilities/[id]/contacts. Only what Nick enters is saved. */
+/** "Add or correct contact" — POST /api/facilities/[id]/contacts. Only what the rep enters is saved. */
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { LoaderCircle } from "lucide-react";
+import { ICON } from "@/components/ui/icons";
 import type { ContactView, FacilityDetail as FacilityDetailData } from "@/lib/api-types";
 import type { PhoneKind, RoleCategory } from "@/lib/types";
 import { api, ApiClientError } from "@/lib/client/api";
@@ -28,7 +29,7 @@ export function ContactForm({
 }: {
   facilityId: string;
   initial: ContactFormState;
-  /** When given, Nick can pick an existing contact to correct instead of adding a new one. */
+  /** When given, the rep can pick an existing contact to correct instead of adding a new one. */
   contacts?: ContactView[];
   onSaved: (detail: FacilityDetailData) => void;
   onCancel: () => void;
@@ -201,8 +202,8 @@ export function ContactForm({
         </p>
       ) : null}
       <div className={f.formActions}>
-        <button type="submit" className="btn btn-dark" disabled={saving}>
-          {saving ? <LoaderCircle size={15} className="spin" aria-hidden /> : null}
+        <button type="submit" className="btn btn-primary" disabled={saving}>
+          {saving ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
           Save contact
         </button>
         <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={saving}>

@@ -281,7 +281,7 @@ describe("discovery with Claude web research", () => {
     expect(r.openingQuestion).toBe("Once the crackers are packed, how do they get into shipping cases?");
     // The bold phone is not repeated in the next action; it names the published switchboard.
     expect(r.facility.bestPhone?.display).toBe("(510) 555-0190");
-    expect(r.nextAction).toBe("Facility switchboard · dated Mar 1, 2026 — ask for the plant manager");
+    expect(r.nextAction).toBe("Site switchboard · Ask for the plant manager · dated Mar 1, 2026");
   });
 
   it("states the searches Claude actually ran and reads cited passages as verbatim documents", async () => {
@@ -575,9 +575,10 @@ describe("discovery with Claude web research", () => {
     expect(va.results[0].matchReason).not.toBe(vb.results[0].matchReason);
     expect(va.results[0].sharedWorkflow).toBe("Bagged dry product into shipping cases");
     expect(vb.results[0].sharedWorkflow).toBe("Recurring variety-pack assembly");
-    // Each search asks its own opening question about the shared step.
+    // One question per site in every search, Calls and the facility page (docs/pilot/IMPLEMENTATION_PLAN.md decision 6,
+    // questions.chooseQuestion): a question about a confirmed step, the same in both searches.
     expect(va.results[0].openingQuestion).toBe("Once the crackers are packed, how do they get into shipping cases?");
-    expect(vb.results[0].openingQuestion).toBe("Who oversees packing when the same assortment runs for several customers?");
+    expect(vb.results[0].openingQuestion).toBe(va.results[0].openingQuestion);
     expect(va.results[0].alsoIn.map((x) => x.searchId)).toEqual([b.savedSearchId]);
     const reasons = matchReasonsForFacility(db, va.results[0].facility.id);
     expect(reasons.map((r) => r.searchId).sort()).toEqual([a.savedSearchId, b.savedSearchId].sort());

@@ -1,11 +1,12 @@
 /**
  * The Quick start: six steps in one column. Each step = number + title, the literal DESIGN.md instruction (control
  * names in bold; step 1 follows the workspace, see researchState.ts), real "Open <screen>" links, and a small inert
- * illustration of the controls involved. Server-renderable (no client state); nothing here opens on its own — Nick
+ * cropped illustration of what to click. Server-renderable (no client state); nothing here opens on its own — the rep
  * chooses when to visit this tab.
  */
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { ICON } from "@/components/ui/icons";
 import { StepPreview } from "./Previews";
 import { WORKFLOW_STEPS, stepAnchor, type CopyPart, type WorkflowStep } from "./steps";
 import s from "./workflow.module.css";
@@ -24,7 +25,7 @@ function splitTitle(title: string): { num: string; words: string } {
   return m ? { num: m[1], words: m[2] } : { num: "", words: title };
 }
 
-function Step({ step, level }: { step: WorkflowStep; level: 2 | 3 }) {
+function Step({ step, level, sdrName, territoryName }: { step: WorkflowStep; level: 2 | 3; sdrName?: string | null; territoryName?: string | null }) {
   const anchor = stepAnchor(step.n);
   const { num, words } = splitTitle(step.title);
   const H = level === 3 ? "h3" : "h2";
@@ -41,22 +42,37 @@ function Step({ step, level }: { step: WorkflowStep; level: 2 | 3 }) {
             // Several steps link to the same screen; the step title tells screen-reader users which one this is.
             <Link key={l.href} href={l.href} className="btn btn-sm" aria-describedby={`${anchor}-title`}>
               {l.label}
-              <ArrowRight size={15} aria-hidden />
+              <ArrowRight size={ICON} aria-hidden />
             </Link>
           ))}
         </div>
+        {step.note ? <p className={s.note}>{step.note}</p> : null}
       </div>
-      <StepPreview id={step.preview} label={step.previewLabel} data={step.previewData} />
+      <StepPreview id={step.preview} label={step.previewLabel} data={step.previewData} n={step.n} sdrName={sdrName} territoryName={territoryName} />
     </li>
   );
 }
 
-/** `headingLevel` 3 when the steps sit under a "Quick start" heading on the Workflow page (default 2). */
-export function WorkflowSteps({ steps = WORKFLOW_STEPS, headingLevel = 2 }: { steps?: readonly WorkflowStep[]; headingLevel?: 2 | 3 }) {
+/**
+ * `headingLevel` 3 when the steps sit under a "Quick start" heading on the Workflow page (default 2). `sdrName` is the
+ * configured rep name (SDR_NAME) for the sample opener (without it the illustration uses a labeled example name);
+ * `territoryName` names the territory on the match illustration's scope line (left out when unknown).
+ */
+export function WorkflowSteps({
+  steps = WORKFLOW_STEPS,
+  headingLevel = 2,
+  sdrName = null,
+  territoryName = null,
+}: {
+  steps?: readonly WorkflowStep[];
+  headingLevel?: 2 | 3;
+  sdrName?: string | null;
+  territoryName?: string | null;
+}) {
   return (
     <ol className={s.steps}>
       {steps.map((step) => (
-        <Step key={step.n} step={step} level={headingLevel} />
+        <Step key={step.n} step={step} level={headingLevel} sdrName={sdrName} territoryName={territoryName} />
       ))}
     </ol>
   );

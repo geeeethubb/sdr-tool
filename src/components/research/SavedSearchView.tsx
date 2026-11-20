@@ -1,39 +1,77 @@
 "use client";
 /**
- * /research/searches/[id] — East Bay Matches. The first screen is the title, territory, reference, counts
- * ("3 eligible · 2 need review"), the filters with one line explaining each match kind, and the first eligible
- * facility. The reference query and the brief facts it was derived from are folded into "Match criteria".
+ * /research/searches/[id] — the match list. Reading order (decision 8): the title, one scope line (counts · territory
+ * · reference · provenance, with "N need a number" when some eligible facilities have no phone route), one help row
+ * ("Match criteria" and "Match types" disclosures, closed at rest, and the guide link), the compact filter toolbar,
+ * then the facilities on one shared grid (checkbox · facility · why it fits · contact route · Evidence & details).
  *
- * Rows read facility → why it fits → route and next step (MatchRows.tsx); the rep expands Details for the address,
- * sources, opener and memberships, or opens the facility record by its name. Eligible rows (inside the territory,
- * not do not contact: the same set the counts use) are selectable; rows held for review follow under "Needs review
- * (N)" with their reason; rows that are do not contact or not inside the territory follow under their label with no
- * checkbox; rows removed by validation, and rows a rep rejected, sit in collapsed disclosures at the end, one per site.
- * "0 matches" appears only when nothing is eligible and nothing waits for review after a successful search.
+ * Rows read facility → one fit sentence → number and routing line (MatchRows.tsx); the rep opens Evidence & details for
+ * the address, sources, opener and memberships, or the facility record by its name. Eligible rows (inside the
+ * territory, not do not contact: the same set the counts use) are selectable; rows held for review follow under "Needs
+ * review (N)": named businesses first with their missing fact and the question to ask, then "Sources needing a business
+ * name" (directory, map and job pages). When nothing is eligible but some are held, the held list comes first. Rows that
+ * are do not contact or not inside the territory follow under their label with no checkbox; rows removed by validation,
+ * and rows a rep rejected, sit in collapsed disclosures at the end, one per site. A finished search with nothing
+ * eligible or held leads with "0 matches", why, and "Edit this search" (a new run from the Research form; this search
+ * and its history stay).
  *
- * Filters and selection survive a trip to a facility and back (sessionStorage per tab, per search). When filters
- * hide selected rows the selection bar says how many and offers "Show them"; it always states what Add to
- * campaign will add, never covers the last row or keyboard focus, and reports facilities the server held for
- * review.
+ * Filters, selection and the scroll position survive a trip to a facility and back (sessionStorage per tab, per search;
+ * the scroll position is restored once, after the list has rendered). The selection bar is
+ * one compact line — "{n} selected" (a disclosure with the names, Remove and Clear selection), how many the filters
+ * hide with "Show them", and Add to campaign — that never covers the last row or keyboard focus. Opening the page never
+ * writes anything.
  */
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
-import { ArrowLeft, ChevronRight, CircleAlert, KeyRound, LoaderCircle, MapPinned, RotateCcw, ShieldBan, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { ArrowLeft, ChevronDown, KeyRound, LoaderCircle, RotateCcw, ShieldBan } from "lucide-react";
 import type { AddMembersResponse, ProviderStatus, RunView, SavedSearchView as SavedSearchData, SearchResultView } from "@/lib/api-types";
 import { FACILITY_TYPE_LABEL, type MatchKind } from "@/lib/types";
-import { MATCH_KIND_HELP, MATCH_KIND_LABEL } from "@/lib/client/vocabulary";
+import {
+  BACK_TO_CALLS,
+  BACK_TO_RESEARCH,
+  CLEAR,
+  CLEAR_FILTERS,
+  CLEAR_SELECTION,
+  CONTACT_ROUTE,
+  EDIT_THIS_SEARCH,
+  FILTER_MATCHES,
+  HOW_TO_EVALUATE,
+  MATCH_CRITERIA,
+  MATCH_DEFINITIONS,
+  MATCH_KIND_HELP,
+  MATCH_KIND_LABEL,
+  MATCH_TYPES,
+  NOTHING_ELIGIBLE_CONFIRM_FIRST,
+  SEE_WHAT_WAS_REMOVED,
+  SELECTED_FACILITIES,
+  SHOW_HIDDEN,
+  SOURCES_NEEDING_NAME,
+  SOURCES_NEEDING_NAME_NOTE,
+  WHY_IT_FITS,
+  ZERO_MATCHES,
+  editedFromLabel,
+  facilityColumnLabel,
+  filtersLabel,
+  hiddenByFiltersLabel,
+  matchActionHref,
+  needNumberLabel,
+  selectedCountLabel,
+  zeroResultReason,
+} from "@/lib/client/vocabulary";
 import { api, useApi } from "@/lib/client/api";
-import { plural } from "@/lib/client/format";
 import { EmptyState, ErrorNotice, ProvenanceBadge, Spinner } from "@/components/ui";
+import { ICON, ICON_LG } from "@/components/ui/icons";
+import { openHashTarget, useHashTarget } from "@/components/ui/hashTarget";
 import { AddResultNote, AddToCampaign } from "@/components/campaigns/AddToCampaign";
 import { guideHref } from "@/components/workflow/guideNav";
-import { briefHref, isRunActive } from "./batchRows";
+import { briefHref, isRunActive, searchHref } from "./batchRows";
 import { displayQueryText, searchStatusLabel } from "./labels";
 import { liveResearchState, setupLine } from "./liveResearch";
 import { emptyResultsText, firstScreenMessage, matchCounts, matchCountsText, noVerifiedPeersNote } from "./matchFields";
-import { RemovedRow, ResultRow, ReviewRow } from "./MatchRows";
+import { RemovedRow, ResultRow, ReviewRow, SourceRow } from "./MatchRows";
 import {
   EMPTY_FILTERS,
+  activeFilterCount,
   applyFilters,
   blockedGroupNote,
   blockedGroupTitle,
@@ -41,29 +79,31 @@ import {
   filterOptions,
   groupResults,
   hasActiveFilters,
-  heldKindText,
-  heldReason,
   hiddenSelectionText,
-  selectAllLabel,
+  isCallable,
   parseFilterState,
+  selectAllLabel,
   selectionSummary,
+  splitHeld,
   toggle,
   type SearchFilterState,
 } from "./searchFilters";
 import { StatusPill } from "./StateIcon";
 import s from "./research.module.css";
 
-export { ResultRow, ReviewRow, RemovedRow } from "./MatchRows";
+export { ResultRow, ReviewRow, RemovedRow, SourceRow } from "./MatchRows";
 
 const storageKey = (id: string) => `sdr:search:${id}`;
 
-/** The three kinds the rep must tell apart; always explained beside the filters. */
+/** The three kinds the rep must tell apart; always explained under Match types. */
 const CORE_HELP_KINDS: MatchKind[] = ["company_peer", "workflow_comparison", "product_comparison"];
 
 interface StoredState {
   filters: SearchFilterState;
   selected: string[];
   last: string | null;
+  /** window.scrollY when the rep opened a facility from this list; restored once on return, then dropped. */
+  scrollY?: number | null;
 }
 
 function readStored(id: string): StoredState | null {
@@ -75,6 +115,7 @@ function readStored(id: string): StoredState | null {
       filters: parseFilterState(o.filters),
       selected: Array.isArray(o.selected) ? o.selected.filter((x): x is string => typeof x === "string") : [],
       last: typeof o.last === "string" ? o.last : null,
+      scrollY: typeof o.scrollY === "number" && Number.isFinite(o.scrollY) && o.scrollY > 0 ? o.scrollY : null,
     };
   } catch {
     return null;
@@ -93,10 +134,29 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** "Firebrand Artisan Breads, TCHO Chocolate and 2 more". */
+/** "Harbor Crackers, Ridge Bakery and 2 more". */
 export function selectionNames(names: string[], max = 2): string {
   if (names.length <= max) return names.length === 2 ? `${names[0]} and ${names[1]}` : (names[0] ?? "");
   return `${names.slice(0, max).join(", ")} and ${names.length - max} more`;
+}
+
+/** Items joined by a quiet middle dot (decorative: screen readers hear the words only). */
+function Dotted({ items }: { items: ReactNode[] }) {
+  const shown = items.filter((x) => x != null && x !== false && x !== "");
+  return (
+    <>
+      {shown.map((item, i) => (
+        <span key={i} className={s.scopeItem}>
+          {i ? (
+            <span className={s.sep} aria-hidden="true">
+              ·
+            </span>
+          ) : null}
+          {item}
+        </span>
+      ))}
+    </>
+  );
 }
 
 export interface MatchesBodyProps {
@@ -106,7 +166,7 @@ export interface MatchesBodyProps {
   onFilters: (next: SearchFilterState) => void;
   selected: ReadonlySet<string>;
   onSelected: (next: Set<string>) => void;
-  /** Facility the rep last opened from this list (marked on its row). */
+  /** Facility the rep last opened from this list (marked on its row with "Last opened"). */
   last: string | null;
   onRemember: (facilityId: string) => void;
   /** Show selected rows the filters would hide ("Show them"). */
@@ -121,13 +181,9 @@ export interface MatchesBodyProps {
   onDismissAddResult?: () => void;
   /** Ref to the sticky selection bar (its height reserves space so it never covers rows or focus). */
   selectionBarRef?: Ref<HTMLDivElement>;
+  /** Where the rep came from: "calls" → the back link reads "← Calls" (B10 ?from=calls). */
+  from?: "calls" | null;
   now?: Date;
-}
-
-/** Open a closed <details> before jumping to it (a fragment link alone may not expand it). */
-function openTarget(id: string) {
-  const el = typeof document !== "undefined" ? document.getElementById(id) : null;
-  if (el instanceof HTMLDetailsElement) el.open = true;
 }
 
 export function MatchesBody({
@@ -148,16 +204,18 @@ export function MatchesBody({
   addResult = null,
   onDismissAddResult,
   selectionBarRef,
+  from = null,
   now,
 }: MatchesBodyProps) {
-  const [reviewOpen, setReviewOpen] = useState(false);
-  // The match-type definitions sit open beside the filters; on a phone they fold so the first facility stays in view.
-  const [helpOpen, setHelpOpen] = useState(true);
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.matchMedia?.("(max-width: 720px)").matches) setHelpOpen(false);
-  }, []);
+  // Help panels are closed at rest (decision 8: glossary closed); the filter panel opens on demand on a phone.
+  const [criteriaOpen, setCriteriaOpen] = useState(false);
+  const [typesOpen, setTypesOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [selectionOpen, setSelectionOpen] = useState(false);
+  const selectionToggle = useRef<HTMLButtonElement>(null);
   const results = data.results ?? [];
   const groups = useMemo(() => groupResults(results), [results]);
+  const held = useMemo(() => splitHeld(groups.review), [groups.review]);
   const options = useMemo(() => filterOptions(groups.eligible), [groups.eligible]);
   const filtered = useMemo(() => applyFilters(groups.eligible, filters), [groups.eligible, filters]);
   // "Show them": selected rows the filters hide are listed too, in their original order, marked as outside.
@@ -169,7 +227,6 @@ export function MatchesBody({
   const filteredIds = useMemo(() => new Set(filtered.map((r) => r.id)), [filtered]);
   const sel = selectionSummary(selected, visible);
   const nameOf = useMemo(() => new Map(results.map((r) => [r.facility.id, r.facility.name] as const)), [results]);
-  const selectedNames = [...selected].map((id) => nameOf.get(id) ?? id);
 
   const allVisibleSelected = visible.length > 0 && visible.every((r) => selected.has(r.facility.id));
   const someVisibleSelected = visible.some((r) => selected.has(r.facility.id));
@@ -177,6 +234,9 @@ export function MatchesBody({
   useEffect(() => {
     if (selectAllRef.current) selectAllRef.current.indeterminate = someVisibleSelected && !allVisibleSelected;
   }, [someVisibleSelected, allVisibleSelected]);
+  useEffect(() => {
+    if (selected.size === 0) setSelectionOpen(false);
+  }, [selected.size]);
 
   const toggleOne = (fid: string) => {
     const next = new Set(selected);
@@ -194,11 +254,21 @@ export function MatchesBody({
     onRevealSelected?.(false);
     onFilters(f);
   };
+  const clearChips = () => setFilters({ ...EMPTY_FILTERS, text: filters.text });
+  // Escape closes the selection panel and returns focus to its toggle.
+  const onBarKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape" && selectionOpen) {
+      e.stopPropagation();
+      setSelectionOpen(false);
+      selectionToggle.current?.focus();
+    }
+  };
 
   // Until the provider status loads, assume live research is ready (no false Setup needed flash).
   const liveReady = providers ? !liveResearchState(providers).setupNeeded : true;
   const setup = setupLine(providers);
   const run = data.run;
+  // The search's own territory snapshot (B3 source table).
   const territoryName = data.territoryName ?? data.territory?.name ?? null;
   // Stored criteria come back as saved (older or demo searches may omit fields): normalize before use.
   const crit = {
@@ -213,183 +283,250 @@ export function MatchesBody({
   const queryText = displayQueryText(data.queryText, facts.length > 0);
   const liveWorkPending = data.status === "pending" || data.status === "partial";
   const setupNotice = liveWorkPending && !!setup;
-  // The count, provenance badge and notices already say "done" / "failed" / "setup needed"; the pill only adds
-  // information while live work is pending with a configured provider.
+  // The count, provenance and notices already say "done" / "failed" / "setup needed"; the pill only adds information
+  // while live work is pending with a configured provider.
   const showStatusPill = liveWorkPending && !setupNotice;
   const dateFallback = data.executedAt ?? data.createdAt;
   const counts = matchCounts(data, results);
   const countText = matchCountsText(data.status, data.resultCount, data.status === "partial" ? "saved" : data.provenance, counts);
-  // The first-screen message counts the same distinct-facility sets the lists show (and the header counts).
-  const message = results.length
-    ? firstScreenMessage(data.status, {
-        eligible: groups.eligible.length,
-        review: groups.review.length,
-        removed: groups.removed.length,
-        rejected: groups.rejected.length,
-        blocked: groups.blocked.length,
-      })
-    : null;
+  // R24: eligible vs callable — the eligible facilities with no phone route yet.
+  const callable = data.callableCount ?? groups.eligible.filter((r) => isCallable(r)).length;
+  const noNumber = counts && counts.eligible > 0 ? Math.max(0, counts.eligible - callable) : 0;
+
+  const reviewOnly = groups.eligible.length === 0 && groups.review.length > 0;
+  // A finished search with nothing eligible and nothing held: "0 matches", why, and Edit this search first.
+  const zero = data.status === "succeeded" && groups.eligible.length === 0 && groups.review.length === 0 && (!counts || counts.eligible + counts.review === 0);
+  const removedCount = results.length ? groups.removed.length : Math.max(0, data.removedCount ?? 0);
+  // Edit this search needs the run's input; a saved public-records list (editDraft null) has none.
+  const editable = data.editDraft !== null && data.inputKind !== "saved_records";
+  // The first-screen message for the other cases without an eligible row (live work pending, failed, removed-only).
+  const message =
+    results.length && !zero && !reviewOnly
+      ? firstScreenMessage(data.status, {
+          eligible: groups.eligible.length,
+          review: groups.review.length,
+          removed: groups.removed.length,
+          rejected: groups.rejected.length,
+          blocked: groups.blocked.length,
+        })
+      : null;
   // Eligible rows exist but none is a verified peer (all product comparisons, customers or introductions): say so.
   const peersNote = !message && groups.eligible.length ? noVerifiedPeersNote(groups.eligible.map((r) => r.matchKind)) : null;
   // Criteria the review no longer uses (the reference's only support failed validation), with the reason.
   const dropped = data.criteriaDropped ?? [];
-  // Held rows that still show a (qualified) kind tag: an identity hold shows none.
-  const heldWithKind = groups.review.filter((r) => heldKindText(r, heldReason(r)));
-  // Match kinds explained once, wherever kind tags are shown (beside the filters, or above the held rows when nothing
-  // is eligible): peer vs workflow comparison vs product comparison always (the distinction is the point, even when
-  // one kind is absent), plus any other kind present in this search.
+  // Match kinds explained once, under Match types: peer vs workflow comparison vs product comparison always (the
+  // distinction is the point, even when one kind is absent), plus any other kind present in this search.
   const helpKinds = (Object.keys(MATCH_KIND_LABEL) as MatchKind[]).filter(
-    (k) => CORE_HELP_KINDS.includes(k) || [...groups.eligible, ...groups.blocked, ...heldWithKind].some((r) => r.matchKind === k),
+    (k) => CORE_HELP_KINDS.includes(k) || [...groups.eligible, ...groups.blocked, ...groups.review].some((r) => r.matchKind === k),
   );
-  const kindTagsShown = groups.eligible.length + groups.blocked.length + heldWithKind.length > 0;
-  const kindHelp = helpKinds.length ? (
-    <details className={s.kindHelpBox} open={helpOpen} onToggle={(e) => setHelpOpen(e.currentTarget.open)}>
-      <summary>
-        <ChevronRight size={14} aria-hidden className={s.criteriaChevron} />
-        What the match types mean
-      </summary>
-      <dl id="match-kind-help" className={s.kindHelp}>
-        {helpKinds.map((k) => (
-          <div key={k}>
-            <dt>{MATCH_KIND_LABEL[k]}</dt>
-            <dd>{MATCH_KIND_HELP[k]}</dd>
+  const chipCount = activeFilterCount(filters);
+  const hasChips = options.kinds.length > 1 || filters.kinds.length > 0 || options.route.length > 0 || options.processes.length > 0;
+  const backHref = from === "calls" ? "/calls" : "/research";
+
+  const scopeItems: ReactNode[] = [
+    countText ? (
+      <span className={s.bigCount} data-field="match-counts">
+        {countText}
+        {noNumber > 0 ? ` · ${needNumberLabel(noNumber)}` : ""}
+      </span>
+    ) : null,
+    territoryName ? <span data-field="match-territory">{territoryName}</span> : null,
+    data.referenceBriefId ? (
+      <span>
+        Reference:{" "}
+        <Link href={briefHref(data.referenceBriefId)} className={s.metaLink}>
+          {data.referenceOrgName ?? "brief"}
+        </Link>
+      </span>
+    ) : data.referenceOrgName ? (
+      <span>Reference: {data.referenceOrgName}</span>
+    ) : null,
+    <ProvenanceBadge key="prov" provenance={data.provenance} date={data.executedAt ?? data.createdAt} demo={data.isDemo} />,
+    data.editedFromSearchId && data.editedFromName ? (
+      <Link href={searchHref(data.editedFromSearchId)} className={s.metaLink}>
+        {editedFromLabel(data.editedFromName)}
+      </Link>
+    ) : null,
+  ];
+
+  const heldSection = groups.review.length ? (
+    <section id="needs-review" className={s.group} aria-labelledby="needs-review-h">
+      <h2 id="needs-review-h" className={s.groupTitle}>
+        Needs review ({groups.review.length})
+      </h2>
+      {reviewOnly ? (
+        <p className={s.reviewOnlyLine} role="status" data-field="review-only">
+          {NOTHING_ELIGIBLE_CONFIRM_FIRST}
+        </p>
+      ) : null}
+      <p className={s.groupNote}>Held out of eligible counts and campaigns until the site and the evidence are confirmed. Open a record to confirm or reject it.</p>
+      {held.named.length ? (
+        <div className={s.results} data-field="held-named">
+          <ul className={s.resultList} aria-label="Needs review">
+            {held.named.map((r) => (
+              <ReviewRow key={r.id} r={r} searchId={data.id} dateFallback={dateFallback} onRemember={() => onRemember(r.facility.id)} linked={groups.linkedOn.get(r.facility.id)} now={now} />
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {held.sources.length ? (
+        <div className={s.subGroup} data-field="held-sources">
+          <h3 id="sources-needing-name" className={s.subGroupTitle}>
+            {SOURCES_NEEDING_NAME} ({held.sources.length})
+          </h3>
+          <p className={s.groupNote}>{SOURCES_NEEDING_NAME_NOTE}</p>
+          <div className={s.results}>
+            <ul className={s.resultList} aria-label={SOURCES_NEEDING_NAME}>
+              {held.sources.map((r) => (
+                <SourceRow key={r.id} r={r} searchId={data.id} dateFallback={dateFallback} onRemember={() => onRemember(r.facility.id)} linked={groups.linkedOn.get(r.facility.id)} now={now} />
+              ))}
+            </ul>
           </div>
-        ))}
-      </dl>
-    </details>
+        </div>
+      ) : null}
+    </section>
   ) : null;
 
   return (
     <main className={`app-main ${s.matchesMain}`}>
-      <Link href="/research" className={s.back}>
-        <ArrowLeft size={15} aria-hidden />
-        Research
+      <Link href={backHref} className={s.back}>
+        <ArrowLeft size={ICON} aria-hidden />
+        {from === "calls" ? BACK_TO_CALLS : BACK_TO_RESEARCH}
       </Link>
 
       <header className={s.searchHead}>
         <h1>{data.name}</h1>
         <div className={s.metaRow}>
-          {countText ? <span className={s.bigCount}>{countText}</span> : null}
-          {territoryName ? (
-            <span className="inline" style={{ gap: 4 }}>
-              <MapPinned size={14} aria-hidden />
-              {territoryName}
-            </span>
-          ) : null}
-          {data.referenceBriefId ? (
-            <span>
-              Reference:{" "}
-              <Link href={briefHref(data.referenceBriefId)} className={s.metaLink}>
-                {data.referenceOrgName ?? "brief"}
-              </Link>
-            </span>
-          ) : data.referenceOrgName ? (
-            <span>Reference: {data.referenceOrgName}</span>
-          ) : null}
+          <Dotted items={scopeItems} />
           {showStatusPill ? <StatusPill status={searchStatusLabel(data.status, liveReady)} title={run?.statusReason ?? undefined} /> : null}
-          <ProvenanceBadge provenance={data.provenance} date={data.executedAt ?? data.createdAt} demo={data.isDemo} />
           {run?.status === "running" || run?.status === "queued" ? <Spinner label={run.status === "queued" ? "Queued" : "Running"} /> : null}
           {run?.status === "failed" && run.canRetry && onRetry ? (
             <button type="button" className="btn btn-sm" onClick={() => onRetry(run)} disabled={retrying}>
-              {retrying ? <LoaderCircle size={14} className="spin" aria-hidden /> : <RotateCcw size={14} aria-hidden />}
+              {retrying ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : <RotateCcw size={ICON} aria-hidden />}
               Retry
             </button>
           ) : null}
+        </div>
+
+        {/* One help row: the criteria and the match-type definitions, closed at rest, and the guide chapter. */}
+        <div className={s.helpRow} data-field="help-row">
+          <button type="button" className={s.helpToggle} aria-expanded={criteriaOpen} aria-controls="match-criteria" onClick={() => setCriteriaOpen((v) => !v)}>
+            {MATCH_CRITERIA}
+            <ChevronDown size={ICON} aria-hidden className={s.helpChevron} />
+          </button>
+          <button type="button" className={s.helpToggle} aria-expanded={typesOpen} aria-controls="match-types" onClick={() => setTypesOpen((v) => !v)}>
+            {MATCH_TYPES}
+            <ChevronDown size={ICON} aria-hidden className={s.helpChevron} />
+          </button>
           {/* Operating guide chapter; ?from brings the rep back to this search (filters and selection are kept per tab). */}
           <Link href={guideHref("evaluate-matches", `/research/searches/${encodeURIComponent(data.id)}`)} className={s.metaLink}>
-            How to evaluate matches
+            {HOW_TO_EVALUATE}
           </Link>
         </div>
 
-        <details className={s.criteria}>
-          <summary>
-            <ChevronRight size={15} aria-hidden className={s.criteriaChevron} />
-            Match criteria
-          </summary>
-          <div className={s.criteriaBody}>
-            {queryText ? <p className={s.queryText}>“{queryText}”</p> : null}
-            {facts.length ? (
+        <div id="match-criteria" className={s.helpPanel} hidden={!criteriaOpen} data-field="match-criteria">
+          {queryText ? <p className={s.queryText}>“{queryText}”</p> : null}
+          {facts.length ? (
+            <>
+              <p className={s.detailLabel}>From the brief</p>
+              <ul className={s.plainList}>
+                {facts.map((fact, i) => (
+                  <li key={i}>{fact}</li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          <dl className={s.kv}>
+            {crit.description ? (
               <>
-                <p className={s.detailLabel}>From the brief</p>
-                <ul className={s.plainList}>
-                  {facts.map((fact, i) => (
-                    <li key={i}>{fact}</li>
-                  ))}
-                </ul>
+                <dt>Looking for</dt>
+                <dd>{crit.description}</dd>
               </>
             ) : null}
-            <dl className={s.kv}>
-              {crit.description ? (
-                <>
-                  <dt>Looking for</dt>
-                  <dd>{crit.description}</dd>
-                </>
-              ) : null}
-              {crit.productTerms.length ? (
-                <>
-                  <dt>Products</dt>
-                  <dd>{crit.productTerms.join(", ")}</dd>
-                </>
-              ) : null}
-              {crit.workSteps.length ? (
-                <>
-                  <dt>Work steps</dt>
-                  <dd>{crit.workSteps.join(", ")}</dd>
-                </>
-              ) : null}
-              {crit.facilityTypes.length ? (
-                <>
-                  <dt>Site types</dt>
-                  <dd>{crit.facilityTypes.map((t) => FACILITY_TYPE_LABEL[t]).join(", ")}</dd>
-                </>
-              ) : null}
-              {crit.excludeNames.length ? (
-                <>
-                  <dt>Excluded</dt>
-                  <dd>{crit.excludeNames.join(", ")}</dd>
-                </>
-              ) : null}
-              {data.territory?.zones.length ? (
-                <>
-                  <dt>Zones</dt>
-                  <dd>{data.territory.zones.map((z) => z.name).join(", ")}</dd>
-                </>
-              ) : null}
-              {run?.queries.length ? (
-                <>
-                  <dt>Queries</dt>
-                  <dd>
-                    <ul className={s.plainList}>
-                      {run.queries.map((qq, i) => (
-                        <li key={i} className="mono">
-                          {qq}
-                        </li>
-                      ))}
-                    </ul>
-                  </dd>
-                </>
-              ) : null}
-            </dl>
-            {dropped.length ? (
-              <div data-field="criteria-dropped">
-                <p className={s.detailLabel}>No longer used ({dropped.length})</p>
-                <ul className={s.plainList}>
-                  {dropped.map((d, i) => (
-                    <li key={i}>
-                      {d.text}
-                      <span className="small muted"> — {d.reason.replace(/^No longer used\s*[—-]\s*/, "")}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+            {crit.productTerms.length ? (
+              <>
+                <dt>Products</dt>
+                <dd>{crit.productTerms.join(", ")}</dd>
+              </>
             ) : null}
-          </div>
-        </details>
+            {crit.workSteps.length ? (
+              <>
+                <dt>Work steps</dt>
+                <dd>{crit.workSteps.join(", ")}</dd>
+              </>
+            ) : null}
+            {crit.facilityTypes.length ? (
+              <>
+                <dt>Site types</dt>
+                <dd>{crit.facilityTypes.map((t) => FACILITY_TYPE_LABEL[t]).join(", ")}</dd>
+              </>
+            ) : null}
+            {crit.excludeNames.length ? (
+              <>
+                <dt>Excluded</dt>
+                <dd>{crit.excludeNames.join(", ")}</dd>
+              </>
+            ) : null}
+            {data.territory?.zones.length ? (
+              <>
+                <dt>Zones</dt>
+                <dd>{data.territory.zones.map((z) => z.name).join(", ")}</dd>
+              </>
+            ) : null}
+            {run?.queries.length ? (
+              <>
+                <dt>Queries</dt>
+                <dd>
+                  <ul className={s.plainList}>
+                    {run.queries.map((qq, i) => (
+                      <li key={i} className="mono">
+                        {qq}
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </>
+            ) : null}
+          </dl>
+          {dropped.length ? (
+            <div data-field="criteria-dropped">
+              <p className={s.detailLabel}>No longer used ({dropped.length})</p>
+              <ul className={s.plainList}>
+                {dropped.map((d, i) => (
+                  <li key={i}>
+                    {d.text}
+                    <span className="small muted"> — {d.reason.replace(/^No longer used\s*[—-]\s*/, "")}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+
+        {/* One glossary, kept in the DOM while closed so the Match kind filter's aria-describedby resolves. */}
+        <div id="match-types" className={s.helpPanel} hidden={!typesOpen} data-field="match-types">
+          <dl className={s.kindHelp} data-field="match-definitions">
+            {MATCH_DEFINITIONS.map((d) => (
+              <div key={d.term}>
+                <dt>{d.term}</dt>
+                <dd>{d.text}</dd>
+              </div>
+            ))}
+          </dl>
+          <dl id="match-kind-help" className={s.kindHelp}>
+            {helpKinds.map((k) => (
+              <div key={k}>
+                <dt>{MATCH_KIND_LABEL[k]}</dt>
+                <dd>{MATCH_KIND_HELP[k]}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
       </header>
 
       {setupNotice ? (
         <div className={`notice notice-warn ${s.notice}`} role="status">
-          <KeyRound size={16} aria-hidden style={{ flex: "none", marginTop: 2 }} />
+          <KeyRound size={ICON} aria-hidden style={{ flex: "none", marginTop: 2 }} />
           <Link href="/settings">{setup}</Link>
         </div>
       ) : null}
@@ -397,21 +534,56 @@ export function MatchesBody({
       {run?.status === "blocked" && run.statusReason ? <div className={`notice notice-warn ${s.notice}`}>{run.statusReason}</div> : null}
       {actionError ? <ErrorNotice error={actionError} /> : null}
 
-      {results.length === 0 ? (
+      {zero ? (
+        // Zero-result recovery (B10 #edit-search): why it is empty, Edit this search, then what was removed.
+        <section id="edit-search" className={s.editSearch} aria-labelledby="edit-search-h">
+          <h2 id="edit-search-h" className={s.emptyTitle}>
+            {ZERO_MATCHES}
+          </h2>
+          <p className={s.emptyText}>{zeroResultReason(removedCount)}</p>
+          {groups.blocked.length ? <p className="small muted">{blockedGroupNote(groups.blocked)}</p> : null}
+          {data.searchedSummary ? <p className="small muted">{data.searchedSummary}</p> : null}
+          {territoryName ? <p className="small muted">Territory: {territoryName}</p> : null}
+          <div className={s.editActions}>
+            {editable ? (
+              <Link href={matchActionHref(data.id, "edit-form")} className="btn btn-primary" data-field="edit-search">
+                {EDIT_THIS_SEARCH}
+              </Link>
+            ) : (
+              <Link href="/research#find-similar" className="btn">
+                Find similar plants
+              </Link>
+            )}
+            {removedCount > 0 && groups.removed.length ? (
+              <a href="#removed-by-validation" className={s.metaLink} onClick={() => openHashTarget("removed-by-validation")}>
+                {SEE_WHAT_WAS_REMOVED}
+              </a>
+            ) : null}
+            {groups.blocked.length ? (
+              <a href="#not-eligible" className={s.metaLink}>
+                See them
+              </a>
+            ) : null}
+            {groups.rejected.length ? (
+              <a href="#rejected-by-rep" className={s.metaLink} onClick={() => openHashTarget("rejected-by-rep")}>
+                See what was rejected
+              </a>
+            ) : null}
+          </div>
+        </section>
+      ) : results.length === 0 ? (
         <div className={s.emptyBlock} data-field="empty">
           <p className={s.emptyTitle}>{emptyResultsText(data.status)}</p>
           {data.searchedSummary ? <p className="small muted">{data.searchedSummary}</p> : null}
           {territoryName ? <p className="small muted">Territory: {territoryName}</p> : null}
-          {data.status === "succeeded" ? (
-            <p>
-              <Link href="/research#find-similar" className={s.metaLink}>
-                Find similar plants
-              </Link>
-            </p>
-          ) : null}
         </div>
-      ) : (
+      ) : null}
+
+      {results.length ? (
         <>
+          {/* Nothing eligible but some held: the held list comes first, straight under the header. */}
+          {reviewOnly ? heldSection : null}
+
           {message ? (
             <div className={s.emptyBlock} role="status" data-field="first-screen-message">
               <p className={s.emptyTitle}>{message.title}</p>
@@ -430,13 +602,13 @@ export function MatchesBody({
                 </p>
               ) : message.jump === "removed" ? (
                 <p>
-                  <a href="#removed-by-validation" className={s.metaLink} onClick={() => openTarget("removed-by-validation")}>
-                    See what was removed
+                  <a href="#removed-by-validation" className={s.metaLink} onClick={() => openHashTarget("removed-by-validation")}>
+                    {SEE_WHAT_WAS_REMOVED}
                   </a>
                 </p>
               ) : message.jump === "rejected" ? (
                 <p>
-                  <a href="#rejected-by-rep" className={s.metaLink} onClick={() => openTarget("rejected-by-rep")}>
+                  <a href="#rejected-by-rep" className={s.metaLink} onClick={() => openHashTarget("rejected-by-rep")}>
                     See what was rejected
                   </a>
                 </p>
@@ -463,70 +635,91 @@ export function MatchesBody({
                   type="search"
                   className={`input ${s.searchInput}`}
                   placeholder="Filter by name, city, workflow"
-                  aria-label="Filter matches"
+                  aria-label={FILTER_MATCHES}
                   value={filters.text}
                   onChange={(e) => setFilters({ ...filters, text: e.target.value })}
                 />
-                {options.kinds.length > 1 || filters.kinds.length ? (
-                  <div className={s.filterGroup} role="group" aria-label="Match kind" aria-describedby={helpKinds.length ? "match-kind-help" : undefined}>
-                    {options.kinds.map((o) => (
-                      <button
-                        key={o.value}
-                        type="button"
-                        className="chip"
-                        aria-pressed={filters.kinds.includes(o.value)}
-                        onClick={() => setFilters({ ...filters, kinds: toggle(filters.kinds, o.value) })}
-                      >
-                        {o.label} <span className="count">{o.count}</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                {options.route.length ? (
-                  <div className={s.filterGroup} role="group" aria-label="Phone route">
-                    {options.route.map((o) => (
-                      <button
-                        key={o.value}
-                        type="button"
-                        className="chip"
-                        aria-pressed={filters.route.includes(o.value)}
-                        onClick={() => setFilters({ ...filters, route: toggle(filters.route, o.value) })}
-                      >
-                        {o.label} <span className="count">{o.count}</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                {options.processes.length ? (
-                  <details className={s.processFilter}>
-                    <summary>
-                      Process{filters.processes.length ? ` · ${filters.processes.length} on` : ""}
-                      <ChevronRight size={14} aria-hidden className={s.criteriaChevron} />
-                    </summary>
-                    <div className={s.filterGroup} role="group" aria-label="Process">
-                      {options.processes.map((o) => (
-                        <button
-                          key={o.value}
-                          type="button"
-                          className="chip"
-                          aria-pressed={filters.processes.includes(o.value)}
-                          onClick={() => setFilters({ ...filters, processes: toggle(filters.processes, o.value) })}
-                        >
-                          {o.label} <span className="count">{o.count}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </details>
-                ) : null}
-                {hasActiveFilters(filters) ? (
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFilters(EMPTY_FILTERS)}>
-                    <X size={14} aria-hidden />
-                    Clear filters
+                {hasChips ? (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${s.filtersToggle}`}
+                    aria-expanded={filtersOpen}
+                    aria-controls="filter-panel"
+                    data-field="filters-toggle"
+                    onClick={() => setFiltersOpen((v) => !v)}
+                  >
+                    {filtersLabel(chipCount)}
+                    <ChevronDown size={ICON} aria-hidden className={s.helpChevron} />
                   </button>
                 ) : null}
+                {chipCount > 0 ? (
+                  <button type="button" className={`btn btn-ghost btn-sm ${s.filtersClear}`} onClick={clearChips}>
+                    {CLEAR}
+                  </button>
+                ) : null}
+                {hasChips || hasActiveFilters(filters) ? (
+                  <div id="filter-panel" className={s.filterPanel} data-open={filtersOpen || undefined}>
+                    {options.kinds.length > 1 || filters.kinds.length ? (
+                      <div className={s.filterGroup} role="group" aria-label="Match kind" aria-describedby="match-kind-help">
+                        {options.kinds.map((o) => (
+                          <button
+                            key={o.value}
+                            type="button"
+                            className="chip"
+                            aria-pressed={filters.kinds.includes(o.value)}
+                            onClick={() => setFilters({ ...filters, kinds: toggle(filters.kinds, o.value) })}
+                          >
+                            {o.label} <span className="count">{o.count}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                    {options.route.length ? (
+                      <div className={s.filterGroup} role="group" aria-label="Phone route">
+                        {options.route.map((o) => (
+                          <button
+                            key={o.value}
+                            type="button"
+                            className="chip"
+                            aria-pressed={filters.route.includes(o.value)}
+                            onClick={() => setFilters({ ...filters, route: toggle(filters.route, o.value) })}
+                          >
+                            {o.label} <span className="count">{o.count}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                    {options.processes.length ? (
+                      <details className={s.processFilter}>
+                        <summary>
+                          Process{filters.processes.length ? ` · ${filters.processes.length} on` : ""}
+                          <ChevronDown size={ICON} aria-hidden className={s.criteriaChevron} />
+                        </summary>
+                        <div className={s.filterGroup} role="group" aria-label="Process">
+                          {options.processes.map((o) => (
+                            <button
+                              key={o.value}
+                              type="button"
+                              className="chip"
+                              aria-pressed={filters.processes.includes(o.value)}
+                              onClick={() => setFilters({ ...filters, processes: toggle(filters.processes, o.value) })}
+                            >
+                              {o.label} <span className="count">{o.count}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </details>
+                    ) : null}
+                    {hasActiveFilters(filters) ? (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFilters(EMPTY_FILTERS)}>
+                        {CLEAR_FILTERS}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
-              {kindHelp}
 
+              {/* One shared grid (--cols): the header labels sit on the same tracks as every row's cells. */}
               <div className={s.results}>
                 <div className={s.resultsHead}>
                   <label className={s.checkCell}>
@@ -539,12 +732,16 @@ export function MatchesBody({
                       disabled={visible.length === 0}
                     />
                   </label>
-                  <span>
-                    Facility{" "}
-                    <span className="tnum">· {visible.length === groups.eligible.length ? groups.eligible.length : `${visible.length} of ${groups.eligible.length}`}</span>
+                  <span className={`${s.colLabel} ${s.colFacility} tnum`} data-col="facility">
+                    {facilityColumnLabel(visible.length, groups.eligible.length)}
                   </span>
-                  <span className={s.colLabel}>Why it fits</span>
-                  <span className={s.colLabel}>Route and next step</span>
+                  <span className={s.colLabel} data-col="why">
+                    {WHY_IT_FITS}
+                  </span>
+                  <span className={s.colLabel} data-col="route">
+                    {CONTACT_ROUTE}
+                  </span>
+                  <span className={s.colLabel} data-col="details" aria-hidden="true" />
                 </div>
                 <ul className={s.resultList} aria-label="Matches">
                   {visible.map((r) => (
@@ -559,6 +756,7 @@ export function MatchesBody({
                       searchId={data.id}
                       linked={groups.linkedOn.get(r.facility.id)}
                       outsideFilters={revealSelected && !filteredIds.has(r.id)}
+                      listProvenance={data.provenance}
                       now={now}
                     />
                   ))}
@@ -568,7 +766,7 @@ export function MatchesBody({
                 <EmptyState
                   action={
                     <button type="button" className="btn btn-sm" onClick={() => setFilters(EMPTY_FILTERS)}>
-                      Clear filters
+                      {CLEAR_FILTERS}
                     </button>
                   }
                 >
@@ -577,32 +775,14 @@ export function MatchesBody({
                 </EmptyState>
               ) : null}
             </>
-          ) : kindTagsShown ? (
-            // Nothing eligible, but held or blocked rows still carry kind tags: the definitions sit right above them.
-            kindHelp
           ) : null}
 
-          {groups.review.length ? (
-            <section id="needs-review" className={s.group} aria-labelledby="needs-review-h">
-              <h2 id="needs-review-h" className={s.groupTitle}>
-                <CircleAlert size={18} aria-hidden />
-                Needs review ({groups.review.length})
-              </h2>
-              <p className={s.groupNote}>Held out of eligible counts and campaigns until the site and the evidence are confirmed. Open a record to confirm or reject it.</p>
-              <div className={s.results}>
-                <ul className={s.resultList} aria-label="Needs review">
-                  {groups.review.map((r) => (
-                    <ReviewRow key={r.id} r={r} searchId={data.id} dateFallback={dateFallback} onRemember={() => onRemember(r.facility.id)} linked={groups.linkedOn.get(r.facility.id)} now={now} />
-                  ))}
-                </ul>
-              </div>
-            </section>
-          ) : null}
+          {!reviewOnly ? heldSection : null}
 
           {groups.blocked.length ? (
             <section id="not-eligible" className={s.group} aria-labelledby="not-eligible-h">
               <h2 id="not-eligible-h" className={s.groupTitle}>
-                <ShieldBan size={18} aria-hidden />
+                <ShieldBan size={ICON_LG} aria-hidden />
                 {blockedGroupTitle(groups.blocked)}
               </h2>
               <p className={s.groupNote}>{blockedGroupNote(groups.blocked)}</p>
@@ -620,6 +800,7 @@ export function MatchesBody({
                       searchId={data.id}
                       linked={groups.linkedOn.get(r.facility.id)}
                       block={contactBlock(r)}
+                      listProvenance={data.provenance}
                       now={now}
                     />
                   ))}
@@ -631,10 +812,7 @@ export function MatchesBody({
           {/* One row per site (a same-site record is named on its row), so the count is distinct facilities. */}
           {groups.removed.length ? (
             <details id="removed-by-validation" className={s.removed}>
-              <summary>
-                <ChevronRight size={15} aria-hidden className={s.criteriaChevron} />
-                Removed by validation ({groups.removed.length})
-              </summary>
+              <summary>Removed by validation ({groups.removed.length})</summary>
               <p className={s.groupNote}>Kept for the record, not counted: the only evidence for these matches did not hold up.</p>
               <ul className={s.removedList}>
                 {groups.removed.map((r) => (
@@ -646,10 +824,7 @@ export function MatchesBody({
 
           {groups.rejected.length ? (
             <details id="rejected-by-rep" className={s.removed}>
-              <summary>
-                <ChevronRight size={15} aria-hidden className={s.criteriaChevron} />
-                Rejected by a rep ({groups.rejected.length})
-              </summary>
+              <summary>Rejected by a rep ({groups.rejected.length})</summary>
               <p className={s.groupNote}>Kept for the record, not counted: a rep rejected these matches or their sites. Their sources, notes and history are kept.</p>
               <ul className={s.removedList}>
                 {groups.rejected.map((r) => (
@@ -660,46 +835,12 @@ export function MatchesBody({
           ) : null}
 
           {selected.size > 0 || addResult ? (
-            <div className={s.selectionBar} role="region" aria-label="Selection" ref={selectionBarRef}>
+            <div className={s.selectionBar} role="region" aria-label="Selection" ref={selectionBarRef} data-field="selection-bar" onKeyDown={onBarKey}>
               {selected.size > 0 ? (
                 <>
-                  <div className={s.selectionLine}>
-                    <span className="strong tnum">{selected.size} selected</span>
-                    {sel.hidden.length ? (
-                      <>
-                        <span className={s.hiddenNote} data-field="hidden-selection">
-                          · {hiddenSelectionText(sel.hidden.length)}
-                        </span>
-                        {onRevealSelected ? (
-                          <button type="button" className="btn btn-sm" onClick={() => onRevealSelected(true)}>
-                            Show them
-                          </button>
-                        ) : null}
-                      </>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      aria-expanded={reviewOpen}
-                      aria-controls="selection-review"
-                      onClick={() => setReviewOpen((v) => !v)}
-                    >
-                      Review selection
-                    </button>
-                    <span className={s.barActions}>
-                      {/* The add result (added / already there / held for review, Open call queue) is shown once, below. */}
-                      <AddToCampaign facilityIds={[...selected]} fromSearchId={data.id} onAdded={onAdded} resultPlacement="none" />
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => onSelected(new Set())}>
-                        Clear selection
-                      </button>
-                    </span>
-                  </div>
-                  <p className={s.willAdd} data-field="will-add">
-                    Add to campaign adds {plural(selected.size, "facility", "facilities")}: {selectionNames(selectedNames)}
-                    {sel.hidden.length ? ` (${sel.hidden.length} hidden by filters)` : ""}.
-                  </p>
-                  {reviewOpen ? (
-                    <ul id="selection-review" className={s.selectionList} aria-label="Selected facilities">
+                  {/* The selected names, Remove and Clear selection, behind the "{n} selected" toggle. */}
+                  <div id="selection-panel" className={s.selectionPanel} hidden={!selectionOpen} data-field="selection-panel">
+                    <ul className={s.selectionList} aria-label={SELECTED_FACILITIES}>
                       {[...selected].map((fid) => (
                         <li key={fid}>
                           <span>{nameOf.get(fid) ?? fid}</span>
@@ -710,7 +851,49 @@ export function MatchesBody({
                         </li>
                       ))}
                     </ul>
-                  ) : null}
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => onSelected(new Set())}>
+                      {CLEAR_SELECTION}
+                    </button>
+                  </div>
+                  <div className={s.selectionLine}>
+                    <button
+                      ref={selectionToggle}
+                      type="button"
+                      className={`btn btn-ghost btn-sm ${s.selectionToggle}`}
+                      aria-expanded={selectionOpen}
+                      aria-controls="selection-panel"
+                      data-action="selection-toggle"
+                      onClick={() => setSelectionOpen((v) => !v)}
+                    >
+                      <span className="tnum">{selectedCountLabel(selected.size)}</span>
+                      <ChevronDown size={ICON} aria-hidden className={s.helpChevron} />
+                    </button>
+                    {sel.hidden.length ? (
+                      <span className={s.hiddenNote} data-field="hidden-selection">
+                        · {hiddenByFiltersLabel(sel.hidden.length)}
+                        {onRevealSelected ? (
+                          <>
+                            {" "}
+                            <button type="button" className="text-button" onClick={() => onRevealSelected(true)}>
+                              {SHOW_HIDDEN}
+                            </button>
+                          </>
+                        ) : null}
+                      </span>
+                    ) : null}
+                    <span className={s.barActions}>
+                      {/* The add result (added / already there / held for review, Open call queue) is shown once, below. */}
+                      <AddToCampaign
+                        facilityIds={[...selected]}
+                        fromSearchId={data.id}
+                        suggestedName={data.name}
+                        trigger="compact"
+                        size="sm"
+                        onAdded={onAdded}
+                        resultPlacement="none"
+                      />
+                    </span>
+                  </div>
                 </>
               ) : null}
               {/* What the server actually did: added / already there / held for review (with each reason) / same-site
@@ -719,7 +902,7 @@ export function MatchesBody({
             </div>
           ) : null}
         </>
-      )}
+      ) : null}
     </main>
   );
 }
@@ -766,7 +949,11 @@ export function SavedSearchView({ id }: { id: string }) {
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [last, setLast] = useState<string | null>(null);
   const [revealSelected, setRevealSelected] = useState(false);
+  const [from, setFrom] = useState<"calls" | null>(null);
   const restored = useRef(false);
+  const pendingScroll = useRef<number | null>(null);
+  /** Set when the rep opens a facility; the persist effect keeps it so the re-render from setLast doesn't drop it. */
+  const leaveScroll = useRef<number | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [addResult, setAddResult] = useState<AddMembersResponse | null>(null);
@@ -774,20 +961,48 @@ export function SavedSearchView({ id }: { id: string }) {
   const runActive = !!data?.run && isRunActive(data.run);
   useEffect(() => setPoll(runActive), [runActive]);
 
-  // Restore filters/selection when Nick comes back from a facility (per tab, per search).
+  // ?from=calls: the back link returns to Calls (B10). Read once from the URL; the page stays read-only on load.
+  useEffect(() => {
+    setFrom(new URLSearchParams(window.location.search).get("from") === "calls" ? "calls" : null);
+  }, []);
+
+  // Restore filters/selection when the rep comes back from a facility (per tab, per search).
   useEffect(() => {
     const st = readStored(id);
     if (st) {
       setFilters(st.filters);
       setSelected(new Set(st.selected));
       setLast(st.last);
+      pendingScroll.current = st.scrollY ?? null;
     }
     restored.current = true;
   }, [id]);
+  // Back from a facility: once the list has rendered (with the restored filters), return to where the rep was. A hash
+  // target (#needs-review …) wins. The saved position is used once: the persist effect stores only `leaveScroll`.
+  const listReady = !!data;
+  useEffect(() => {
+    if (!listReady || pendingScroll.current == null) return;
+    const y = pendingScroll.current;
+    if (window.location.hash) {
+      pendingScroll.current = null;
+      return;
+    }
+    // Two frames: the restored filters and the rows commit and lay out first. Cleared inside, so a re-run is a no-op.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (pendingScroll.current !== y) return;
+        pendingScroll.current = null;
+        window.scrollTo(0, y);
+      }),
+    );
+  }, [listReady]);
   useEffect(() => {
     if (!restored.current) return;
-    writeStored(id, { filters, selected: [...selected], last });
+    writeStored(id, { filters, selected: [...selected], last, scrollY: leaveScroll.current });
   }, [id, filters, selected, last]);
+
+  // #needs-review, #sources-needing-name, #edit-search, #removed-by-validation: open, scroll below the header, focus.
+  useHashTarget(!!data);
 
   // Only eligible rows can be selected: drop selections that left the result set or are now held for review.
   const selectable = useMemo(() => new Set(groupResults(data?.results ?? []).eligible.map((r: SearchResultView) => r.facility.id)), [data?.results]);
@@ -802,8 +1017,9 @@ export function SavedSearchView({ id }: { id: string }) {
   const barRef = useBarSpace((selected.size > 0 || !!addResult) && !!data?.results.length);
 
   const rememberFacility = (fid: string) => {
+    leaveScroll.current = Math.round(window.scrollY);
     setLast(fid);
-    writeStored(id, { filters, selected: [...selected], last: fid });
+    writeStored(id, { filters, selected: [...selected], last: fid, scrollY: leaveScroll.current });
   };
 
   const retryRun = async (run: RunView) => {
@@ -828,11 +1044,12 @@ export function SavedSearchView({ id }: { id: string }) {
   };
 
   if (!data) {
+    const backHref = from === "calls" ? "/calls" : "/research";
     return (
       <main className="app-main">
-        <Link href="/research" className={s.back}>
-          <ArrowLeft size={15} aria-hidden />
-          Research
+        <Link href={backHref} className={s.back}>
+          <ArrowLeft size={ICON} aria-hidden />
+          {from === "calls" ? BACK_TO_CALLS : BACK_TO_RESEARCH}
         </Link>
         {q.error ? (
           q.error.status === 404 ? (
@@ -866,6 +1083,7 @@ export function SavedSearchView({ id }: { id: string }) {
       addResult={addResult}
       onDismissAddResult={() => setAddResult(null)}
       selectionBarRef={barRef}
+      from={from}
     />
   );
 }

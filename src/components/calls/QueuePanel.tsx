@@ -6,7 +6,7 @@
  * The server orders the queue: due callbacks first, then referrals, then new research-backed prospects.
  */
 import Link from "next/link";
-import { useEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import {
   ArrowUp,
   ArrowDown,
@@ -26,7 +26,9 @@ import {
 import type { QueueItem, QueueView } from "@/lib/api-types";
 import type { QueueBucket } from "@/lib/types";
 import { EmptyState } from "@/components/ui";
-import { CRM_LABEL, FACILITY_REVIEW_LABEL, NEEDS_NUMBER_LABEL, PROVENANCE_LABEL } from "@/lib/client/vocabulary";
+import { CRM_LABEL, FACILITY_REVIEW_LABEL, NEEDS_NUMBER_LABEL, PROVENANCE_LABEL, UPCOMING_CALLBACK, UPCOMING_CALLBACKS_GROUP, referredByLabel, startWithCallbackLabel } from "@/lib/client/vocabulary";
+import { fmtShortDate } from "@/lib/client/format";
+import { ICON } from "@/components/ui/icons";
 import { QUEUE_CHIPS, dueCallbacksNeedingNumber, groupQueue, matchesChip, notInQueueState, outcomeLabel, placeLabel, queueNow, type QueueChip, type QueueEmpty } from "./queue";
 import { fmtCallbackWhen } from "./outcome";
 import { isModifiedClick } from "./browser";
@@ -51,13 +53,17 @@ interface Props {
   empty?: QueueEmpty | null;
   /** Clears the chip filter ("Show all" in a filtered empty state). */
   onShowAll?: () => void;
+  /** Phone: replaces the list's empty message (a worked-through campaign's Calls start). */
+  emptySlot?: ReactNode;
+  /** The queue's clock, for the callback start button's day words. */
+  now?: Date;
   hrefFor: (facilityId: string) => string;
   onSelect: (item: QueueItem) => void;
   onSkip: (item: QueueItem, undo?: boolean) => void;
   onMove: (item: QueueItem, delta: number | "top") => void;
 }
 
-export function QueuePanel({ queue, chip, selectedId, busyId, autoScroll, showEmptyAction, empty, onShowAll, hrefFor, onSelect, onSkip, onMove }: Props) {
+export function QueuePanel({ queue, chip, selectedId, busyId, autoScroll, showEmptyAction, empty, onShowAll, emptySlot, now, hrefFor, onSelect, onSkip, onMove }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const groups = useMemo(() => groupQueue(queue.items), [queue.items]);
   const position = useMemo(() => new Map(groups.pending.map((it, i) => [it.facilityId, i + 1])), [groups.pending]);
@@ -99,8 +105,32 @@ export function QueuePanel({ queue, chip, selectedId, busyId, autoScroll, showEm
   };
   const shownEmpty: QueueEmpty = filtered || showEmptyAction ? (empty ?? fallback) : { title: "Nothing to call", detail: null, action: null };
 
+  // Phone list: when the first call is a due callback, one button starts with it (K11).
+  const first = pending[0] ?? null;
+  const dueFirst = showEmptyAction && chip === "all" && first?.bucket === "due_callback" && first.dueFollowUp ? first : null;
+  const clock = now ?? queueNow(queue);
+
   return (
     <div ref={rootRef} className={s.queue} onKeyDown={onKeyDown}>
+      {dueFirst ? (
+        <div className={s.startCallback}>
+          <a
+            href={hrefFor(dueFirst.facilityId)}
+            className="btn btn-primary"
+            data-action="start-with-callback"
+            onClick={(e) => {
+              if (isModifiedClick(e)) return;
+              e.preventDefault();
+              onSelect(dueFirst);
+            }}
+          >
+            {startWithCallbackLabel(
+              fmtCallbackWhen(dueFirst.dueFollowUp!.dueAt, dueFirst.dueFollowUp!.dueTimezone, clock),
+              dueFirst.contact.name || dueFirst.facilityName || dueFirst.operatorName || "Unnamed facility",
+            )}
+          </a>
+        </div>
+      ) : null}
       {pending.length ? (
         <ol className={s.qlist} aria-label="To call">
           {pending.map((it) => (
@@ -145,14 +175,14 @@ export function QueuePanel({ queue, chip, selectedId, busyId, autoScroll, showEm
         </ol>
       ) : (
         <div className={s.qempty}>
-          <QueueEmptyState empty={shownEmpty} onShowAll={onShowAll} small />
+          {showEmptyAction && emptySlot && !filtered ? emptySlot : <QueueEmptyState empty={shownEmpty} onShowAll={onShowAll} small />}
         </div>
       )}
 
       {skipped.length ? (
         <details className={s.group} open={selectedGroup === "skipped" || undefined}>
           <summary>
-            <ChevronRight size={14} aria-hidden className={s.chev} />
+            <ChevronRight size={ICON} aria-hidden className={s.chev} />
             Skipped <span className="tnum">({skipped.length})</span>
           </summary>
           <ol className={s.qlist} aria-label="Skipped">
@@ -167,7 +197,7 @@ export function QueuePanel({ queue, chip, selectedId, busyId, autoScroll, showEm
                 onSelect={onSelect}
                 note={
                   <>
-                    <SkipForward size={14} aria-hidden /> Skipped
+                    <SkipForward size={ICON} aria-hidden /> Skipped
                   </>
                 }
                 actions={
@@ -191,7 +221,7 @@ export function QueuePanel({ queue, chip, selectedId, busyId, autoScroll, showEm
       {done.length ? (
         <details className={s.group} open={selectedGroup === "done" || undefined}>
           <summary>
-            <ChevronRight size={14} aria-hidden className={s.chev} />
+            <ChevronRight size={ICON} aria-hidden className={s.chev} />
             Done <span className="tnum">({done.length})</span>
           </summary>
           <ol className={s.qlist} aria-label="Done">
@@ -206,7 +236,7 @@ export function QueuePanel({ queue, chip, selectedId, busyId, autoScroll, showEm
                 onSelect={onSelect}
                 note={
                   <>
-                    <CircleCheck size={14} aria-hidden /> Logged{it.lastTouch ? ` · ${outcomeLabel(it.lastTouch.outcome)}` : ""}
+                    <CircleCheck size={ICON} aria-hidden /> Logged{it.lastTouch ? ` · ${outcomeLabel(it.lastTouch.outcome)}` : ""}
                   </>
                 }
               />
@@ -258,14 +288,14 @@ function Row({
           {place ? <span>{place}</span> : <span className="faint">City ?</span>}
           {item.provenance === "fixture" ? (
             <span className={s.tag}>
-              <FlaskConical size={12} aria-hidden /> {PROVENANCE_LABEL.fixture}
+              <FlaskConical size={ICON} aria-hidden /> {PROVENANCE_LABEL.fixture}
             </span>
           ) : null}
         </span>
         <span className={s.qreason}>
           {note ?? (
             <>
-              <b.icon size={14} aria-hidden />
+              <b.icon size={ICON} aria-hidden />
               <span className="sr-only">{b.label}: </span>
               <span>{item.shortReason}</span>
             </>
@@ -277,21 +307,32 @@ function Row({
   );
 }
 
-/** One message and one next action (queueEmptyState). Used in the queue column and the brief column. */
-export function QueueEmptyState({ empty, onShowAll, small }: { empty: QueueEmpty; onShowAll?: () => void; small?: boolean }) {
+/**
+ * One message and one next action (queueEmptyState). Used in the queue column and the brief column; `page` renders it
+ * as the page-level composition (heading at the h1's x) when the queue has nothing at all and no start view loaded.
+ */
+export function QueueEmptyState({ empty, onShowAll, small, page }: { empty: QueueEmpty; onShowAll?: () => void; small?: boolean; page?: boolean }) {
   const a = empty.action;
   let action: React.ReactNode = undefined;
+  const cls = page ? "btn btn-primary" : `btn ${small ? "btn-sm" : ""}`;
   if (a && "href" in a) {
     action = (
-      <Link href={a.href} className={`btn ${small ? "btn-sm" : ""}`}>
+      <Link href={a.href} className={cls}>
         {a.label}
       </Link>
     );
   } else if (a && onShowAll) {
     action = (
-      <button type="button" className={`btn ${small ? "btn-sm" : ""}`} onClick={onShowAll}>
+      <button type="button" className={cls} onClick={onShowAll}>
         {a.label}
       </button>
+    );
+  }
+  if (page) {
+    return (
+      <EmptyState title={empty.title} action={action} state="queue">
+        {empty.detail}
+      </EmptyState>
     );
   }
   return (
@@ -378,14 +419,15 @@ export function Excluded({ excluded, now = new Date() }: { excluded: QueueView["
       {excluded.futureCallbacks.length ? (
         <details className={s.group}>
           <summary>
-            <ChevronRight size={14} aria-hidden className={s.chev} />
-            Upcoming callbacks <span className="tnum">({excluded.futureCallbacks.length})</span>
+            <ChevronRight size={ICON} aria-hidden className={s.chev} />
+            {UPCOMING_CALLBACKS_GROUP} <span className="tnum">({excluded.futureCallbacks.length})</span>
           </summary>
           <ul className={s.exList}>
             {excluded.futureCallbacks.map((fu) => (
-              <li key={fu.id}>
+              <li key={fu.id} data-field="upcoming-callback">
                 <span className={s.exWhen}>
-                  <CalendarClock size={14} aria-hidden />
+                  <CalendarClock size={ICON} aria-hidden />
+                  <span className="sr-only">{UPCOMING_CALLBACK}: </span>
                   <time className="tnum" dateTime={fu.dueAt}>
                     {when(fu.dueAt, fu.dueTimezone)}
                   </time>
@@ -394,7 +436,8 @@ export function Excluded({ excluded, now = new Date() }: { excluded: QueueView["
                 <Link href={`/facilities/${fu.facilityId}`} className={s.exName}>
                   {fu.facilityName}
                 </Link>
-                <span className="muted">{[fu.contactLabel, fu.action].filter(Boolean).join(" · ")}</span>
+                <span className="muted">{upcomingWho(fu)}</span>
+                {fu.priorNotes ? <span className={s.exNote1}>{fu.priorNotes}</span> : null}
               </li>
             ))}
           </ul>
@@ -403,8 +446,8 @@ export function Excluded({ excluded, now = new Date() }: { excluded: QueueView["
       {needsReview.length ? (
         <details className={s.group} data-excluded="needs-review">
           <summary>
-            <ChevronRight size={14} aria-hidden className={s.chev} />
-            <CircleHelp size={14} aria-hidden />
+            <ChevronRight size={ICON} aria-hidden className={s.chev} />
+            <CircleHelp size={ICON} aria-hidden />
             {NEEDS_REVIEW} <span className="tnum">({needsReview.length})</span>
           </summary>
           <p className={s.exNote}>
@@ -426,7 +469,7 @@ export function Excluded({ excluded, now = new Date() }: { excluded: QueueView["
       {excluded.needsContactRoute.length ? (
         <details className={s.group} open={heldDue || undefined} data-excluded="needs-number">
           <summary>
-            <ChevronRight size={14} aria-hidden className={s.chev} />
+            <ChevronRight size={ICON} aria-hidden className={s.chev} />
             {NEEDS_NUMBER_LABEL} <span className="tnum">({excluded.needsContactRoute.length})</span>
           </summary>
           <ul className={s.exList}>
@@ -446,7 +489,7 @@ export function Excluded({ excluded, now = new Date() }: { excluded: QueueView["
       {excluded.customers.length ? (
         <details className={s.group}>
           <summary>
-            <ChevronRight size={14} aria-hidden className={s.chev} />
+            <ChevronRight size={ICON} aria-hidden className={s.chev} />
             {CRM_LABEL.customer}s <span className="tnum">({excluded.customers.length})</span>
           </summary>
           <ul className={s.exList}>
@@ -464,6 +507,15 @@ export function Excluded({ excluded, now = new Date() }: { excluded: QueueView["
       {counts.length ? <p className={`${s.exCounts} tnum`}>{counts.join(" · ")}</p> : null}
     </section>
   );
+}
+
+/**
+ * Who an upcoming callback is with, in the due banner's words: "Dana — Fulfillment lead · Referred by Maria on Nov 18 ·
+ * Call back Dana" (person, referrer, agreed action).
+ */
+export function upcomingWho(fu: QueueView["excluded"]["futureCallbacks"][number]): string {
+  const referrer = fu.referrer?.trim() ? referredByLabel(fu.referrer.trim(), fmtShortDate(fu.createdAt)) : null;
+  return [fu.contactLabel, referrer, fu.action].filter(Boolean).join(" · ");
 }
 
 function cssEscape(v: string): string {

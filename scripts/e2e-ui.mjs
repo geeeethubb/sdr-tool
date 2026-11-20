@@ -120,9 +120,35 @@ try {
   await page.getByText("No handoffs yet").waitFor({ timeout: 15000 }).catch(() => {});
   const openCalls = page.getByRole("link", { name: "Open Calls" });
   c.ok("empty Handoffs: No handoffs yet, with Open Calls", (await page.getByText("No handoffs yet").isVisible()) && (await openCalls.getAttribute("href")) === "/calls");
+  // Empty Calls (pilot UC1, K12): one empty state whose primary action comes from GET /api/calls/start; opening it
+  // never adds or dials (the only write is the call block the Calls screen opens on load).
+  const writes = [];
+  const onWrite = (r) => {
+    if (r.method() !== "GET" && r.url().startsWith(srv.url) && !/\/api\/queue\/block$/.test(new URL(r.url()).pathname)) writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
+  };
+  page.on("request", onWrite);
+  await page.goto(srv.url + "/calls");
+  const callsStart = page.locator('[data-field="calls-start"]');
+  await callsStart.waitFor({ timeout: 20000 }).catch(() => {});
+  const startPrimary = page.locator('[data-action="calls-start-primary"]').first();
+  const startText = (await startPrimary.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
+  const startHref = await startPrimary.getAttribute("href").catch(() => null);
+  c.ok(
+    "empty Calls: one empty state with one primary action into Research (Review N eligible in <search> or Find plants)",
+    (await page.locator("[data-empty-state]").count()) === 1 && (/^Review \d+ eligible in .+/.test(startText) || startText === "Find plants") && /^\/research/.test(startHref ?? "") && (await page.locator("main .btn-primary").count()) === 1,
+    { startText, startHref, emptyStates: await page.locator("[data-empty-state]").count() },
+  );
+  await shot(page, "d00-calls-empty");
+  page.off("request", onWrite);
+  c.ok("empty Calls wrote nothing (no add, no dial)", writes.length === 0, writes);
   await page.goto(srv.url + "/campaigns");
   await page.getByText("No campaigns yet").waitFor({ timeout: 15000 }).catch(() => {});
-  c.ok("empty Campaigns: one entry into Research", (await page.getByText("No campaigns yet").isVisible()) && (await page.getByRole("link", { name: "Find facilities in Research" }).isVisible()));
+  const campPrimary = page.locator("[data-empty-state] a.btn-primary").first();
+  c.ok(
+    "empty Campaigns: one entry into Research (the Calls start primary)",
+    (await page.getByText("No campaigns yet").isVisible()) && (await page.locator("[data-empty-state]").count()) === 1 && /^\/research/.test((await campPrimary.getAttribute("href").catch(() => "")) ?? ""),
+    { primary: await campPrimary.innerText().catch(() => null), href: await campPrimary.getAttribute("href").catch(() => null) },
+  );
   await page.getByText("Create an empty campaign").click();
   await page.getByLabel("Campaign name").fill("Empty list (test)");
   await page.getByRole("button", { name: "New campaign" }).click();
@@ -141,7 +167,7 @@ try {
   const searchHref = (slot) => `/research/searches/${settled.runs.find((r) => r.slot === slot).savedSearchId}`;
   await page.waitForTimeout(2500); // UI polls every 2s
   const doneText = await page.locator("body").innerText();
-  c.ok("rows show real match counts", (doneText.match(/\d+ match(es)?/g) ?? []).length >= 3, doneText.slice(0, 600));
+  c.ok("rows show real match counts (View N eligible / Review N held / 0 matches)", (doneText.match(/\b(View \d+ eligible|Review \d+ held|0 matches|View \d+ match(es)?)\b/g) ?? []).length >= 3, doneText.slice(0, 600));
   await shot(page, "d02-research-done");
 
   // Open World Pantry's East Bay matches.
@@ -157,8 +183,14 @@ try {
   const addBtn = page.getByRole("button", { name: /Add to campaign/ }).first();
   c.ok("selecting results reveals Add to campaign", await addBtn.isVisible());
   await addBtn.click();
-  await page.getByRole("dialog").getByPlaceholder("Campaign name").fill("Thursday East Bay block");
-  await page.getByRole("dialog").getByRole("button", { name: "Create" }).click();
+  const dlgName = page.getByRole("dialog").locator('[data-field="campaign-name"]');
+  await dlgName.waitFor({ timeout: 10000 });
+  await page.waitForFunction(() => !!document.querySelector('[data-field="campaign-name"]')?.value, null, { timeout: 10000 }).catch(() => {});
+  const suggested = await dlgName.inputValue();
+  const commitLabel = ((await page.getByRole("dialog").locator('[data-action="create-campaign"]').innerText()) ?? "").replace(/\s+/g, " ").trim();
+  c.ok("the dialog prefills the stored search name and says \"Create campaign with 2 facilities\"", suggested.length > 0 && commitLabel === "Create campaign with 2 facilities", { suggested, commitLabel });
+  await dlgName.fill("Thursday East Bay block");
+  await page.getByRole("dialog").getByRole("button", { name: /^Create campaign with \d+ facilit/ }).click();
   // The result stays on screen (a status note, not a timed toast) with the counts and Open call queue.
   const note = page.getByRole("region", { name: "Selection" }).locator(".status-note").filter({ hasText: /Added 2 to Thursday East Bay block/ });
   await note.waitFor({ timeout: 10000 }).catch(() => {});
@@ -167,7 +199,7 @@ try {
   const camp = (camps.data ?? []).find((x) => x.name === "Thursday East Bay block");
   c.ok("campaign created with the two selected sites", camp?.memberCount === 2, camps.data);
   const openQueue = note.getByRole("link", { name: "Open call queue" });
-  c.ok("add result stays on screen: Added 2 … with Open call queue to that campaign", (await note.isVisible()) && (await openQueue.getAttribute("href")) === `/campaigns/${camp?.id}`, await note.innerText().catch(() => "(no note)"));
+  c.ok("add result stays on screen: Added 2 … with Open call queue to that campaign's entry", (await note.isVisible()) && new RegExp(`^/campaigns/${camp?.id}\\?f=`).test((await openQueue.getAttribute("href")) ?? ""), { note: await note.innerText().catch(() => "(no note)"), href: await openQueue.getAttribute("href").catch(() => null) });
   await page.waitForTimeout(3600); // longer than any toast: the note must still be there
   c.ok("add result is persistent (not a timed toast)", await note.isVisible());
   campaignUrl = `/calls?campaign=${camp?.id}`;
@@ -180,17 +212,19 @@ try {
   await page.waitForSelector('input[type="checkbox"][aria-label^="Select "]');
   await page.getByRole("checkbox", { name: /Select Bayline/ }).check();
   await page.getByRole("button", { name: /Add to campaign/ }).first().click();
-  await page.getByRole("dialog").getByText("Thursday East Bay block").click();
+  await page.getByRole("dialog").locator('[data-action="add-to-campaign"]').filter({ hasText: "Thursday East Bay block" }).click();
   await page.getByRole("region", { name: "Selection" }).locator(".status-note").filter({ hasText: /Thursday East Bay block/ }).waitFor({ timeout: 10000 }).catch(() => {});
   const camp2 = (await api("GET", `/api/campaigns/${camp.id}`)).data;
   c.ok("selection across lists lands in one campaign", camp2?.members?.length === 3, camp2?.members?.map((m) => m.facility.name));
-  // Adding the same site again: already in campaign, nothing duplicated.
+  // Adding the same site again: the dialog links to its queue entry ("Already in … · Open in queue"); nothing is added.
   await page.getByRole("button", { name: /Add to campaign/ }).first().click();
-  await page.getByRole("dialog").getByText("Thursday East Bay block").click();
-  const again = page.getByRole("region", { name: "Selection" }).locator(".status-note").filter({ hasText: /Already in Thursday East Bay block/ });
+  const again = page.getByRole("dialog").locator('[data-field="already-in"]').filter({ hasText: /Already in Thursday East Bay block · Open in queue/ });
   await again.waitFor({ timeout: 10000 }).catch(() => {});
+  const againText = await again.innerText().catch(() => null);
+  const againHref = await again.getAttribute("href").catch(() => null);
+  await page.keyboard.press("Escape");
   const camp3 = (await api("GET", `/api/campaigns/${camp.id}`)).data;
-  c.ok("adding the same site again reports Already in … and adds nothing", (await again.isVisible()) && camp3?.members?.length === 3, { note: await again.innerText().catch(() => null), members: camp3?.members?.length });
+  c.ok("adding the same site again shows Already in … · Open in queue and adds nothing", !!againText && new RegExp(`^/campaigns/${camp.id}\\?f=`).test(againHref ?? "") && camp3?.members?.length === 3, { note: againText, href: againHref, members: camp3?.members?.length });
   c.ok("rows held for review have no checkbox (Mary's list)", (await page.locator('[data-review] input[type="checkbox"]').count()) === 0);
 
   // True Story (Courage) brief, fixture mode: the site is unverified, so call prep opens with the verify question.
@@ -201,8 +235,8 @@ try {
     const say = page.locator('[data-prep="say"]');
     await say.waitFor({ timeout: 15000 });
     const sayText = (await say.innerText()).replace(/\s+/g, " ");
-    const vq = ts?.content?.talkTrack?.verifyQuestion ?? "";
-    const verified = ts?.content?.talkTrack?.siteVerified;
+    const vq = ts?.callPrep?.verifyQuestion ?? ts?.content?.talkTrack?.verifyQuestion ?? "";
+    const verified = ts?.callPrep ? !ts.callPrep.verifyQuestion : ts?.content?.talkTrack?.siteVerified;
     c.ok(
       "True Story (Courage) brief opens with the site-verification question",
       verified === false ? /^Verify first/.test(sayText) && !!vq && sayText.includes(vq.slice(0, 60)) : /^Say this/.test(sayText),
@@ -220,8 +254,8 @@ try {
   c.ok("Call button visible without scrolling at 1280×800", !!callBox && callBox.y + callBox.height <= 800, callBox);
   const panel = page.getByRole("region", { name: "Selected facility" });
   const panelText = await panel.innerText();
-  c.ok("phone number, route type, reason and opener visible together", /\(\d{3}\) \d{3}-\d{4}/.test(panelText) && /switchboard|direct|corporate|line/i.test(panelText) && /this is Nick with Formic/i.test(panelText), panelText.slice(0, 700));
-  const openerBox = await page.getByText(/this is Nick with Formic/i).first().boundingBox();
+  c.ok("phone number, route type, reason and opener visible together", /\(\d{3}\) \d{3}-\d{4}/.test(panelText) && /switchboard|direct|corporate|line/i.test(panelText) && /this is .+ with Formic/i.test(panelText), panelText.slice(0, 700));
+  const openerBox = await page.getByText(/this is .+ with Formic/i).first().boundingBox();
   c.ok("opener above the fold", !!openerBox && openerBox.y + openerBox.height <= 800, openerBox);
   const selectedName = await briefTitle(page);
 
@@ -268,7 +302,7 @@ try {
   const firstRow = await tpage.getByRole("list", { name: "To call" }).locator("li").first().innerText();
   c.ok("due callback is first in the queue with its time", firstRow.includes(selectedName) && /Callback · 10:00 AM PT/.test(firstRow), firstRow);
   const due = await tpage.getByRole("region", { name: "Selected facility" }).innerText();
-  c.ok("callback shows the person, who referred Nick and prior notes", /Dana Example/.test(due) && /Receptionist/i.test(due) && /repeat assortments/i.test(due), due.slice(0, 800));
+  c.ok("callback shows the person, who referred the rep and prior notes", /Dana Example/.test(due) && /Receptionist/i.test(due) && /repeat assortments/i.test(due), due.slice(0, 800));
   await shot(tpage, "d08-callback-due-thursday");
   await thu.close();
 
@@ -286,7 +320,7 @@ try {
   // After the batch, step 1 adapts: it names the controls now on the Research screen ("Open brief", "View N matches").
   c.ok(
     "Workflow tab: six steps, step 1 adapted to the completed batch",
-    /1\.?\s*Reopen the research/.test(wfText) && /Open brief/.test(wfText) && /View \d+ match/.test(wfText) && !/Run first research batch/.test(await page.locator("#quick-start").innerText()) && /Pick up the conversation/.test(wfText) && /Save & next/.test(wfText),
+    /1\.?\s*Reopen the research/.test(wfText) && /Open brief/.test(wfText) && /View \d+ (match|eligible)/.test(wfText) && !/Run first research batch/.test(await page.locator("#quick-start").innerText()) && /Pick up the conversation/.test(wfText) && /Save & next/.test(wfText),
     wfText.slice(0, 400),
   );
   c.ok("Workflow tab: the operating guide has its 8 chapters", (await page.locator("details[data-chapter]").count()) === 8);

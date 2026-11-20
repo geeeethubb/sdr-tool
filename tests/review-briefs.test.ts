@@ -17,7 +17,8 @@ import { openDb, type DB } from "@/lib/db";
 import { addEvidence, setFacilityTag, upsertContact, upsertFacility, upsertOrganization, upsertPhone, upsertRoute, upsertSource } from "@/lib/repo";
 import type { BriefContent, CompanyResearchInput, EvidenceStatus, FacilityType, TagKind } from "@/lib/types";
 import { buildTalkTrack, identityQuestion } from "@/lib/talktrack";
-import { buildBrief, handlingQuestion, siteStepQuestion } from "@/lib/research/brief";
+import { buildBrief, handlingQuestion, siteStepQuestion, unconfirmedHandlingQuestion } from "@/lib/research/brief";
+import { unsupportedPresuppositions } from "@/lib/questions";
 import { acceptedFacilityTags, heldSiteQuestion, rebuildBriefs, revalidateContactsAndRoutes, revalidateEvidence } from "@/lib/review/content";
 import { resetProviderCache } from "@/lib/research/providers";
 
@@ -45,8 +46,8 @@ describe("buildTalkTrack — site verification first (U1 §2.8)", () => {
     place: "Newark",
   };
 
-  it("an unresolved site: the opener verifies the site; the operating question moves to the follow-ups", () => {
-    const t = buildTalkTrack({ sdrName: "Nick", city: "Newark", facilityType: "unconfirmed", operatingQuestion: "Who oversees packing for variety packs?", site });
+  it("an unresolved site: the opener verifies the site; a usable operating question moves to the follow-ups", () => {
+    const t = buildTalkTrack({ sdrName: "Nick", city: "Newark", facilityType: "unconfirmed", operatingQuestion: "Who oversees packing for variety packs?", confirmed: ["kitting"], site });
     expect(t.switchboardOpener).toBe(
       "Hi, this is Nick with Formic. I saw Newark listed as a shipping point for Example Pantry. Does your team operate a site there, and who could confirm what work happens there?",
     );
@@ -56,16 +57,59 @@ describe("buildTalkTrack — site verification first (U1 §2.8)", () => {
     expect(t.question).toBe(site.question);
     expect(t.followUps[0]).toBe("Who oversees packing for variety packs?");
     expect(t.voicemail).toContain("confirm who operates the Newark location");
+    // Unconfirmed variety packs: the presupposing question is dropped from the follow-ups (C3, talktrack follow-up path).
+    const guarded = buildTalkTrack({ sdrName: "Nick", city: "Newark", facilityType: "unconfirmed", operatingQuestion: "Who oversees packing for variety packs?", site });
+    expect(guarded.followUps).toEqual(["Who would know what work happens at that site day to day?"]);
+    expect(guarded.unconfirmedNote).toBe("Packing method unconfirmed");
   });
 
-  it("positive control: a verified site keeps the packaging opener and the operating question", () => {
-    const t = buildTalkTrack({ sdrName: "Nick", city: "Reno", facilityType: "production_plant", operatingQuestion: "Who owns the handoff to shipping cases?", site: { ...site, verified: true } });
-    expect(t.switchboardOpener).toBe("Hi, this is Nick with Formic. Who oversees packaging at the Reno plant?");
+  it("positive control: a verified site gets the reception opener and keeps an operating question about a confirmed step", () => {
+    const t = buildTalkTrack({
+      sdrName: "Nick",
+      city: "Reno",
+      facilityType: "production_plant",
+      workSteps: ["case packing"],
+      operatingQuestion: "Who owns the handoff to shipping cases?",
+      site: { ...site, verified: true },
+    });
+    // The same reception line as Calls and the facility page (callprep.receptionOpener, decision 6).
+    expect(t.switchboardOpener).toBe("Hi, this is Nick with Formic. I'm trying to reach whoever oversees packing at the Reno plant. Are you the right person?");
     expect(t.question).toBe("Who owns the handoff to shipping cases?");
     expect(t.siteVerified).toBeUndefined();
+    expect(t.unconfirmedNote).toBeNull();
     expect(buildTalkTrack({ sdrName: "Nick", city: "Reno", facilityType: "production_plant" }).switchboardOpener).toBe(
-      "Hi, this is Nick with Formic. Who oversees packaging at the Reno plant?",
+      "Hi, this is Nick with Formic. I'm trying to reach whoever oversees packing at the Reno plant. Are you the right person?",
     );
+    // The facility-name suffix names the site when there is one.
+    expect(buildTalkTrack({ sdrName: "Nick", city: "Alameda", facilityType: "production_plant", facilityName: "Example Breads — Harbor Point bakery" }).switchboardOpener).toBe(
+      "Hi, this is Nick with Formic. I'm trying to reach whoever oversees packing at the Harbor Point bakery. Are you the right person?",
+    );
+  });
+
+  it("an operating question that names an unconfirmed step is not used (C1); the open packing question replaces it", () => {
+    const t = buildTalkTrack({ sdrName: "Nick", city: "Reno", facilityType: "production_plant", products: ["crackers"], operatingQuestion: "Who owns the handoff from packaged crackers to shipping cases?" });
+    expect(t.question).toBe("How do finished crackers get packed for shipping today?");
+    expect(t.unconfirmedNote).toBe("Packing method unconfirmed");
+    // The bakery case from the review: bread confirmed, bagging not; the wholesale channel comes from the caller.
+    const bakery = buildTalkTrack({
+      sdrName: "Nick",
+      city: "Alameda",
+      facilityType: "production_plant",
+      products: ["bread"],
+      workSteps: ["slicing"],
+      channel: "wholesale orders",
+      operatingQuestion: "How are bagged loaves grouped into wholesale orders?",
+    });
+    expect(bakery.question).toBe("How does finished bread get packed for wholesale orders today?");
+    expect(unsupportedPresuppositions(bakery.operatorOpener, ["bread", "slicing"])).toEqual([]);
+    // Kit and pallet questions only for confirmed steps.
+    expect(buildTalkTrack({ sdrName: "Nick", city: "Newark", facilityType: "fulfillment_center", workSteps: ["kitting"] }).question).toBe(
+      "Who oversees packing when the same assortment runs for several customers?",
+    );
+    expect(buildTalkTrack({ sdrName: "Nick", city: "Newark", facilityType: "production_plant", workSteps: ["palletizing"] }).question).toBe(
+      "How does finished product get onto pallets at the end of the line today?",
+    );
+    expect(buildTalkTrack({ sdrName: "Nick", city: "Newark", facilityType: "production_plant" }).question).toBe("How does finished product get packed for shipping today?");
   });
 
   it("an identity under review asks who is at the address, never a packing question", () => {
@@ -74,12 +118,14 @@ describe("buildTalkTrack — site verification first (U1 §2.8)", () => {
     expect(identityQuestion({ city: "Newark" })).toBe("Who operates the Newark location, and what work happens there?");
   });
 
-  it("verb agreement: plural products 'come off the line', mass nouns 'comes' (no 'the chocolate come off the line')", () => {
+  it("verb agreement: plural products 'do … get packed', mass nouns 'does' (no 'the chocolate come off the line')", () => {
+    // Products only: the open packing question (no shipping cases presupposed; C1).
     const q = (products: string[]) => buildTalkTrack({ sdrName: "Nick", city: "Berkeley", facilityType: "production_plant", products }).question;
-    expect(q(["crackers"])).toBe("Once the crackers come off the line, how do they get into shipping cases?");
-    expect(q(["chocolate"])).toBe("Once the chocolate comes off the line, how does it get into shipping cases?");
-    expect(q(["hummus"])).toBe("Once the hummus comes off the line, how does it get into shipping cases?");
-    expect(q(["baked goods"])).toBe("Once the baked goods come off the line, how do they get into shipping cases?");
+    expect(q(["crackers"])).toBe("How do finished crackers get packed for shipping today?");
+    expect(q(["chocolate"])).toBe("How does finished chocolate get packed for shipping today?");
+    expect(q(["hummus"])).toBe("How does finished hummus get packed for shipping today?");
+    expect(q(["baked goods"])).toBe("How do finished baked goods get packed for shipping today?");
+    // Positive control: case packing confirmed.
     const packed = (products: string[]) =>
       buildTalkTrack({ sdrName: "Nick", city: "Berkeley", facilityType: "production_plant", products, workSteps: ["case packing"] }).question;
     expect(packed(["crackers"])).toBe("Once the crackers are packed, how do they get into shipping cases?");
@@ -93,6 +139,11 @@ describe("buildTalkTrack — site verification first (U1 §2.8)", () => {
     expect(siteStepQuestion({ kind: "work_step", value: "bagging" })).toBe("Is bagging done at this site?");
     // A value the taxonomy only knows as a pack format reads as one even when stored as a work step.
     expect(siteStepQuestion({ kind: "work_step", value: "variety packs" })).toBe("Are products packed in variety packs at this site?");
+    // An unconfirmed handling step: one question whether it happens here and how (C3).
+    expect(unconfirmedHandlingQuestion({ kind: "work_step", value: "case packing" })).toBe("Is case packing done at this site — and if so, by hand or on a machine?");
+    expect(unconfirmedHandlingQuestion({ kind: "pack_format", value: "sealed retail packs" })).toBe(
+      "Are products packed in sealed retail packs at this site — and if so, by hand or on a machine?",
+    );
   });
 });
 
@@ -243,7 +294,7 @@ describe("buildBrief — accepted evidence only", () => {
     const c = buildBrief(db, { orgId: ref.org, facilityId: ref.fac, input: input("Example Crackers"), provenance: "live" }).content;
     expect(c.talkTrack.siteVerified).toBe(true);
     expect(c.talkTrack.verifyQuestion).toBeNull();
-    expect(c.talkTrack.switchboardOpener).toBe("Hi, this is Nick with Formic. Who oversees packaging at the Reno plant?");
+    expect(c.talkTrack.switchboardOpener).toBe("Hi, this is Nick with Formic. I'm trying to reach whoever oversees packing at the Reno site. Are you the right person?");
     expect(c.whoKnowsTheWork.bestRoute).toMatchObject({ routeType: "facility_switchboard" });
     expect(c.whoKnowsTheWork.bestRoute?.summary).toBe("Facility switchboard (775) 555-0100 · page date unknown, retrieved Nov 18, 2026");
     expect(c.nextStep).toBe("Call the facility switchboard (775) 555-0100 and ask for the packaging manager.");
@@ -301,6 +352,79 @@ function pantryWorld(db: DB) {
   return { ref };
 }
 
+describe("buildBrief — questions name only confirmed steps (docs/pilot/IMPLEMENTATION_PLAN.md BC2)", () => {
+  /** A bakery like the review's example: bread and slicing confirmed; bagging and case packing only hypotheses. */
+  function bakeryWorld(db: DB, questions: [string, string][]) {
+    const p = plant(db, "harbor-loaf", {
+      city: "Alameda",
+      street: "707 Harbor Way",
+      tags: [
+        ["product", "bread", "published", "The Alameda bakery bakes bread for wholesale customers across the region."],
+        ["work_step", "slicing", "published", "Bread slicer, one unit, installed at the Alameda bakery."],
+        ["work_step", "bagging", "hypothesis", null],
+        ["work_step", "case packing", "hypothesis", null],
+      ],
+    });
+    for (const [q, observedAt] of questions) {
+      addEvidence(db, { subjectType: "facility", subjectId: p.fac, field: "question", claim: q, value: q, status: "hypothesis", observedAt, provenance: "saved" });
+    }
+    phoneRoute(db, p, "(510) 555-0142", "company_line", "Company number (site footer)", "Call us (510) 555-0142");
+    revalidateEvidence(db, { now: new Date(NOW) });
+    return p;
+  }
+
+  it("a stored question that presupposes bagging is not used; the open question with the wholesale channel is", () => {
+    const db = tmpDb();
+    const p = bakeryWorld(db, [["How are bagged loaves grouped into wholesale orders?", "2022-09-20"]]);
+    const c = buildBrief(db, { orgId: p.org, facilityId: p.fac, input: input("Harbor Loaf"), provenance: "live" }).content;
+    expect(c.talkTrack.siteVerified).toBe(true);
+    expect(c.talkTrack.question).toBe("How does finished bread get packed for wholesale orders today?");
+    expect(c.talkTrack.unconfirmedNote).toBe("Packing method unconfirmed");
+    const confirmed = acceptedFacilityTags(db, p.fac).map((t) => t.value);
+    expect([...confirmed].sort()).toEqual(["bread", "slicing"]);
+    for (const text of [c.talkTrack.question, c.talkTrack.switchboardOpener, c.talkTrack.operatorOpener, ...c.talkTrack.followUps, c.nextStep]) {
+      expect(unsupportedPresuppositions(text, confirmed), text).toEqual([]);
+    }
+    // Unconfirmed handling steps are asked about once each, never "Is bagging done by hand today?".
+    expect(c.worthDiscussing.openQuestions[0]).toBe("Is bagging done at this site — and if so, by hand or on a machine?");
+    expect(c.worthDiscussing.openQuestions).not.toContain("Is bagging done at this site?");
+    expect(c.worthDiscussing.openQuestions).toContain("Is case packing done at this site?");
+    expect(c.worthDiscussing.openQuestions).toContain("How much finished product goes out on a typical production day?");
+  });
+
+  it("the newest usable stored question wins; a hint is used only when no stored question is usable", () => {
+    const db = tmpDb();
+    const p = bakeryWorld(db, [
+      ["How are bagged loaves grouped into wholesale orders?", "2022-09-20"],
+      ["How do finished loaves get packed for wholesale orders today?", "2026-11-18"],
+    ]);
+    const c = buildBrief(db, { orgId: p.org, facilityId: p.fac, input: input("Harbor Loaf", { operatingQuestion: "Who slices the bread before it ships?" }), provenance: "live" }).content;
+    expect(c.talkTrack.question).toBe("How do finished loaves get packed for wholesale orders today?");
+    const db2 = tmpDb();
+    const p2 = bakeryWorld(db2, [["How are bagged loaves grouped into wholesale orders?", "2022-09-20"]]);
+    const hinted = buildBrief(db2, { orgId: p2.org, facilityId: p2.fac, input: input("Harbor Loaf", { operatingQuestion: "Who slices the bread before it ships?" }), provenance: "live" }).content;
+    expect(hinted.talkTrack.question).toBe("Who slices the bread before it ships?");
+  });
+
+  it("a confirmed handling step keeps the by-hand question (positive control)", () => {
+    const db = tmpDb();
+    const p = plant(db, "case-crackers", {
+      city: "Reno",
+      street: "1 Case Way",
+      tags: [
+        ["product", "crackers", "published", "Our Reno plant bakes crackers."],
+        ["work_step", "case packing", "published", "Crackers are packed into shipping cases at the end of the line."],
+      ],
+    });
+    revalidateEvidence(db, { now: new Date(NOW) });
+    const c = buildBrief(db, { orgId: p.org, facilityId: p.fac, input: input("Case Crackers"), provenance: "live" }).content;
+    expect(c.worthDiscussing.openQuestions[0]).toBe("Is case packing done by hand today?");
+    expect(c.worthDiscussing.openQuestions).toContain("How many cases go out on a typical production day?");
+    expect(c.talkTrack.question).toBe("Once the crackers are packed, how do they get into shipping cases?");
+    expect(c.talkTrack.unconfirmedNote).toBeNull();
+  });
+});
+
 describe("buildBrief — unresolved site", () => {
   it("asks who operates the location first, keeps the corporate route for that question, and states the key unknown", () => {
     const db = tmpDb();
@@ -312,7 +436,9 @@ describe("buildBrief — unresolved site", () => {
       "Hi, this is Nick with Formic. I saw Newark listed as a shipping point for Example Pantry. Does your team operate a site there, and who could confirm what work happens there?",
     );
     expect(c.talkTrack.verifyQuestion).toBe("Does your team operate a site in Newark, and who could confirm what work happens there?");
-    expect(c.talkTrack.followUps[0]).toBe("Who oversees packing when the same assortment runs for several customers?");
+    // The hint presupposes variety packs, which the site does not confirm: it is not a follow-up (C3).
+    expect(c.talkTrack.followUps).toEqual(["Who would know what work happens at that site day to day?"]);
+    expect(c.talkTrack.unconfirmedNote).toBe("Packing method unconfirmed");
     expect(c.nextStep).toBe("Call the corporate office (516) 555-0100 and ask who operates the Newark shipping point.");
     expect(c.keyUnknown).toBe("Site unconfirmed: what happens at Newark, CA and who operates it is not verified by a source.");
     // The client example never becomes the company's product; customer descriptors read as "handles", not "makes".
@@ -420,7 +546,9 @@ describe("rebuildBriefs", () => {
     const { ref } = crackerWorld(db);
     insertBrief(db, "brief_a", ref.org, ref.fac);
     rebuildBriefs(db, { now: new Date(NOW) });
-    expect((JSON.parse(briefRow(db, "brief_a").content_json) as BriefContent).talkTrack.switchboardOpener).toBe("Hi, this is Dana with Formic. Who oversees packaging at the Reno plant?");
+    expect((JSON.parse(briefRow(db, "brief_a").content_json) as BriefContent).talkTrack.switchboardOpener).toBe(
+      "Hi, this is Dana with Formic. I'm trying to reach whoever oversees packing at the Reno site. Are you the right person?",
+    );
     expect(rebuildBriefs(db, { now: new Date(NOW) })).toBe(0);
   });
 });

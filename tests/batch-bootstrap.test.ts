@@ -255,7 +255,30 @@ describe("loadSavedCorpus", () => {
       .all(facilityIdByKey(db, "peerless_oakland")) as { claim: string; status: string; source_id: string | null }[];
     expect(q).toHaveLength(1);
     expect(q[0]).toMatchObject({ claim: "Who runs packing for wholesale coffee orders?", status: "hypothesis" });
-    expect(q[0].source_id).toBeTruthy();
+    // README text is a research note, not a claim from a source (docs/pilot/IMPLEMENTATION_PLAN.md decision 7, BC3).
+    expect(q[0].source_id).toBeNull();
+  });
+
+  it("a changed README question adds a new research note and keeps the old row; an unchanged one is not duplicated", () => {
+    const db = tempDb();
+    ensureWorkspace(db);
+    const fire = facilityIdByKey(db, "firebrand_alameda");
+    const peerless = facilityIdByKey(db, "peerless_oakland");
+    // An older corpus stored a presupposing question cited to a source (stored rows are never edited or deleted).
+    const src = (db.prepare(`SELECT source_id FROM evidence WHERE subject_type = 'facility' AND subject_id = ? AND source_id IS NOT NULL LIMIT 1`).get(fire) as { source_id: string }).source_id;
+    db.prepare(
+      `INSERT INTO evidence (id, dedupe_key, subject_type, subject_id, field, claim, value, status, quote, source_id, observed_at, provenance, created_at)
+       VALUES ('ev_old_q', 'old-q', 'facility', ?, 'question', 'How are bagged loaves grouped into wholesale orders?', 'How are bagged loaves grouped into wholesale orders?', 'hypothesis', NULL, ?, '2022-09-20', 'saved', '2026-11-01T00:00:00.000Z')`,
+    ).run(fire, src);
+    db.prepare(
+      `INSERT INTO evidence (id, dedupe_key, subject_type, subject_id, field, claim, value, status, quote, source_id, observed_at, provenance, created_at)
+       VALUES ('ev_old_pq', 'old-pq', 'facility', ?, 'question', 'Who runs packing for wholesale coffee orders?', 'Who runs packing for wholesale coffee orders?', 'hypothesis', NULL, ?, '2022-09-20', 'saved', '2026-11-01T00:00:00.000Z')`,
+    ).run(peerless, src);
+    loadSavedCorpus(db, SAVED_CORPUS, { force: true });
+    const qs = (id: string) =>
+      (db.prepare(`SELECT id, value FROM evidence WHERE subject_type = 'facility' AND subject_id = ? AND field = 'question' ORDER BY observed_at DESC, created_at DESC`).all(id) as { id: string; value: string }[]).map((r) => r.value);
+    expect(qs(fire)).toEqual(["How do finished loaves get packed for wholesale orders today?", "How are bagged loaves grouped into wholesale orders?"]);
+    expect(qs(peerless).filter((q) => q === "Who runs packing for wholesale coffee orders?")).toHaveLength(2); // the seeded old row + the first load's; no third
   });
 
   it("flags East Bay records as demo and named-company sites as not demo", () => {
@@ -418,10 +441,13 @@ describe("loadSavedCorpus", () => {
       expect(r.next_action).toBeTruthy();
     });
     const peerless = results.find((r) => r.facility_id === facilityIdByKey(db, "peerless_oakland"))!;
-    expect(peerless.next_action).toBe("Office phone: (510) 763-1763 · ask for wholesale packing / production lead");
+    // One stored next-action format (callprep.nextActionLine): routing instruction, then the kind of date; the number is
+    // shown beside it from the structured route, never inside the text.
+    expect(peerless.next_action).toBe("Site switchboard · Ask for the wholesale packing or production lead · dated Feb 27, 2024");
     expect(JSON.parse(peerless.unconfirmed_json)).toEqual(["Manual bagging?"]);
     const almanac = results.find((r) => r.facility_id === facilityIdByKey(db, "almanac_alameda"))!;
-    expect(almanac.next_action).not.toMatch(/· ask for/); // the route label already says whom to ask for
+    expect(almanac.next_action).toMatch(/^Site switchboard · Ask for the brewery operations or packaging lead · /);
+    for (const r of results) expect(r.next_action).not.toMatch(/\(\d{3}\)|\d{3}-\d{4}/);
   });
 
   it("never re-activates a route Nick retired when the corpus reloads", () => {

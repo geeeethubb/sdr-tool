@@ -8,7 +8,7 @@ Take the **scan pattern from YC’s Startup Directory**: a searchable list, filt
 
 | Element | Implementation |
 |---|---|
-| Color | Use existing Formic brand tokens if available. Suggested UI fallbacks: white `#FFFFFF` canvas, warm gray `#F6F5F2` secondary surface, charcoal `#202623` text, `#D9DDDA` dividers, orange `#FF681D` accent. These are proposed app colors. Use charcoal lettering on bright orange. Reserve filled orange for the primary action in the current view. |
+| Color | The shipped tokens (`src/app/globals.css`): warm `--bg` `#F8F7F4` page, white `--surface` `#FFFFFF` working rows and panels, charcoal `--text` `#242321`, `--divider` `#E4DFD8` hairlines, pale peach `--ref-bg` `#FFF3E8` for the reference area and the one opener callout in call prep, and deep burnt orange `--accent` `#963C0D` with white lettering for the one primary action and for underlined links. Amber `--warn` `#7A4F00` marks uncertainty, always with its words. The logo keeps its own orange (`#FF681D`); the app UI does not use it. |
 | Type | Use the project’s existing Formic sans-serif or fall back to Inter. Set most text at 14–16 px. Give the selected company and phone number more weight. Use tabular numerals for numbers, callback times and counts. |
 | Layout | Align repeated fields in rows. Use thin dividers, restrained corners and comfortable click targets. Keep the selected row visible when its brief opens. On mobile, use a list → brief → outcome flow and preserve the list’s scroll position. |
 | Visual cues | Use a consistent outline icon set for phone, referral, callback, evidence and retry. Pair meaningful states with a short label. Use a brief activity timeline only when there is history. Keep charts, photography, hero banners and decorative counters off the calling screen. |
@@ -18,11 +18,11 @@ Take the **scan pattern from YC’s Startup Directory**: a searchable list, filt
 | Tab | What Nick sees and does |
 |---|---|
 | **Calls** | Returning-user home. A queue on the left and the selected facility on the right. Each row shows company, city, and the one reason it is up next, such as **Callback · 10:00 AM PT**. In the brief, keep the person or target role, number and route type, one reason to call, and one speakable opener above the fold. Put **Call** beside the number. Keep **Log outcome** handy and reveal sources and older activity on demand. |
-| **Research** | Fresh-workspace entry. Show **Run first research batch** above three rows. Use the columns **Reference company**, **Company brief**, and **East Bay matches**. Each row connects one of the three named companies to its own local search. Use icons plus short states such as **Ready**, **Running**, **Retry**, or a real result count. Let Nick open either cell. A completed search with zero matches shows **0 matches**. A search awaiting credentials shows **Setup needed**. |
+| **Research** | Fresh-workspace entry. Show **Run first research batch** above three rows. Use the columns **Reference company**, **Company brief**, and **Matches**. Each row connects one of the three named companies to its own local search. Use icons plus short states such as **Ready**, **Running**, **Retry**, or a real result count. Let Nick open either cell. A completed search with zero matches shows **0 matches**. A search awaiting credentials shows **Setup needed**. |
 | **Campaigns** | A list of saved call lists with actual counts and last activity. Inside a campaign, use the same facility rows and brief as Calls. In Research, selecting results reveals **Add to campaign**. A facility matching two reference companies keeps both reasons in its detail view. |
-| **Workflow** | A permanent, plainly labeled tab that teaches the site. Use the literal walkthrough below and small previews made from the actual controls. Each step links to its screen. Nick chooses when to open it. |
+| **Workflow** | A permanent, plainly labeled tab that teaches the site. Use the literal walkthrough below, each step with one cropped illustration of what to click, drawn as an illustration (dashed frame, unfilled buttons, a ringed target) so it never looks like a live control. Each step links to its screen. Nick chooses when to open it. |
 
-Use the Research rows in this order: **Mary’s Gone Crackers**, **World Pantry**, **True Story Foods**. The three briefs run first, followed by their respective East Bay searches. Show the shared workflow in the result itself. For example, **Recurring variety-pack assembly** tells Nick more than a generic fit score.
+Use the Research rows in this order: **Mary’s Gone Crackers**, **World Pantry**, **True Story Foods**. The three briefs run first, followed by their respective searches of the territory. Show the shared workflow in the result itself. For example, **Recurring variety-pack assembly** tells Nick more than a generic fit score.
 
 ## Copy and interaction
 
@@ -33,14 +33,18 @@ Use the Research rows in this order: **Mary’s Gone Crackers**, **World Pantry*
 
 ## Workflow tab · ready-to-use copy
 
+One short instruction per step, naming the controls as the running UI does. `src/components/workflow/steps.ts` uses these rows verbatim; each bold label is a registered guide control.
+
 | Step | Instruction |
 |---|---|
-| **1. Run the research** | Open **Research** and choose **Run first research batch**. You’ll get a brief for each reference company, followed by its East Bay matches. |
-| **2. Check a match** | Open **East Bay matches** beside a company. Each row shows the facility, why it fits, and whom to ask for; choose **Details** for the source. |
-| **3. Build a call list** | Select the facilities you want, choose **Add to campaign**, then open that campaign to start calling. |
-| **4. Make the call** | Choose a facility and press **Call**. Use the opener beside the number. If you reach the main office, ask for the role shown. |
-| **5. Keep the next step** | Choose **Log outcome**. If someone gives you a name and a time to call back, select **Referral** and **Add callback**, enter both, then choose **Save & next**. |
-| **6. Pick up the conversation** | Open **Calls** when the callback is due. The person’s name, who referred you, and your prior notes will be there. For a booked meeting, open its handoff for the territory rep. |
+| **1. Run the research** | Open **Research** and choose **Run first research batch**. |
+| **2. Check a match** | Open a match list and read each row’s reason, route and role; **Evidence & details** shows the source. |
+| **3. Build a call list** | Tick the facilities you want, then choose **Add to campaign**. |
+| **4. Make the call** | Choose a facility, press **Call** and read the opener. |
+| **5. Keep the next step** | Choose **Log outcome**; add **Referral** or **Add callback** if you agreed one, then **Save & next**. |
+| **6. Pick up the conversation** | When a callback is due, open **Calls**: the person, who referred you and your note are there. |
+
+Once the batch has run, step 1 names the label on the rep’s own Research tab, for example “On **Research**, choose **View 2 eligible** beside <company>.”
 
 ## Original app logo
 

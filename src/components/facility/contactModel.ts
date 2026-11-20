@@ -56,7 +56,7 @@ export function emptyContactForm(): ContactFormState {
   };
 }
 
-/** Pre-fill the form from an existing contact to correct it. Phone stays blank unless Nick enters a new one. */
+/** Pre-fill the form from an existing contact to correct it. Phone stays blank unless the rep enters a new one. */
 export function formFromContact(c: ContactView): ContactFormState {
   return {
     ...emptyContactForm(),
@@ -108,7 +108,7 @@ export function buildContactRequest(f: ContactFormState): { body: UpsertContactR
 
   const body: UpsertContactRequest = { source: f.source, roleCategory: f.roleCategory };
   if (f.contactId) body.contactId = f.contactId;
-  // For corrections, send blanks as null only for fields Nick cleared; for new contacts omit blanks.
+  // For corrections, send blanks as null only for fields the rep cleared; for new contacts omit blanks.
   if (fullName) body.fullName = fullName;
   else if (f.contactId) body.fullName = null;
   if (title) body.title = title;

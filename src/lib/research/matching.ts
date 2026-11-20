@@ -23,6 +23,7 @@ import { TAXONOMY_FAMILIES, canonicalValues, familiesOf, kindsOf } from "./taxon
 import { GENERIC_STEP_VALUES, facilityTagRows } from "./brief";
 import { cap, isVerified, listText, termVariants, uniqCI } from "./researchUtil";
 import { reasonDate } from "../review/dates";
+import { STEP_EQUIV as QUESTION_STEP_EQUIV } from "../questions";
 
 /* ------------------------------------------------------------------ */
 /* Profiles                                                            */
@@ -112,14 +113,14 @@ export function storedProfile(db: DB, f: FacilityRow, name: string): SiteProfile
 /** Steps too generic to carry a comparison when they only arrive through a synonym ("vacuum sealing" -> "sealing"). */
 const WEAK_CANONICAL = new Set(["sealing", "labeling", "capping", "mixing", "blending", "wrapping", "filling"]);
 
-/** Pack formats that imply the corresponding handling step. */
-const STEP_EQUIV: Record<string, string> = {
-  bags: "bagging",
-  cartons: "cartoning",
-  kits: "kitting",
-  cans: "canning",
-  bottles: "bottling",
-};
+/**
+ * Pack formats that imply the corresponding handling step, from the one map in src/lib/questions.ts. Matching keeps
+ * only the container formats it always used: "shipping cases" and "pallets" are generic (nearly every plant ships
+ * them, GENERIC_STEP_VALUES) and "variety packs" / "sealed retail packs" do not imply the step at the site, so letting
+ * them broaden a criterion would loosen eligibility. The question guard reads the full map.
+ */
+const MATCH_EQUIV_FORMATS = ["bags", "cartons", "kits", "cans", "bottles"] as const;
+const STEP_EQUIV: Readonly<Record<string, string>> = Object.fromEntries(MATCH_EQUIV_FORMATS.map((k) => [k, QUESTION_STEP_EQUIV[k]]));
 
 function canonicalKeys(term: string, broaden: boolean): string[] {
   const t = term.toLowerCase().trim();

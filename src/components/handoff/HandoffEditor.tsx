@@ -1,22 +1,25 @@
 "use client";
 /**
  * Editable Salesforce-ready summary for a booked meeting. The territory rep reads the next commitment, contact,
- * meeting time and owner first (HandoffSummary); missing values say "Not recorded". Every HandoffFields key is
+ * meeting time and owner first (HandoffSummary), then the research still to verify; missing values say "Not
+ * recorded" and a missing owner says "Unassigned" (with "add the territory rep" here). Every HandoffFields key is
  * editable below; unknown fields stay blank (never guessed). Copy and CSV always reflect saved values, so pending
  * edits are saved first.
  */
 import Link from "next/link";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { BadgeCheck, ChevronLeft, ChevronRight, Copy, Download, Loader2, Save, SquareArrowOutUpRight } from "lucide-react";
+import { BadgeCheck, ChevronRight, Copy, Download, Loader2, Save } from "lucide-react";
 import type { HandoffView, UpdateHandoffRequest } from "@/lib/api-types";
 import type { HandoffFields } from "@/lib/types";
 import { HANDOFF_FIELD_LABELS } from "@/lib/types";
 import { api, useApi } from "@/lib/client/api";
 import { fmtDateTime } from "@/lib/client/format";
 import { EmptyState, ErrorNotice, Spinner, useToast } from "@/components/ui";
+import { ICON, Icons } from "@/components/ui/icons";
+import { ADD_TERRITORY_REP, ALL_HANDOFFS, HANDOFF_NOT_FOUND, UNASSIGNED } from "@/lib/client/vocabulary";
 import { copyToClipboard } from "@/components/calls/browser";
 import { zoneOptions } from "@/components/calls/outcome";
-import { HANDOFF_GROUPS, MULTILINE_KEYS, NOT_RECORDED, changedFields, handoffSummary, inputTypeFor, type HandoffKey } from "./fields";
+import { HANDOFF_GROUPS, MULTILINE_KEYS, NOT_RECORDED, SUMMARY_FIELD, changedFields, handoffSummary, inputTypeFor, type HandoffKey } from "./fields";
 import { HandoffStatus } from "./HandoffStatus";
 import s from "./handoff.module.css";
 
@@ -46,15 +49,8 @@ export function HandoffEditor({ handoffId }: { handoffId: string }) {
   if (error?.status === 404) {
     return (
       <main className="app-main">
-        <EmptyState
-          action={
-            <Link href="/handoffs" className="btn">
-              All handoffs
-            </Link>
-          }
-        >
-          Handoff not found
-        </EmptyState>
+        <h1>Handoff</h1>
+        <HandoffNotFound />
       </main>
     );
   }
@@ -116,7 +112,7 @@ export function HandoffEditor({ handoffId }: { handoffId: string }) {
     <main className="app-main">
       <div className={s.head}>
         <Link href="/handoffs" className={s.back}>
-          <ChevronLeft size={15} aria-hidden /> Handoffs
+          <Icons.back size={ICON} aria-hidden /> Handoffs
         </Link>
         <div className={s.titleRow}>
           <h1>{data?.facilityName ?? "Handoff"}</h1>
@@ -130,23 +126,23 @@ export function HandoffEditor({ handoffId }: { handoffId: string }) {
         {data ? (
           <div className="toolbar">
             <button type="button" className="btn btn-primary" onClick={() => void onSave()} disabled={!dirty || !!busy}>
-              {busy === "save" ? <Loader2 size={16} className="spin" aria-hidden /> : <Save size={16} aria-hidden />}
+              {busy === "save" ? <Loader2 size={ICON} className="spin" aria-hidden /> : <Save size={ICON} aria-hidden />}
               Save
             </button>
             <button type="button" className="btn" onClick={() => void onReview()} disabled={!!busy || (data.status !== "draft" && !dirty)}>
-              {busy === "review" ? <Loader2 size={16} className="spin" aria-hidden /> : <BadgeCheck size={16} aria-hidden />}
+              {busy === "review" ? <Loader2 size={ICON} className="spin" aria-hidden /> : <BadgeCheck size={ICON} aria-hidden />}
               {data.status === "draft" || dirty ? "Mark reviewed" : "Reviewed"}
             </button>
             <button type="button" className="btn" onClick={() => void onCopy()} disabled={!!busy}>
-              {busy === "copy" ? <Loader2 size={16} className="spin" aria-hidden /> : <Copy size={16} aria-hidden />}
+              {busy === "copy" ? <Loader2 size={ICON} className="spin" aria-hidden /> : <Copy size={ICON} aria-hidden />}
               Copy
             </button>
             <button type="button" className="btn" onClick={() => void onCsv()} disabled={!!busy}>
-              {busy === "csv" ? <Loader2 size={16} className="spin" aria-hidden /> : <Download size={16} aria-hidden />}
+              {busy === "csv" ? <Loader2 size={ICON} className="spin" aria-hidden /> : <Download size={ICON} aria-hidden />}
               Download CSV
             </button>
             <Link href={`/facilities/${data.facilityId}`} className="btn btn-ghost">
-              <SquareArrowOutUpRight size={15} aria-hidden /> Facility
+              <Icons.site size={ICON} aria-hidden /> Facility
             </Link>
           </div>
         ) : null}
@@ -156,7 +152,7 @@ export function HandoffEditor({ handoffId }: { handoffId: string }) {
       {error && !data ? <ErrorNotice error={error} onRetry={() => void reload()} /> : null}
       {loading && !data ? <Spinner label="Loading handoff" /> : null}
 
-      {data && current ? <HandoffSummary fields={current} /> : null}
+      {data && current ? <HandoffSummary fields={current} ownerHint /> : null}
 
       {data && current ? (
         <form
@@ -181,7 +177,7 @@ export function HandoffEditor({ handoffId }: { handoffId: string }) {
           </p>
           <details className={s.preview}>
             <summary>
-              <ChevronRight size={14} aria-hidden className={s.chev} />
+              <ChevronRight size={ICON} aria-hidden className={s.chev} />
               Copy text{dirty ? " (saved version)" : ""}
             </summary>
             <pre className={s.copyPreview}>{data.copyText}</pre>
@@ -193,8 +189,27 @@ export function HandoffEditor({ handoffId }: { handoffId: string }) {
   );
 }
 
-/** The four lines a territory rep needs first, as a label / value list. */
-export function HandoffSummary({ fields }: { fields: HandoffFields }) {
+/** Handoff not found: the page-level composition with the way back to Handoffs. */
+export function HandoffNotFound() {
+  return (
+    <EmptyState
+      title={HANDOFF_NOT_FOUND}
+      state="not_found"
+      action={
+        <Link href="/handoffs" className="btn btn-primary">
+          {ALL_HANDOFFS}
+        </Link>
+      }
+    />
+  );
+}
+
+/**
+ * The lines a territory rep needs first, as a label / value list: next commitment, contact, meeting, owner, and the
+ * research to verify when there is some. `ownerHint` (the detail page) adds "add the territory rep" beside Unassigned.
+ */
+export function HandoffSummary({ fields, ownerHint = false }: { fields: HandoffFields; ownerHint?: boolean }) {
+  const unassigned = !fields.territoryRep?.trim();
   return (
     <section className={s.summary} aria-labelledby="handoff-summary-h">
       <h2 id="handoff-summary-h" className="sr-only">
@@ -204,7 +219,16 @@ export function HandoffSummary({ fields }: { fields: HandoffFields }) {
         {handoffSummary(fields).map((r) => (
           <Fragment key={r.key}>
             <dt data-summary={r.key}>{r.label}</dt>
-            <dd>{r.value ?? <span className="missing">{NOT_RECORDED}</span>}</dd>
+            <dd data-field={SUMMARY_FIELD[r.key]} className={r.key === "research" ? s.research : undefined}>
+              {r.key === "owner" && unassigned ? (
+                <>
+                  <span className="missing">{UNASSIGNED}</span>
+                  {ownerHint ? <span className={s.hint}> · {ADD_TERRITORY_REP}</span> : null}
+                </>
+              ) : (
+                (r.value ?? <span className="missing">{NOT_RECORDED}</span>)
+              )}
+            </dd>
           </Fragment>
         ))}
       </dl>

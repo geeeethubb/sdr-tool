@@ -18,8 +18,9 @@ import {
   type EvidenceStatus,
   type RouteType,
 } from "@/lib/types";
-import type { EvidenceView, SourceView } from "@/lib/api-types";
-import { evidenceDates } from "@/lib/client/vocabulary";
+import type { BriefDerivedSearch, BriefView, EvidenceView, SourceView } from "@/lib/api-types";
+import { evidenceDates, researchMatchAction, type MatchAction } from "@/lib/client/vocabulary";
+import { isResearchNote, sourceKey } from "@/lib/client/sources";
 
 const cited = (c: Partial<CitedText> | null | undefined): CitedText => ({
   text: typeof c?.text === "string" ? c.text : "",
@@ -72,6 +73,8 @@ export function normalizeBriefContent(raw: Partial<BriefContent> | null | undefi
       // Credibility review fields: kept only when the stored brief has them (absent = site verified, per the contract).
       ...(typeof talk.siteVerified === "boolean" ? { siteVerified: talk.siteVerified } : {}),
       ...(typeof talk.verifyQuestion === "string" && talk.verifyQuestion.trim() ? { verifyQuestion: talk.verifyQuestion.trim() } : {}),
+      // Pilot pass (rules v3): "Packing method unconfirmed" beside the stored question when no packing step is confirmed.
+      ...(typeof talk.unconfirmedNote === "string" && talk.unconfirmedNote.trim() ? { unconfirmedNote: talk.unconfirmedNote.trim() } : {}),
     },
     formic: {
       internalCustomers: arr(formic.internalCustomers),
@@ -305,10 +308,89 @@ export function groupEvidence(evidence: readonly EvidenceView[]): EvidenceGroup[
   return [...groups.values()];
 }
 
-/** Number of distinct sources (by URL) behind a list of evidence rows; rows without a source count once each. */
+/**
+ * Number of distinct sources behind a list of evidence rows: one per document (sourceKey: scheme, www., fragment,
+ * tracking parameters and a trailing slash ignored), the same grouping as the source index. Research notes (stored
+ * questions) are not sources; rows without a source count once each.
+ */
 export function sourceCount(evidence: readonly EvidenceView[]): number {
-  const keys = new Set(evidence.map((e) => (e.source ? urlKey(e.source.url) : `nosource:${e.id}`)));
+  const keys = new Set(evidence.filter((e) => !isResearchNote(e)).map((e) => (e.source?.url ? sourceKey(e.source.url) : `nosource:${e.id}`)));
   return keys.size;
+}
+
+/* ------------------------------------------------------------------ */
+/* Brief role and local matches (docs/pilot/IMPLEMENTATION_PLAN.md UB1–UB3) */
+/* ------------------------------------------------------------------ */
+
+export type BriefRole = NonNullable<BriefView["role"]>;
+
+/**
+ * The brief's role. The read model sends it; an older payload falls back to the same rule: needs_site while a site is
+ * being picked; local_target inside the territory; reference outside it when the brief seeds a saved search. An
+ * outside or unverified brief that seeds no search has no role (it is not presented as a reference).
+ */
+export function briefRole(b: Pick<BriefView, "role" | "status" | "territoryStatus" | "derivedSearches">): BriefRole | null {
+  if (b.role) return b.role;
+  if (b.status === "needs_site_selection") return "needs_site";
+  if (b.territoryStatus === "inside") return "local_target";
+  if (b.territoryStatus === "outside" && (b.derivedSearches?.length ?? 0) > 0) return "reference";
+  return null;
+}
+
+/** A local target keeps the call-prep-first layout; every other brief leads with its local matches. */
+export function isLocalTargetLayout(b: Pick<BriefView, "role" | "status" | "territoryStatus" | "derivedSearches">): boolean {
+  const role = briefRole(b);
+  if (role === "local_target") return true;
+  if (role === "needs_site") return b.territoryStatus === "inside";
+  return false;
+}
+
+export type LocalMatchVariant = "eligible" | "unreviewed" | "held" | "zero" | "running" | "failed";
+
+export interface LocalMatchRow {
+  search: BriefDerivedSearch;
+  variant: LocalMatchVariant;
+  /** researchMatchAction(...) for the finished variants (label, target, beneath, secondary). */
+  action: MatchAction;
+}
+
+const RUNNING = new Set(["pending", "queued", "running"]);
+
+/** What the brief offers for one derived search (decision 2 counts; never loosened). */
+export function localMatchRow(search: BriefDerivedSearch): LocalMatchRow {
+  const counted = search.eligibleCount != null || search.reviewCount != null;
+  const action = researchMatchAction({
+    eligible: search.eligibleCount ?? null,
+    review: search.reviewCount ?? null,
+    removed: search.removedCount ?? null,
+    resultCount: search.resultCount,
+    status: search.status,
+  });
+  const e = search.eligibleCount ?? 0;
+  const r = search.reviewCount ?? 0;
+  let variant: LocalMatchVariant;
+  if (counted && e > 0) variant = "eligible";
+  else if (counted && r > 0) variant = "held";
+  else if (RUNNING.has(search.status)) variant = "running";
+  else if (search.status === "failed" || search.status === "blocked") variant = "failed";
+  else if (!counted && search.resultCount > 0) variant = "unreviewed";
+  else variant = "zero";
+  return { search, variant, action };
+}
+
+const VARIANT_RANK: Record<LocalMatchVariant, number> = { eligible: 0, unreviewed: 1, held: 2, zero: 3, running: 4, failed: 5 };
+
+/** The derived searches, the one that should lead first (eligible, then unreviewed results, held, zero, running, failed; ties keep their order). */
+export function localMatchRows(searches: readonly BriefDerivedSearch[]): LocalMatchRow[] {
+  return searches
+    .map((s, i) => ({ row: localMatchRow(s), i }))
+    .sort((a, b) => VARIANT_RANK[a.row.variant] - VARIANT_RANK[b.row.variant] || a.i - b.i)
+    .map((x) => x.row);
+}
+
+/** Variants whose action is the page's one filled button when they lead. */
+export function leadsWithPrimary(v: LocalMatchVariant): boolean {
+  return v === "eligible" || v === "unreviewed" || v === "held" || v === "zero";
 }
 
 export interface SourceGroup {

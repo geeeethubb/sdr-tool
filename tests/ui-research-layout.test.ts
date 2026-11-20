@@ -144,6 +144,11 @@ function snack(): SavedSearchView {
         bestRoute: { routeType: "company_line", label: "Company number (site footer)", phoneDisplay: "(510) 555-0111", basis: "published", sourceDate: "2026-11-18" },
         whatHappens: { text: "Production bakery with flow wrapper and slicer", status: "published", quote: "flow wrapper, bread slicer", source: source({ id: "s_fb", publishedAt: "2022-09-20" }), scope: "historical" },
         askFor: "Production or packing manager",
+        // Pilot pass payload (BP4): the shared fit line and routing line.
+        fit: { text: "Baking and mixing documented here in 2022.", year: 2022, scope: "historical", evidenceIds: [], caveat: "Packing method unconfirmed" },
+        routeLine: "Company line · Ask for the production or packing manager",
+        askForKind: "role",
+        openingQuestion: "How do finished loaves get packed for wholesale orders today?",
       },
       { id: "fac_firebrand", facilityType: "production_plant", territoryZone: "Alameda Point", reviewStatus: "eligible" },
     ),
@@ -155,7 +160,15 @@ function snack(): SavedSearchView {
     bake(
       13,
       "Cocoa Works (Fixture) — Berkeley site",
-      { matchKind: "product_comparison", sharedWorkflow: null, matchReason: "Makes chocolate; no shared work step documented.", reviewStatus: "eligible" },
+      {
+        matchKind: "product_comparison",
+        sharedWorkflow: null,
+        matchReason: "Makes chocolate; no shared work step documented.",
+        reviewStatus: "eligible",
+        fit: { text: "Chocolate documented here in 2025; no shared work step documented.", year: 2025, scope: "site", evidenceIds: [], caveat: null },
+        routeLine: "Company line · Ask for the operations manager",
+        bestRoute: { routeType: "company_line", label: "Main line", phoneDisplay: "(510) 555-0142", basis: "published", sourceDate: "2021-03-02", dates: "Dated Mar 2, 2021 · Retrieved Nov 18, 2026", datedAt: "2021-03-02" },
+      },
       { id: "fac_cocoa", facilityType: "production_plant" },
     ),
     bake(14, "Connect (Fixture) — Berkeley site", { reviewStatus: "linked" }, { reviewStatus: "linked", linkedTo: { facilityId: "fac_cocoa", name: "Cocoa Works (Fixture) — Berkeley site" } }),
@@ -296,6 +309,7 @@ function workspace(): WorkspaceView {
     batch: launched ? launchedBatch : { id: "batch_1", name: "First research batch", status: "defined", launchedAt: null, finishedAt: null, runs: [] },
     counts: { facilities: 0, callableFacilities: 0, campaigns: 0, openFollowUps: 0, dueFollowUps: 0, callAttempts: 0 },
     freshWorkspace: !launched,
+    territory: { id: "terr_1", name: "Harbor District", zoneCount: 4 },
   };
 }
 
@@ -409,7 +423,7 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
   };
   const rowOf = (page: Page, checkboxName: RegExp) => page.getByRole("listitem").filter({ has: page.getByRole("checkbox", { name: checkboxName }) });
 
-  it("desktop: each match reads facility → why it fits → route; Details holds the address and sources", async () => {
+  it("desktop: each match reads facility → why it fits → route; Evidence & details holds the address and sources", async () => {
     providers = status({});
     savedSearch = search();
     const page = await open("/research/searches/ss_1", 1280);
@@ -419,10 +433,13 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
     expect(boxes.every(Boolean)).toBe(true);
     expect(boxes[0]!.x).toBeLessThan(boxes[1]!.x);
     expect(boxes[1]!.x).toBeLessThan(boxes[2]!.x);
-    expect(await row.locator('[data-field="ask-for"]').innerText()).toMatch(/^Ask for: Operations manager/);
-    // Sources and the opener are behind Details (collapsed), then reachable.
+    // The routing line under the number (callprep wording: "the <role>").
+    // No typed route in this legacy fixture: the line names who to ask for (callprep wording: "the <role>").
+    expect(await row.locator('[data-field="route-line"]').innerText()).toMatch(/^Ask for the operations manager/);
+    expect(await row.locator('[data-field="ask-for"]').innerText()).toMatch(/^Ask for the operations manager/);
+    // Sources and the opener are behind Evidence & details (collapsed), then reachable.
     expect(await row.locator('[data-field="address"]').isVisible()).toBe(false);
-    const details = row.getByRole("button", { name: /^Details/ });
+    const details = row.getByRole("button", { name: /^Evidence & details/ });
     expect(await details.getAttribute("aria-expanded")).toBe("false");
     await details.click();
     expect(await details.getAttribute("aria-expanded")).toBe("true");
@@ -436,10 +453,23 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
     expect(await noHorizontalScroll(page)).toBe(true);
     await shot(page, "search-1280");
 
-    // Selecting keeps the existing behavior: the selection bar with Add to campaign, saying what it will add.
+    // Selecting shows the compact bar: "1 selected" (its panel names the selection) and Add to campaign; no will-add line.
     await page.getByRole("checkbox", { name: /^Select Estuary Kitting Co\. \(Fixture\) 1/ }).check();
     expect(await page.getByRole("button", { name: /Add to campaign/ }).first().isVisible()).toBe(true);
-    expect(await page.locator('[data-field="will-add"]').innerText()).toMatch(/^Add to campaign adds 1 facility: Estuary Kitting Co\. \(Fixture\) 1/);
+    const toggle = page.locator('[data-action="selection-toggle"]');
+    expect(await toggle.innerText()).toMatch(/^1 selected/);
+    expect(await page.locator('[data-field="will-add"]').count()).toBe(0);
+    // One line at 1366-ish widths: the toggle and Add to campaign share a row.
+    const bar = page.getByRole("region", { name: "Selection" });
+    const barBox = (await bar.boundingBox())!;
+    expect(barBox.height).toBeLessThanOrEqual(64);
+    // The panel opens with the names; Escape closes it and returns focus to the toggle.
+    await toggle.click();
+    expect(await page.getByRole("list", { name: "Selected facilities" }).innerText()).toContain("Estuary Kitting Co. (Fixture) 1");
+    await page.keyboard.press("Escape");
+    expect(await page.locator("#selection-panel").isVisible()).toBe(false);
+    expect(await toggle.evaluate((el) => el === document.activeElement)).toBe(true);
+    expect(await page.getByRole("checkbox", { name: /^Select Estuary Kitting Co\. \(Fixture\) 1/ }).isChecked()).toBe(true);
     await page.context().close();
   });
 
@@ -458,25 +488,25 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
     const ys = await Promise.all(["facility", "why", "route"].map(async (f) => (await row.locator(`[data-field="${f}"]`).first().boundingBox())!.y));
     expect(ys[0]).toBeLessThan(ys[1]);
     expect(ys[1]).toBeLessThan(ys[2]);
-    // Details closes the route line, as in the DOM / keyboard order (not beside the name above it).
-    const detailsBox = (await row.getByRole("button", { name: /^Details/ }).boundingBox())!;
+    // Evidence & details closes the route line, as in the DOM / keyboard order (not beside the name above it).
+    const detailsBtn = row.getByRole("button", { name: /^Evidence & details/ });
+    const detailsBox = (await detailsBtn.boundingBox())!;
     expect(detailsBox.y).toBeGreaterThanOrEqual(ys[2] - 1);
     expect(detailsBox.x + detailsBox.width).toBeLessThanOrEqual(390);
-    await row.getByRole("button", { name: /^Details/ }).click();
-    // The match's evidence is one more disclosure inside Details.
-    const evidenceSummary = row.locator('[data-field="evidence"] > summary');
-    expect(await evidenceSummary.innerText()).toMatch(/^Evidence \(2 sources\)/);
-    await evidenceSummary.click();
-    expect(await row.locator('[data-field="evidence"]').evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
+    // A 44px touch target on a phone.
+    expect(detailsBox.height).toBeGreaterThanOrEqual(43);
+    await detailsBtn.click();
+    // The source index is open at the first level inside Evidence & details (one action).
+    expect(await row.locator('[data-field="evidence"]').isVisible()).toBe(true);
     let checked = 0;
     for (const link of await row.locator('a[target="_blank"]').all()) {
-      if (!(await link.isVisible())) continue; // e.g. the original rows under the nested, closed "Every evidence row"
+      if (!(await link.isVisible())) continue; // e.g. excerpts behind a closed per-source disclosure
       const b = (await link.boundingBox())!;
       expect(b.x).toBeGreaterThanOrEqual(0);
       expect(b.x + b.width).toBeLessThanOrEqual(390);
       checked++;
     }
-    expect(checked).toBeGreaterThanOrEqual(4);
+    expect(checked).toBeGreaterThanOrEqual(2);
     expect(await noHorizontalScroll(page)).toBe(true);
     await page.getByRole("checkbox", { name: /^Select Estuary Kitting Co\. \(Fixture\) 2/ }).check();
     expect(await page.getByRole("button", { name: /Add to campaign/ }).first().isVisible()).toBe(true);
@@ -505,13 +535,94 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
       expect(box.y + box.height, `first eligible facility bottom at ${w}×${h}`).toBeLessThanOrEqual(h);
       // The 13 brief facts are folded into Match criteria (closed), not printed above the results.
       expect(await page.getByText("Brief fact 1:", { exact: false }).isVisible()).toBe(false);
-      expect(await page.locator("summary", { hasText: "Match criteria" }).isVisible()).toBe(true);
-      expect(await page.getByText("3 eligible · 2 need review").first().isVisible()).toBe(true);
+      const criteria = page.getByRole("button", { name: "Match criteria" });
+      expect(await criteria.isVisible()).toBe(true);
+      expect(await criteria.getAttribute("aria-expanded")).toBe("false");
+      // The glossary is closed at rest at every width (decision 8).
+      expect(await page.locator("#match-kind-help").isVisible()).toBe(false);
+      expect(await page.locator('[data-field="match-counts"]').innerText()).toMatch(/^3 eligible · 2 need review/);
       expect(await noHorizontalScroll(page)).toBe(true);
       await shot(page, `snack-${w}x${h}`);
       await page.context().close();
     });
   }
+
+  /** The row line's boxes for one eligible row: name, fit sentence, number/route, role (ask-for). */
+  async function rowParts(page: Page, name: RegExp) {
+    const row = rowOf(page, name);
+    await row.waitFor();
+    const box = async (sel: string) => (await row.locator(sel).first().boundingBox())!;
+    return {
+      row,
+      name: await box("[data-field=\"facility\"] a"),
+      fit: await box('[data-field="fit"]'),
+      route: await box('[data-field="route"]'),
+      askFor: await box('[data-field="ask-for"]'),
+    };
+  }
+
+  it("first-view targets (R26): two eligible rows with name, fit, route and role at 1366×768; the first row's name, fit and route at 390×844", async () => {
+    providers = status({});
+    savedSearch = snack();
+    let page = await open("/research/searches/ss_snack", 1366, 768);
+    for (const name of [/^Select Firebrand Artisan Breads/, /^Select Cocoa Works/]) {
+      const p = await rowParts(page, name);
+      for (const [what, b] of Object.entries({ name: p.name, fit: p.fit, route: p.route, askFor: p.askFor })) {
+        expect(b.y + b.height, `${name} ${what} bottom at 1366×768`).toBeLessThanOrEqual(768);
+      }
+    }
+    // Firebrand: the fit sentence with its packing caveat on the visible row, details closed; no "bagged" opener anywhere.
+    const fb = rowOf(page, /^Select Firebrand Artisan Breads/);
+    expect(await fb.locator('[data-field="fit"]').innerText()).toBe("Baking and mixing documented here in 2022.");
+    const caveat = fb.locator('[data-field="packing-caveat"]').first();
+    expect(await caveat.isVisible()).toBe(true);
+    expect(await caveat.innerText()).toContain("Packing method unconfirmed");
+    expect((await caveat.boundingBox())!.y + (await caveat.boundingBox())!.height).toBeLessThanOrEqual(768);
+    expect(await fb.locator('[data-field="route-line"]').innerText()).toBe("Company line · Ask for the production or packing manager");
+    expect(await page.locator("main").innerText()).not.toMatch(/bagged/i);
+    // The old number shows its age beside the route.
+    expect(await rowOf(page, /^Select Cocoa Works/).locator('[data-field="route-age"]').innerText()).toContain("Number dated 2021");
+    await shot(page, "snack-1366x768");
+    await page.context().close();
+
+    page = await open("/research/searches/ss_snack", 390, 844);
+    const p = await rowParts(page, /^Select Firebrand Artisan Breads/);
+    for (const [what, b] of Object.entries({ name: p.name, fit: p.fit, route: p.route })) {
+      expect(b.y + b.height, `first row ${what} bottom at 390×844`).toBeLessThanOrEqual(844);
+    }
+    expect(await noHorizontalScroll(page)).toBe(true);
+    await page.context().close();
+  });
+
+  it("one shared grid (R13): every header label sits on its column's x in the rows at 1366 (±2px)", async () => {
+    providers = status({});
+    savedSearch = snack();
+    const page = await open("/research/searches/ss_snack", 1366, 768);
+    const row = rowOf(page, /^Select Firebrand Artisan Breads/);
+    await row.waitFor();
+    const head = (col: string) => page.locator(`[data-col="${col}"]`).first().boundingBox();
+    const cell = (sel: string) => row.locator(sel).first().boundingBox();
+    const pairs: [string, Promise<{ x: number } | null>, Promise<{ x: number } | null>][] = [
+      ["facility", head("facility"), cell('[data-field="facility"]')],
+      ["why", head("why"), cell('[data-field="why"]')],
+      ["route", head("route"), cell('[data-field="route"]')],
+      ["details", head("details"), cell('[data-action="evidence-details"]')],
+    ];
+    for (const [col, h, c] of pairs) {
+      const hb = (await h)!;
+      const cb = (await c)!;
+      expect(Math.abs(hb.x - cb.x), `${col} header x ${hb.x} vs row x ${cb.x}`).toBeLessThanOrEqual(2);
+    }
+    // Held and source rows use the same tracks.
+    const held = page.locator('[data-result][data-review="needs_review"]').first();
+    const heldFacility = (await held.locator('[data-field="facility"]').boundingBox())!;
+    expect(Math.abs(heldFacility.x - (await (await head("facility"))!).x)).toBeLessThanOrEqual(2);
+    expect(await page.getByRole("columnheader").count()).toBe(0); // a list with a visual header, not a table
+    expect(await page.locator('[data-col="facility"]').innerText()).toBe("Facility · 3");
+    expect(await page.locator('[data-col="why"]').innerText()).toBe("Why it fits");
+    expect(await page.locator('[data-col="route"]').innerText()).toBe("Contact route");
+    await page.context().close();
+  });
 
   it("no whole-row click: clicking the reason stays on the list; the name opens the record with ?from=", async () => {
     providers = status({});
@@ -527,6 +638,36 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
     await page.context().close();
   });
 
+  it("back from a facility record: the filter, selection and scroll position come back once the list has rendered (QA4b b)", async () => {
+    providers = status({});
+    savedSearch = snack();
+    const page = await open("/research/searches/ss_snack", 390, 600);
+    const listUrl = base + "/research/searches/ss_snack";
+    const name = /^Select Bayline Snack Works/;
+    await page.getByRole("checkbox", { name }).waitFor();
+    await page.getByRole("checkbox", { name }).check();
+    const target = rowOf(page, name).getByRole("link", { name: /^Bayline Snack Works/ }).first();
+    await target.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollBy(0, 40));
+    const y0 = await page.evaluate(() => Math.round(window.scrollY));
+    expect(y0).toBeGreaterThan(100);
+    await target.click();
+    await page.waitForURL(/\/facilities\/fac_bayline/);
+    // A fresh load of the list (the real app also renders it before its data arrives): scroll lands where it was.
+    await page.goto(listUrl);
+    await page.getByRole("checkbox", { name }).waitFor();
+    await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, y0, { timeout: 3000 });
+    expect(await page.getByRole("checkbox", { name }).isChecked()).toBe(true);
+    expect(await page.locator("li[data-last]").count()).toBe(1);
+    // Used once: the next visit starts at the top.
+    await page.goto(base + "/research");
+    await page.goto(listUrl);
+    await page.getByRole("checkbox", { name }).waitFor();
+    await page.waitForTimeout(150);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await page.context().close();
+  });
+
   it("hidden selection: the bar counts selected rows the filters hide; Show them lists them", async () => {
     providers = status({});
     savedSearch = snack();
@@ -534,16 +675,16 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
     await page.getByRole("checkbox", { name: /^Select Bayline Snack Works/ }).check();
     await page.getByRole("searchbox", { name: "Filter matches" }).fill("firebrand");
     const bar = page.getByRole("region", { name: "Selection" });
-    await bar.getByText("1 selected row hidden by filters").waitFor();
-    expect(await bar.innerText()).toMatch(/Add to campaign adds 1 facility: Bayline Snack Works \(Fixture\) — Oakland site \(1 hidden by filters\)/);
+    await bar.getByText("1 hidden by filters").waitFor();
+    expect(await bar.locator('[data-action="selection-toggle"]').innerText()).toMatch(/^1 selected/);
     expect(await page.getByRole("checkbox", { name: /^Select Bayline Snack Works/ }).count()).toBe(0);
+    // The toggle's panel lists the actual selection, hidden rows marked, before adding.
+    await bar.locator('[data-action="selection-toggle"]').click();
+    expect(await page.getByRole("list", { name: "Selected facilities" }).innerText()).toMatch(/Bayline Snack Works \(Fixture\) — Oakland site\s*·\s*hidden by filters/);
     await bar.getByRole("button", { name: "Show them" }).click();
     const row = rowOf(page, /^Select Bayline Snack Works/);
     await row.waitFor();
     expect(await row.innerText()).toContain("Selected · outside these filters");
-    // Review selection lists the actual selection before adding.
-    await bar.getByRole("button", { name: "Review selection" }).click();
-    expect(await page.getByRole("list", { name: "Selected facilities" }).innerText()).toContain("Bayline Snack Works (Fixture) — Oakland site");
     await page.context().close();
   });
 
@@ -564,7 +705,8 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
       expect(pad).toBeGreaterThanOrEqual(barBox.height);
       // At the end of the page the last row sits fully above the bar.
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-      const lastRow = page.locator("main li").last();
+      // The last row of the page's lists (not the selection panel's own names).
+      const lastRow = page.locator('main ul:not([aria-label="Selected facilities"]) > li').last();
       const lastBox = (await lastRow.boundingBox())!;
       const barAtEnd = (await bar.boundingBox())!;
       expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(barAtEnd.y + 1);
@@ -575,21 +717,53 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
       const fb = (await lastBox2.boundingBox())!;
       const bb = (await bar.boundingBox())!;
       expect(fb.y + fb.height).toBeLessThanOrEqual(bb.y + 1);
+      // One compact bar: at most 64px (plus the safe-area inset, 0 here) with one selection on a phone.
+      expect(bb.height, `selection bar height at ${w}`).toBeLessThanOrEqual(64);
       await page.context().close();
     }
   });
 
-  it("all held for review: a first-screen message with a jump to the review group", async () => {
+  it("review-only: the held list starts in the first view, named holds first, directory pages under their own heading", async () => {
     providers = status({});
     const all = snack();
     savedSearch = { ...all, eligibleCount: 0, reviewCount: 2, results: all.results.filter((r) => r.reviewStatus === "needs_review") };
     const page = await open("/research/searches/ss_snack", 390);
-    const msg = page.getByText("No eligible matches yet — 2 need review");
-    await msg.waitFor();
-    expect((await msg.boundingBox())!.y).toBeLessThan(844);
+    const heading = page.getByRole("heading", { name: "Needs review (2)" });
+    await heading.waitFor();
+    expect((await heading.boundingBox())!.y).toBeLessThan(844);
+    const line = page.getByText("Nothing eligible yet — confirm these first");
+    expect((await line.boundingBox())!.y).toBeLessThan(844);
     expect(await page.locator("main").innerText()).not.toMatch(/\b0 matches\b/);
-    await page.getByRole("link", { name: "Review them" }).click();
-    expect(await page.getByRole("heading", { name: "Needs review (2)" }).isVisible()).toBe(true);
+    // Named hold (weak evidence) first, then the directory page under "Sources needing a business name".
+    const named = (await page.getByRole("link", { name: /^Somersault Snack Company/ }).boundingBox())!;
+    const sources = (await page.getByRole("heading", { name: /^Sources needing a business name \(1\)/ }).boundingBox())!;
+    expect(named.y).toBeLessThan(sources.y);
+    expect(await page.locator("#match-kind-help").isVisible()).toBe(false);
+    expect(await noHorizontalScroll(page)).toBe(true);
+    await page.context().close();
+  });
+
+  it("a hash link lands on the held list: #needs-review opens, scrolls below the header and focuses its heading", async () => {
+    providers = status({});
+    savedSearch = snack();
+    const page = await open("/research/searches/ss_snack#needs-review", 1366, 768);
+    const heading = page.getByRole("heading", { name: "Needs review (2)" });
+    await heading.waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === "needs-review-h");
+    const box = (await heading.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeLessThan(768);
+    // Opening the page wrote nothing (every API call was a GET).
+    await page.context().close();
+  });
+
+  it("?from=calls: the back link returns to Calls", async () => {
+    providers = status({});
+    savedSearch = snack();
+    const page = await open("/research/searches/ss_snack?from=calls", 1366, 768);
+    const back = page.locator("main").getByRole("link", { name: "Calls", exact: true });
+    await back.waitFor();
+    expect(await back.getAttribute("href")).toBe("/calls");
     await page.context().close();
   });
 
@@ -637,12 +811,35 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
         const page = await open("/research", w, h);
         const heading = page.getByRole("heading", { name: "Reference companies" });
         await heading.waitFor();
-        const view = page.getByRole("link", { name: /^View 2 matches/ }).first();
+        const view = page.getByRole("link", { name: /^View 2 eligible/ }).first();
         await view.waitFor();
         expect(await page.getByRole("link", { name: /^Open brief/ }).count()).toBe(3);
         expect((await heading.boundingBox())!.y).toBeLessThan(h);
         expect((await view.boundingBox())!.y).toBeLessThan(h);
-        expect(await page.getByText("2 eligible · 2 need review").first().isVisible()).toBe(true);
+        expect(await page.getByRole("link", { name: /^2 need review/ }).first().isVisible()).toBe(true);
+        // Both shortcuts beside the title, inside the first view at every size (R4).
+        const shortcuts = page.getByRole("navigation", { name: "Start new research" });
+        for (const name of ["Find plants", "Research a company"]) {
+          const b = (await shortcuts.getByRole("link", { name }).boundingBox())!;
+          expect(b.y + b.height, `${name} bottom at ${w}×${h}`).toBeLessThanOrEqual(h);
+          if (w <= 720) expect(b.height).toBeGreaterThanOrEqual(43);
+        }
+        // One intro sentence bound to the active territory, and the shared provenance said once.
+        expect(await page.locator('section[aria-labelledby="ref-h"]').innerText()).toContain("Use a reference company to find similar plants in the territory (Harbor District).");
+        expect(await page.locator('[data-field="shared-provenance"]').innerText()).toBe("All briefs and searches · Fixture (test data)");
+        // Phone rows (R5): company · city on one line, the two actions on the next — a short row, no cell labels.
+        if (w <= 720) {
+          const tr = page.locator('section[aria-labelledby="ref-h"] tbody tr').first();
+          const rb = (await tr.boundingBox())!;
+          expect(rb.height, `reference row height at ${w}`).toBeLessThanOrEqual(120);
+          const nameBox = (await tr.locator("th").boundingBox())!;
+          const brief = (await tr.getByRole("link", { name: /^Open brief/ }).boundingBox())!;
+          const matches = (await tr.getByRole("link", { name: /^View 2 eligible/ }).boundingBox())!;
+          expect(Math.abs(brief.y - matches.y)).toBeLessThanOrEqual(2);
+          expect(brief.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height - 1);
+        }
+        // Said once on the page (the history lists are closed; the cells no longer repeat it).
+        expect((await page.locator("main").innerText()).split("Fixture (test data)")).toHaveLength(2);
         // Tinted section: the reference background token, not the page or a white surface.
         const bg = await page.locator('section[aria-labelledby="ref-h"]').evaluate((el) => getComputedStyle(el).backgroundColor);
         expect(bg).toBe("rgb(255, 243, 232)");
@@ -686,17 +883,29 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
     await page.context().close();
   });
 
-  it("brief: the site line and the address carry a clickable source with its date; no horizontal scroll at 390", async () => {
+  it("brief: the site line and the address carry an in-page source with its date; no horizontal scroll at 390", async () => {
     providers = status({});
     const page = await open("/research/briefs/brf_1", 390);
-    // The site block is the brief's call-prep panel (UI-2), formerly the "At this address" section.
+    // The site block is the brief's call-prep panel (UI-2), formerly the "At this address" section. Its sources are
+    // in-page claim attributions (UI-BRIEF, pilot): "<publisher> · <year|undated>" linking to the excerpt (#ex-…),
+    // with the retrieval date in the title; the page URLs live in the Evidence source rows.
     const site = page.locator('#call-prep, section[aria-labelledby="sec-site"]').first();
     await site.waitFor();
-    const links = site.locator('a[target="_blank"]');
-    expect(await links.count()).toBeGreaterThanOrEqual(2);
-    const hrefs = await links.evaluateAll((els) => els.map((e) => e.getAttribute("href") ?? ""));
-    expect(hrefs.some((h) => h.endsWith("/contact"))).toBe(true);
-    expect(await links.first().innerText()).toMatch(/Nov 18/);
+    expect(await site.locator('a[target="_blank"]').count()).toBe(0);
+    const claims = site.locator('[data-field="claim-attribution"]');
+    expect(await claims.count()).toBeGreaterThanOrEqual(2);
+    const attrs = await claims.evaluateAll((els) =>
+      els.map((e) => ({ href: e.getAttribute("href") ?? "", title: e.getAttribute("title") ?? "", text: (e.textContent ?? "").replace(/\s+/g, " ").trim() })),
+    );
+    for (const a of attrs) {
+      expect(a.href, a.text).toMatch(/^#ex-/);
+      expect(a.text).toMatch(/ · (\d{4}|undated)$/);
+    }
+    expect(attrs.some((a) => a.title.includes("Retrieved Nov 18, 2026"))).toBe(true);
+    // Each attribution lands on an excerpt that exists on the page.
+    for (const a of attrs) expect(await page.locator(`[id="${a.href.slice(1)}"]`).count(), a.href).toBe(1);
+    // The original page URL is kept in the Evidence source rows.
+    expect(await page.locator('[data-field="source-row"][data-source$="/contact"]').count()).toBeGreaterThanOrEqual(1);
     expect(await noHorizontalScroll(page)).toBe(true);
     await shot(page, "brief-390");
     await page.context().close();

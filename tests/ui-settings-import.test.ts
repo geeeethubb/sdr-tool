@@ -37,7 +37,7 @@ const matches: Match[] = [
 ];
 
 describe("defaultChoices", () => {
-  it("links matched rows, leaves ambiguous rows for Nick, creates unmatched rows", () => {
+  it("links matched rows, leaves ambiguous rows for the rep, creates unmatched rows", () => {
     expect(defaultChoices(matches)).toEqual({
       row_matched: { action: "link", candidate: 0 },
       row_ambiguous: null,

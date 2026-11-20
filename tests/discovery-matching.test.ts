@@ -344,7 +344,7 @@ describe("executeDiscovery — live pages", () => {
     expect(r.matchReason).toContain("(harborcrisp.example, dated Mar 1, 2026)");
     expect(r.matchReason).toContain("It matches the request");
     expect(r.facility.bestPhone?.display).toBe("(510) 555-0190");
-    expect(r.nextAction).toMatch(/^Facility switchboard · dated Mar 1, 2026 — ask for the /);
+    expect(r.nextAction).toMatch(/^Site switchboard · Ask for the .+ · dated Mar 1, 2026$/);
     expect(v.searchedSummary).toContain("1 directory page listing several businesses");
     expect(db.prepare(`SELECT 1 FROM facilities WHERE name LIKE '%best cracker%'`).get()).toBeUndefined();
     expect(db.prepare(`SELECT 1 FROM contact_routes r JOIN phone_numbers p ON p.id = r.phone_id WHERE p.e164 = '+15105550191'`).get()).toBeUndefined();

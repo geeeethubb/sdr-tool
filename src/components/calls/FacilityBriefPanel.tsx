@@ -1,41 +1,23 @@
 "use client";
 /**
  * The selected facility, arranged for the call in reading order: who and why (name, place, local time, territory,
- * the one reason it is up now), a due callback, who to ask for, the number with Call / Copy number and its route
- * type + basis, one speakable opener, the prior note, then Log outcome. Sources and older activity load on demand.
+ * the one supported fact with its year for a prospect, else the reason it is up now), a due callback (when, who and
+ * who referred them, the prior note), the number with Call / Copy number and directly beneath it the routing
+ * instruction (route type + who to ask for), one quiet line of basis and dates, the prior note, the opener (the one
+ * peach callout), then Log outcome after a clear gap. Sources and older activity load on demand.
  * Opening the dialer or copying the number is logged as a dial, not an attempt: an attempt counts once an outcome
  * is saved. Labels come from src/lib/client/vocabulary.ts. Internal to the Calls workbench.
  */
 import Link from "next/link";
 import { useCallback, useState, type ReactNode, type RefObject } from "react";
-import {
-  ArrowLeft,
-  Building2,
-  CalendarClock,
-  ChevronRight,
-  CircleCheck,
-  CircleHelp,
-  Clock,
-  Copy,
-  ExternalLink,
-  FileText,
-  FlaskConical,
-  Mail,
-  Map as MapIcon,
-  MapPin,
-  Phone,
-  PhoneOff,
-  RotateCcw,
-  SkipForward,
-  SquareArrowOutUpRight,
-  StepForward,
-  UserPlus,
-} from "lucide-react";
-import type { ActivityView, FacilityDetail, QueueItem, QueueRoute, SaveCallResponse } from "@/lib/api-types";
+import { Building2, CalendarClock, ChevronRight, CircleCheck, CircleHelp, Clock, Copy, FlaskConical, Mail, Map as MapIcon, PhoneOff, RotateCcw, SkipForward, StepForward, UserPlus } from "lucide-react";
+import type { ActivityView, CallPrepView, FacilityDetail, FollowUpView, QueueItem, QueueRoute, SaveCallResponse } from "@/lib/api-types";
 import { api } from "@/lib/client/api";
 import { fmtShortDate, operatorIfDistinct, plural } from "@/lib/client/format";
-import { CRM_LABEL, PROVENANCE_LABEL, ROUTE_TYPE_HELP, ROUTE_TYPE_LABEL, territoryText } from "@/lib/client/vocabulary";
-import { EvidenceBadge, ErrorNotice, Pill, ProvenanceBadge, SourceLink, Spinner } from "@/components/ui";
+import { ASK_FOR, CRM_LABEL, NEEDS_A_NUMBER, ONCE_ROUTED, PROVENANCE_LABEL, ROUTE_TYPE_LABEL, routeAgeLabel, territoryText } from "@/lib/client/vocabulary";
+import { askForPhrase, routingInstruction, sitePhrase } from "@/lib/callprep";
+import { EvidenceBadge, ErrorNotice, Pill, ProvenanceBadge, SourceLink, Spinner, Uncertain } from "@/components/ui";
+import { ICON, ICON_LG, Icons } from "@/components/ui/icons";
 import { guideHref } from "@/components/workflow/guideNav";
 import { LocalClock } from "./LocalClock";
 import { OutcomeForm } from "./OutcomeForm";
@@ -131,13 +113,48 @@ export function FacilityBriefPanel(p: Props) {
   const due = item.dueFollowUp && item.dueFollowUp.status === "open" ? item.dueFollowUp : null;
   const overdue = due ? overdueText(due.dueAt, due.dueTimezone, now) : null;
   const referrer = due?.referrer ?? item.referral?.referrer ?? null;
+  const prospect = item.bucket === "prospect";
+  // The shared call prep (decision 6) drives prospects; callbacks and referrals keep their personal lines.
+  const prep = prospect ? (item.callPrep ?? null) : null;
+  const routeLine = route ? routingLine(item, prep, referrer) : null;
+  const ageLabel = routeAgeLabel(prep?.route?.datedAt ?? null, now);
+  const fit = prep?.whyThisSite ?? null;
+  const question = prep?.question && !item.opener.includes(prep.question) ? prep.question : null;
+  // The prior note leads the talk track when there is one (K34); the banner's own note is not repeated.
+  const lastNote = item.lastTouch?.notes && item.lastTouch.notes !== due?.priorNotes ? item.lastTouch.notes : null;
+  const referralReason = !due && item.referral?.reason ? item.referral.reason : null;
+  const lastFirst = !!lastNote || !!referralReason;
+  const bannerWho = due ? callbackPersonLine(item, due, referrer) : null;
+
+  const last = (
+    <>
+      <span className={s.flabel}>Last</span>
+      <p className={`${s.fvalue} ${s.lastTouch}`} data-field="last-touch">
+        {item.lastTouch ? (
+          <>
+            <strong>{outcomeLabel(item.lastTouch.outcome)}</strong>
+            <span className="tnum">
+              {" "}
+              · {lastAt.date}
+              {lastAt.age ? ` (${lastAt.age})` : null}
+            </span>
+            {item.lastTouch.campaignName ? <> · {item.lastTouch.campaignName}</> : null}
+            {lastNote ? <> — {truncateText(lastNote, 160)}</> : null}
+          </>
+        ) : (
+          "No calls yet"
+        )}
+        {referralReason ? <span className={s.lastReason}>{referralReason}</span> : null}
+      </p>
+    </>
+  );
 
   const context = (
     <div className={s.context}>
       {p.onBack ? (
         <div className={s.backBar}>
           <button type="button" className="btn btn-ghost btn-sm" onClick={p.onBack}>
-            <ArrowLeft size={16} aria-hidden /> Queue
+            <Icons.back size={ICON} aria-hidden /> Queue
           </button>
         </div>
       ) : null}
@@ -153,14 +170,16 @@ export function FacilityBriefPanel(p: Props) {
             </Pill>
           ) : null}
           {done ? (
-            <Pill tone="ok" icon={CircleCheck}>
+            <span className={`meta ${s.blockState}`}>
+              <CircleCheck size={ICON} aria-hidden />
               Logged
-            </Pill>
+            </span>
           ) : null}
           {skipped ? (
-            <Pill tone="neutral" icon={SkipForward}>
+            <span className={`meta ${s.blockState}`}>
+              <SkipForward size={ICON} aria-hidden />
               Skipped
-            </Pill>
+            </span>
           ) : null}
           {item.crm.status === "customer" ? (
             <Pill tone="info" icon={CircleCheck}>
@@ -172,93 +191,119 @@ export function FacilityBriefPanel(p: Props) {
         <p className={s.meta}>
           {operatorIfDistinct(item.facilityName || item.operatorName, item.operatorName) ? (
             <span>
-              <Building2 size={13} aria-hidden />
+              <Building2 size={ICON} aria-hidden />
               {item.operatorName}
             </span>
           ) : null}
           {place ? (
             <span>
-              <MapPin size={13} aria-hidden />
+              <Icons.site size={ICON} aria-hidden />
               {place}
             </span>
           ) : null}
           <span>
-            <Clock size={13} aria-hidden />
+            <Clock size={ICON} aria-hidden />
             <LocalClock timeZone={item.timezone} label="Site time" showLabel />
           </span>
           <span>
-            <MapIcon size={13} aria-hidden />
+            <MapIcon size={ICON} aria-hidden />
             {territoryText(item.territoryStatus)}
           </span>
         </p>
         {!due ? (
-          <p className={s.why}>
-            <span className="sr-only">Why now: </span>
-            {item.reason}
-          </p>
+          fit ? (
+            <p className={s.why} data-prep="fact">
+              <span className="sr-only">Why this site: </span>
+              <span data-field="fit">{fit.text}</span>
+              {fit.caveat ? (
+                <span className={s.fitCaveat} data-field="packing-caveat">
+                  <Uncertain>{fit.caveat}</Uncertain>
+                </span>
+              ) : null}
+            </p>
+          ) : (
+            <p className={s.why}>
+              <span className="sr-only">Why now: </span>
+              {item.reason}
+            </p>
+          )
         ) : null}
       </div>
 
       {due ? (
-        <div className={s.banner} role="note" aria-label="Callback due">
+        <div className={s.banner} role="note" aria-label="Callback due" data-field="callback-banner">
           <p className={s.bannerTitle}>
-            <CalendarClock size={16} aria-hidden />
+            <CalendarClock size={ICON} aria-hidden />
             Callback due · <time dateTime={due.dueAt}>{fmtCallbackWhen(due.dueAt, due.dueTimezone, now)}</time>
             {due.windowNote ? <span className="muted">· {due.windowNote}</span> : null}
             {overdue ? <span className="muted">· {overdue}</span> : null}
           </p>
-          <p>{item.reason}</p>
-          {referrer ? <p className="small muted">Referred by {referrer}</p> : null}
+          {bannerWho ? (
+            <p data-field="callback-who">
+              {bannerWho.person}
+              {referrer ? (
+                <>
+                  {bannerWho.person ? " · " : ""}
+                  <span>Referred by {referrer}</span>
+                  {bannerWho.referredOn ? <span className="tnum"> on {bannerWho.referredOn}</span> : null}
+                </>
+              ) : null}
+            </p>
+          ) : (
+            <p>{item.reason}</p>
+          )}
           {due.priorNotes ? <p className="quote">{due.priorNotes}</p> : null}
           {due.attempts > 0 ? <p className="small muted tnum">{plural(due.attempts, "earlier try", "earlier tries")}</p> : null}
         </div>
       ) : null}
 
-      <div className={s.fields}>
-        <span className={s.flabel}>{route?.routeType === "direct_line" && item.contact.name ? "Contact" : "Ask for"}</span>
-        <div className={s.fvalue}>
-          <p className={s.who}>
-            {who.primary}
-            {who.secondary ? <span className={s.whoSub}> · {who.secondary}</span> : null}
-            {!who.known ? <span className={s.whoSub}> · role unknown</span> : null}
-          </p>
-          {item.referral && !due ? (
-            <p className={s.subline}>
-              <UserPlus size={13} aria-hidden />
-              Referred by {item.referral.referrer ?? "?"}
-              <span className="tnum">· {fmtShortDate(item.referral.at)}</span>
-            </p>
-          ) : null}
-        </div>
-      </div>
-
-      <div className={s.dialBlock}>
+      <div className={s.dialBlock} data-field="dial-block">
         {phone && tel ? (
           <>
             <div className={s.dial}>
-              <span className={s.number}>
+              <span className={s.number} data-prep="number">
                 {phone.display}
                 {phone.extension ? <span className={s.ext}>ext. {phone.extension}</span> : null}
               </span>
               <div className={s.dialBtns}>
                 <a href={tel} className={`btn btn-lg ${primary === "call" ? "btn-primary" : ""}`} onClick={onCall}>
-                  <Phone size={17} aria-hidden /> Call
+                  <Icons.route size={ICON_LG} aria-hidden /> Call
                 </a>
                 <button type="button" className="btn btn-lg" onClick={() => void onCopy()}>
-                  <Copy size={16} aria-hidden /> Copy number
+                  <Copy size={ICON} aria-hidden /> Copy number
                 </button>
               </div>
             </div>
-            <RouteMeta route={route!} />
+            {routeLine ? (
+              <p className={s.routeLine} data-prep="route-line">
+                {routeLine}
+              </p>
+            ) : null}
+            {item.referral && !due ? (
+              <p className={s.subline}>
+                <UserPlus size={ICON} aria-hidden />
+                Referred by {item.referral.referrer ?? "?"}
+                <span className="tnum">· {fmtShortDate(item.referral.at)}</span>
+              </p>
+            ) : null}
+            <RouteMeta route={route!} ageLabel={ageLabel} />
             {dialed ? (
               <p className={s.dialNote} data-dialed={dialed}>
                 Logged as a dial, not an attempt. Save an outcome to count the attempt.
               </p>
             ) : null}
           </>
+        ) : prep?.restriction?.kind === "needs_number" || (prospect && !phone) ? (
+          <div className={s.needsNumber} data-field="needs-number">
+            <Uncertain>{NEEDS_A_NUMBER}</Uncertain>
+            <span>
+              {prep?.restriction?.text ?? (prep?.askFor ? `${ASK_FOR} ${prep.askFor.text}` : null)}{" "}
+              <Link href={`/facilities/${item.facilityId}`}>Add one on the facility page</Link>
+            </span>
+          </div>
         ) : (
           <div className="notice notice-warn">
-            <PhoneOff size={16} aria-hidden style={{ flex: "none", marginTop: 2 }} />
+            <PhoneOff size={ICON} aria-hidden style={{ flex: "none", marginTop: 2 }} />
             <span>
               No callable number. <Link href={`/facilities/${item.facilityId}`}>Add one on the facility page</Link>
             </span>
@@ -268,6 +313,7 @@ export function FacilityBriefPanel(p: Props) {
       </div>
 
       <div className={s.fields}>
+        {lastFirst ? last : null}
         <span className={s.flabel}>Say</span>
         <div className={s.fvalue}>
           {item.followUpQuestions.length || item.voicemail ? (
@@ -294,34 +340,32 @@ export function FacilityBriefPanel(p: Props) {
               ))}
             </ul>
           ) : say === "voicemail" && item.voicemail ? (
-            <p className={`${s.opener} ${s.openerSmall}`}>{item.voicemail}</p>
+            <p className={`say ${s.opener} ${s.openerSmall}`} data-prep="say">
+              {item.voicemail}
+            </p>
           ) : (
-            <p className={s.opener}>{item.opener}</p>
+            <p className={`say ${s.opener}`} data-prep="say">
+              {item.opener}
+              {question ? (
+                <span className="say-question" data-prep="question">
+                  {ONCE_ROUTED} {question}
+                </span>
+              ) : null}
+            </p>
           )}
+          {say === "opener" && prep?.questionCaveat ? (
+            <p className={s.sayCaveat} data-prep="caveat">
+              <Uncertain>{prep.questionCaveat}</Uncertain>
+            </p>
+          ) : null}
         </div>
 
-        <span className={s.flabel}>Last</span>
-        <p className={`${s.fvalue} ${s.lastTouch}`}>
-          {item.lastTouch ? (
-            <>
-              <strong>{outcomeLabel(item.lastTouch.outcome)}</strong>
-              <span className="tnum">
-                {" "}
-                · {lastAt.date}
-                {lastAt.age ? ` (${lastAt.age})` : null}
-              </span>
-              {item.lastTouch.campaignName ? <> · {item.lastTouch.campaignName}</> : null}
-              {item.lastTouch.notes ? <> — {truncateText(item.lastTouch.notes, 160)}</> : null}
-            </>
-          ) : (
-            "No calls yet"
-          )}
-        </p>
+        {lastFirst ? null : last}
       </div>
 
       {done && p.onNext ? (
         <div className={s.stateNote}>
-          <CircleCheck size={16} aria-hidden />
+          <CircleCheck size={ICON} aria-hidden />
           Logged in this block{item.lastTouch ? ` · ${outcomeLabel(item.lastTouch.outcome)}` : ""}
         </div>
       ) : null}
@@ -329,36 +373,36 @@ export function FacilityBriefPanel(p: Props) {
       <div className={s.actions}>
         {primary === "next" ? (
           <button type="button" className="btn btn-primary btn-lg" onClick={p.onNext!}>
-            <StepForward size={17} aria-hidden /> Next call
+            <StepForward size={ICON_LG} aria-hidden /> Next call
           </button>
         ) : null}
         {!formOpen ? (
           <button type="button" className={`btn ${primary === "log" ? "btn-primary btn-lg" : ""}`} onClick={() => p.onOpenForm(true)}>
-            <FileText size={16} aria-hidden /> Log outcome
+            <Icons.logOutcome size={ICON} aria-hidden /> Log outcome
           </button>
         ) : null}
         {item.blockState === "pending" ? (
           <button type="button" className="btn btn-ghost" onClick={p.onSkip} disabled={p.busy || !p.blockId}>
-            <SkipForward size={16} aria-hidden /> Skip
+            <SkipForward size={ICON} aria-hidden /> Skip
           </button>
         ) : null}
         {skipped ? (
           <button type="button" className="btn btn-ghost" onClick={p.onUndoSkip} disabled={p.busy || !p.blockId}>
-            <RotateCcw size={16} aria-hidden /> Return to queue
+            <RotateCcw size={ICON} aria-hidden /> Return to queue
           </button>
         ) : null}
         <span className={s.links}>
           {item.briefId ? (
             <Link href={`/research/briefs/${item.briefId}`}>
-              <FileText size={14} aria-hidden /> Open brief
+              <Icons.brief size={ICON} aria-hidden /> Open brief
             </Link>
           ) : null}
           <Link href={`/facilities/${item.facilityId}`}>
-            <SquareArrowOutUpRight size={14} aria-hidden /> Facility
+            <Icons.site size={ICON} aria-hidden /> Facility
           </Link>
           {/* Operating guide chapter; ?from brings the rep back to this queue and this call. */}
           <Link href={guideHref("call-and-log", p.helpFrom)}>
-            <CircleHelp size={14} aria-hidden /> How to log a call
+            <CircleHelp size={ICON} aria-hidden /> How to log a call
           </Link>
         </span>
       </div>
@@ -379,7 +423,7 @@ export function FacilityBriefPanel(p: Props) {
       <div className={s.disclosures}>
         <details className={s.disclosure} onToggle={(e) => (e.currentTarget.open ? ensureDetail() : undefined)}>
           <summary>
-            <ChevronRight size={15} aria-hidden className={s.chev} />
+            <ChevronRight size={ICON} aria-hidden className={s.chev} />
             Sources
           </summary>
           <div className={s.disclosureBody}>
@@ -388,7 +432,7 @@ export function FacilityBriefPanel(p: Props) {
         </details>
         <details className={s.disclosure} onToggle={(e) => (e.currentTarget.open ? ensureDetail() : undefined)}>
           <summary>
-            <ChevronRight size={15} aria-hidden className={s.chev} />
+            <ChevronRight size={ICON} aria-hidden className={s.chev} />
             History
           </summary>
           <div className={s.disclosureBody}>
@@ -401,30 +445,53 @@ export function FacilityBriefPanel(p: Props) {
 }
 
 /**
- * Route type, basis (where the number came from) and its dates with their kind, in the brief's and match rows' words,
- * e.g. "Company line · Company number (site footer) · Published · Page date unknown · Retrieved Nov 18, 2026 ·
- * firebrandbread.com". A retrieval date never reads as a publication date.
+ * The routing instruction under the number (K30): the shared call prep's for a prospect ("Company line · Ask for the
+ * Oakland bakery, then the production or packing manager"), else the same wording built from the queue's route and
+ * contact (callbacks and referrals name their person).
  */
-function RouteMeta({ route }: { route: QueueRoute }) {
-  const typeLabel = ROUTE_TYPE_LABEL[route.routeType] ?? route.routeType;
-  // General numbers say what to do with them: ask to be routed to the site.
-  const help = route.routeType === "company_line" || route.routeType === "corporate_office" ? ROUTE_TYPE_HELP[route.routeType] : null;
+export function routingLine(item: QueueItem, prep: CallPrepView | null, referrer: string | null): string | null {
+  if (prep?.routingInstruction) return prep.routingInstruction;
+  const route = item.route;
+  if (!route) return null;
+  const askFor = askForPhrase({ contactName: item.contact.name, contactTitle: item.contact.title ?? item.contact.targetRole, role: item.contact.targetRole });
+  const site = sitePhrase({ facilityName: item.facilityName, city: item.city, noun: "site" });
+  return routingInstruction({ routeType: route.routeType, askFor, site, referrer }, "call");
+}
+
+/**
+ * Due banner line 2 (K32): the person and their role, and who referred them on which day. Null when neither the
+ * person nor the referrer is known (the banner then keeps the queue's reason).
+ */
+export function callbackPersonLine(item: QueueItem, due: FollowUpView, referrer: string | null): { person: string | null; referredOn: string | null } | null {
+  const c = contactLine(item.contact);
+  const person = item.contact.name ? [c.primary, c.secondary].filter(Boolean).join(" · ") : due.contactLabel?.trim() || (c.known ? [c.primary, c.secondary].filter(Boolean).join(" · ") : null);
+  if (!person && !referrer) return null;
+  const on = referrer ? (item.referral?.at ?? due.createdAt ?? null) : null;
+  return { person: person || null, referredOn: on ? fmtShortDate(on) : null };
+}
+
+/**
+ * One quiet line under the routing instruction: the number's basis and its dates with their kind ("Published · Page
+ * date unknown · Retrieved Nov 18, 2026"), the source link, and the route-age caveat when the number's page is old.
+ * A retrieval date never reads as a publication date. The route's own label and corrections are under Sources.
+ */
+function RouteMeta({ route, ageLabel }: { route: QueueRoute; ageLabel: string | null }) {
   return (
     <p className={s.routeMeta}>
-      <Pill tone="outline" icon={route.routeType === "referral" ? UserPlus : Phone}>
-        {typeLabel}
-      </Pill>
-      {route.label && route.label !== typeLabel ? <span>{route.label}</span> : null}
       <span className="tnum">{routeDatesLine(route)}</span>
+      {ageLabel ? (
+        <span data-field="route-age">
+          <Uncertain>{ageLabel}</Uncertain>
+        </span>
+      ) : null}
       {route.sourceUrl && /^https?:\/\//.test(route.sourceUrl) ? (
         <a href={route.sourceUrl} target="_blank" rel="noopener noreferrer nofollow">
           {hostOf(route.sourceUrl)}
-          <ExternalLink size={12} aria-hidden />
+          <Icons.external size={ICON} aria-hidden />
           <span className="sr-only">(opens in new tab)</span>
         </a>
       ) : null}
       {route.provenance === "fixture" ? <ProvenanceBadge provenance={route.provenance} /> : null}
-      {help ? <span className={s.routeHelp}>{help}</span> : null}
     </p>
   );
 }
@@ -442,7 +509,7 @@ function Fallback({ route }: { route: QueueRoute }) {
   } else if (route.email) {
     body = (
       <a href={`mailto:${route.email}`}>
-        <Mail size={12} aria-hidden style={{ verticalAlign: "-1px" }} /> {route.email}
+        <Mail size={ICON} aria-hidden style={{ verticalAlign: "-3px" }} /> {route.email}
       </a>
     );
   } else {
@@ -469,8 +536,16 @@ function Sources({
   onRetry: () => void;
 }) {
   const reasons = detail?.matchReasons ?? [];
+  const route = item.route;
+  const typeLabel = route ? (ROUTE_TYPE_LABEL[route.routeType] ?? route.routeType) : null;
   return (
     <>
+      {route ? (
+        <p className={s.sourceRoute} data-field="route-source">
+          <span className="strong">Number</span> · {typeLabel}
+          {route.label && route.label !== typeLabel ? <> · {route.label}</> : null}
+        </p>
+      ) : null}
       {!detail && item.matchReasons.length ? (
         <ul className={s.evList}>
           {item.matchReasons.map((m) => (
@@ -495,7 +570,11 @@ function Sources({
                 ) : null}
               </span>
               <span>{m.sharedWorkflow ? `${m.sharedWorkflow} — ${m.reason}` : m.reason}</span>
-              {m.unconfirmed.length ? <span className="small muted">Unconfirmed: {m.unconfirmed.map((u) => (u.endsWith("?") ? u : `${u}?`)).join(" · ")}</span> : null}
+              {m.unconfirmed.length ? (
+                <span className="small" role="group" aria-label="Unconfirmed">
+                  <Uncertain>Unconfirmed: {m.unconfirmed.map((u) => u.replace(/\?$/, "")).join(" · ")}</Uncertain>
+                </span>
+              ) : null}
               {m.evidence.slice(0, 3).map((ev) =>
                 ev.source ? <SourceLink key={ev.id} source={ev.source} retrievedAt={ev.retrievedAt} field={ev.field} status={ev.status} observedAt={ev.observedAt} /> : null,
               )}
@@ -555,7 +634,7 @@ function History({
           {open.map((f) => (
             <li key={f.id}>
               <span className="inline">
-                <CalendarClock size={14} aria-hidden />
+                <CalendarClock size={ICON} aria-hidden />
                 <span className="strong tnum">{fmtDayTime(f.dueAt, f.dueTimezone)}</span>
                 {f.isDue ? <Pill tone="warn">Due</Pill> : null}
               </span>
@@ -590,13 +669,13 @@ function HistoryEntry({ a, tz, now }: { a: ActivityView; tz: string; now: Date }
       {a.answeredBy || a.contactLabel ? <span className="muted">{[a.answeredBy && `Answered: ${a.answeredBy}`, a.contactLabel && `Calling: ${a.contactLabel}`].filter(Boolean).join(" · ")}</span> : null}
       {a.referral ? (
         <span>
-          <UserPlus size={13} aria-hidden style={{ verticalAlign: "-2px" }} /> Ask for {a.referral.askFor}
+          <UserPlus size={ICON} aria-hidden style={{ verticalAlign: "-3px" }} /> Ask for {a.referral.askFor}
           {a.referral.referrer ? ` · from ${a.referral.referrer}` : ""}
         </span>
       ) : null}
       {a.followUp ? (
         <span className="tnum">
-          <CalendarClock size={13} aria-hidden style={{ verticalAlign: "-2px" }} /> Callback {fmtCallbackWhen(a.followUp.dueAt, a.followUp.dueTimezone, now)} ·{" "}
+          <CalendarClock size={ICON} aria-hidden style={{ verticalAlign: "-3px" }} /> Callback {fmtCallbackWhen(a.followUp.dueAt, a.followUp.dueTimezone, now)} ·{" "}
           {a.followUp.status === "open" ? "open" : a.followUp.status}
         </span>
       ) : null}

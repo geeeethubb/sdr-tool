@@ -15,6 +15,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { briefDatedTexts, expectCountsAgree, expectDatedText, expectKindsAgree, observedPages, row, rows, tempWorkspace, type TempWorkspace } from "./helpers/acceptance";
 import { buildLegacyWorkspace, type LegacyIds } from "./helpers/acceptance-legacy";
+import { expectCallsStartUnion, expectNoPresuppositions } from "./helpers/pilot";
 import type { DB } from "@/lib/db";
 import { ensureWorkspace } from "@/lib/batch/bootstrap";
 import { getSetting } from "@/lib/repo";
@@ -241,7 +242,7 @@ describe("4 · the old cracker brief's FAQ and navigation claims", () => {
     expect(acceptance(L.evidence.marysSiteCrackers).acceptance).toBe("accepted");
     expect(b.content.worthDiscussing.tags.find((t) => t.value === "snacks")?.status ?? "hypothesis").not.toBe("published");
     for (const q of b.content.worthDiscussing.openQuestions) expect(q).toMatch(/^(?:Is|Are|How|What|Who|Which|Does)\b.*\?$/);
-    expect(b.content.worthDiscussing.openQuestions).toContain("Is case packing done by hand today?");
+    expect(b.content.worthDiscussing.openQuestions).toContain("Is case packing done at this site — and if so, by hand or on a machine?");
     // The previous content is in the audit log.
     expect(rows(db, `SELECT 1 FROM audit_log WHERE entity_type = 'brief' AND entity_id = ? AND action = 'credibility_rebuild'`, L.briefs.marys)).toHaveLength(1);
     // The snack search no longer uses the rejected terms (the stored criteria are unchanged).
@@ -337,7 +338,7 @@ describe("5 · World Pantry and Firebrand", () => {
     expect(r).toMatchObject({ reviewStatus: "eligible", matchKind: "company_peer" });
     expect(r.bestRoute).toMatchObject({ routeType: "company_line", label: "Company line" });
     expect(r.matchReason).toMatch(/documented in 2022/);
-    expect(r.nextAction).toMatch(/^Company line · page date unknown, retrieved Nov 18, 2026/);
+    expect(r.nextAction).toMatch(/^Company line · Ask for the Alameda Point bakery, then the production or packing manager · page date unknown, retrieved Nov 18, 2026/);
     expect(r.nextAction).not.toMatch(/Facility switchboard|published Nov/);
     const eq = getFacilityDetail(db, L.fac.firebrand, NOW).evidence.filter((e) => e.field === "work_step");
     expect(eq.length).toBeGreaterThan(0);
@@ -397,5 +398,19 @@ describe("counts and selection on the saved workspace", () => {
     expect(res.held?.map((h) => h.facilityId).sort()).toEqual([L.fac.best30, L.fac.westbrae].sort());
     // The facility of a weak-evidence match is itself eligible, so a deliberate add of it is accepted (see report).
     expect(res.added).toBe(1);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Pilot pass (QA7): presupposition invariant and Calls start counts   */
+/* ------------------------------------------------------------------ */
+
+describe("pilot · questions and Calls start counts on the stored content", () => {
+  it("no brief talk track, call prep, match-row question, queue opener or facility question names an unconfirmed step", () => {
+    expectNoPresuppositions(db, NOW);
+  });
+
+  it("Calls start counts distinct canonical facilities: distinctEligible is the union of the per-search eligible sets", () => {
+    expectCallsStartUnion(db, NOW);
   });
 });

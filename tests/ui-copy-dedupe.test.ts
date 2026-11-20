@@ -229,9 +229,10 @@ describe("BriefBody markup", () => {
     expect(say).not.toMatch(/\bAsk\b/);
   });
 
-  // The call-prep panel replaced "At this address" (spec §2): the site line still names its type only once.
+  // The call-prep panel replaced "At this address" (spec §2): the site line still names its type only once. An
+  // outside brief keeps it in "Contact the reference company" (pilot pass, UB3).
   it("does not repeat the site line's type in the call-prep panel", () => {
-    const prep = sectionText(html, "call-prep-h");
+    const prep = sectionText(html, "ref-contact-h");
     expect(prep).toContain("Production plant — crackers");
     expect(prep.split("Production plant")).toHaveLength(2);
     expect(prep).not.toMatch(/\bType\b/);
@@ -319,13 +320,14 @@ describe("ResultRow markup", () => {
     // Independent targets: the label holds only the checkbox; the record link and Details are separate controls.
     const label = /<label class="[^"]*checkCell[^"]*">([\s\S]*?)<\/label>/.exec(html)![1];
     expect(label).not.toContain("<a ");
-    expect(html).toMatch(/aria-expanded="false"[^>]*>[\s\S]*?Details<span class="sr-only"> for Estuary Kitting Co\. \(Fixture\) — Alameda site<\/span><\/button>/);
+    // Pilot pass (decision 8): the row's one disclosure is "Evidence & details" (a chevron follows the words).
+    expect(html).toMatch(/aria-expanded="false"[^>]*>[\s\S]*?Evidence &amp; details<span class="sr-only"> for Estuary Kitting Co\. \(Fixture\) — Alameda site<\/span>(?:<svg[\s\S]*?<\/svg>)?<\/button>/);
   });
 
-  it("gives the unconfirmed chips a role so their label is announced (inside the Details panel)", () => {
+  it("gives the not-confirmed items a role so their label is announced (inside the Details panel)", () => {
     const html = render(result);
-    expect(html).toMatch(/role="group" aria-label="Unconfirmed"/);
-    expect(html.indexOf('aria-label="Unconfirmed"')).toBeGreaterThan(html.indexOf('data-field="details"'));
+    expect(html).toMatch(/role="group" aria-label="Not confirmed"/);
+    expect(html.indexOf('aria-label="Not confirmed"')).toBeGreaterThan(html.indexOf('data-field="details"'));
   });
 });
 

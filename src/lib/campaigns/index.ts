@@ -1,12 +1,17 @@
 export {
   CAMPAIGN_NAME_MAX,
   IMPORTED_ACTIVITY_PREFIX,
+  MAX_SELECTION,
   addMembers,
   addMembersSchema,
+  addPreview,
   createCampaign,
   createCampaignSchema,
+  createCampaignWithMembers,
   getCampaignView,
   listCampaigns,
+  parseAddPreviewQuery,
+  planAdd,
   updateMembers,
   updateMembersSchema,
 } from "./campaigns";

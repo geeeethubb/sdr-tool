@@ -1,6 +1,7 @@
-/* Company Brief. One reading column (DOM order = visual order at every width). The call-prep panel uses the pale
-   reference tint (--ref-bg / --ref-border); everything else sits in flat disclosures. Type: 16px body, 14px metadata,
-   20px section titles; prose capped near 70ch. Tiers: wide >=1100, side panel 721-1099, phone <=720. */
+/* Company Brief. One reading column (DOM order = visual order at every width). Call prep and "Contact the reference
+   company" are white working surfaces; the opener callout (.say, globals.css) is the one pale-peach item in them.
+   Everything else sits in flat disclosures. Type from the tokens: page title (h1, globals), 20px sections, 16px body,
+   14px metadata, 13px tags; prose capped at --measure. Tiers: wide >=1100, side panel 721-1099, phone <=720. */
 
 .page {
   max-width: 880px;
@@ -12,7 +13,7 @@
   align-items: center;
   gap: 4px;
   min-height: 32px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
   color: var(--text-2);
   text-decoration: underline;
@@ -32,15 +33,22 @@
   border-bottom: 1px solid var(--divider);
 }
 .head h1 {
-  font-size: 24px;
   line-height: 1.25;
+}
+/* "Reference site · Reno plant, Reno, NV · Outside territory" right under the title. */
+.identity {
+  margin-top: var(--space-xs);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 .headline {
   margin-top: 4px;
-  font-size: 16px;
+  font-size: var(--fs-body);
   line-height: 1.5;
   color: var(--text-2);
-  max-width: 80ch;
+  max-width: var(--measure);
 }
 .metaRow {
   display: flex;
@@ -48,7 +56,7 @@
   align-items: center;
   gap: 6px 12px;
   margin-top: 10px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
 }
 .setupPill {
@@ -64,7 +72,7 @@
   align-items: center;
   gap: 4px 20px;
   margin-left: auto;
-  font-size: 14px;
+  font-size: var(--fs-meta);
 }
 @media (max-width: 720px) {
   .headLinks {
@@ -103,7 +111,7 @@
   background: var(--surface);
 }
 .picker h2 {
-  font-size: 20px;
+  font-size: var(--fs-section);
   margin-bottom: 10px;
 }
 .candidate {
@@ -120,15 +128,68 @@
   }
 }
 
-/* ---------- Call prep (tinted) ---------- */
+/* ---------- Local matches (reference briefs): what to open next ---------- */
+.local {
+  margin-bottom: var(--space-task);
+}
+.localRow {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-md) 0;
+  border-top: 1px solid var(--divider);
+  min-width: 0;
+}
+.localRow:first-of-type {
+  border-top: 0;
+  padding-top: var(--space-xs);
+}
+.localName {
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.localActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+}
+.localActions a.btn {
+  text-decoration: none;
+}
+.localLink {
+  font-size: var(--fs-meta);
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.localLink:hover {
+  color: var(--link-hover);
+  text-decoration-thickness: 2px;
+}
+.localNote {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  max-width: var(--measure);
+}
+.intro {
+  font-size: var(--fs-body);
+  color: var(--text-2);
+  max-width: var(--measure);
+  margin-bottom: var(--space-sm);
+}
+
+/* ---------- Call prep / Contact the reference company (white working surface) ---------- */
 .prep {
-  background: var(--ref-bg);
-  border: 1px solid var(--ref-border);
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  scroll-margin-top: calc(var(--header-h) + 12px);
   border-radius: var(--radius);
   padding: 16px 20px 20px;
 }
 .prepTitle {
-  font-size: 20px;
+  font-size: var(--fs-section);
   line-height: 1.3;
   margin-bottom: 4px;
 }
@@ -137,13 +198,13 @@
   grid-template-columns: 11rem minmax(0, 1fr);
   gap: 4px 16px;
   padding: 12px 0;
-  border-top: 1px solid var(--ref-border);
+  border-top: 1px solid var(--divider);
 }
 .row:first-of-type {
   border-top: 0;
 }
 .rowLabel {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 650;
   line-height: 1.5;
   color: var(--text-2);
@@ -152,7 +213,7 @@
 }
 .rowValue {
   min-width: 0;
-  font-size: 16px;
+  font-size: var(--fs-body);
   line-height: 1.5;
 }
 .rowValue > * + * {
@@ -168,7 +229,7 @@
   }
 }
 .value {
-  max-width: 70ch;
+  max-width: var(--measure);
   overflow-wrap: anywhere;
 }
 .siteName {
@@ -200,7 +261,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
 }
 .siteMeta > span + span::before {
@@ -214,13 +275,12 @@
 }
 .siteFlag {
   font-weight: 650;
-  color: var(--warn);
 }
 .reviewNote {
   display: flex;
   gap: 6px;
   align-items: flex-start;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text);
 }
 .reviewNote svg {
@@ -232,7 +292,7 @@
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  max-width: 70ch;
+  max-width: var(--measure);
   font-weight: 550;
 }
 .unknown svg {
@@ -246,7 +306,7 @@
   min-width: 0;
 }
 .routePhone {
-  font-size: 20px;
+  font-size: var(--fs-section);
   font-weight: 700;
   line-height: 1.3;
   letter-spacing: -0.01em;
@@ -256,19 +316,19 @@
   display: flex;
   flex-wrap: wrap;
   gap: 2px 12px;
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
 }
 .routeMeta .strong {
   color: var(--text);
 }
 .routeNote {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
-  max-width: 70ch;
+  max-width: var(--measure);
 }
 .routeSource {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--link);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -284,15 +344,10 @@
   text-decoration-thickness: 2px;
 }
 
+/* The stored opener (fallback when the brief carries no call prep): the .say callout from globals.css. */
 .script {
   margin: 0;
-  padding: 10px 14px;
-  border-left: 3px solid var(--text);
-  background: var(--surface);
-  border-radius: 0 var(--radius) var(--radius) 0;
-  font-size: 16px;
-  line-height: 1.5;
-  max-width: 70ch;
+  font-size: var(--fs-body);
 }
 
 .actions {
@@ -302,7 +357,7 @@
   gap: 10px 12px;
   margin-top: 8px;
   padding-top: 16px;
-  border-top: 1px solid var(--ref-border);
+  border-top: 1px solid var(--divider);
 }
 .actions a {
   text-decoration: none;
@@ -327,7 +382,7 @@
   gap: 8px;
   min-height: 48px;
   padding: 8px 4px;
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 650;
   cursor: pointer;
   list-style: none;
@@ -360,12 +415,12 @@
   }
 }
 .note {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   color: var(--text-2);
   margin-bottom: 8px;
 }
 .scriptLabel {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 650;
   color: var(--text-2);
   margin: 14px 0 4px;
@@ -378,9 +433,9 @@
   padding: 8px 12px;
   border-left: 3px solid var(--border-control);
   background: var(--surface);
-  font-size: 16px;
+  font-size: var(--fs-body);
   line-height: 1.5;
-  max-width: 70ch;
+  max-width: var(--measure);
 }
 .scriptList {
   margin: 0;
@@ -390,16 +445,16 @@
   gap: 6px;
 }
 .scriptList li {
-  font-size: 16px;
+  font-size: var(--fs-body);
   padding: 6px 12px;
   border-left: 3px solid var(--divider);
-  max-width: 70ch;
+  max-width: var(--measure);
 }
 .prose {
-  max-width: 70ch;
+  max-width: var(--measure);
 }
 .subhead {
-  font-size: 16px;
+  font-size: var(--fs-body);
   font-weight: 650;
   margin: 16px 0 6px;
 }
@@ -409,8 +464,8 @@
 .plainList {
   margin: 0;
   padding-left: 20px;
-  font-size: 16px;
-  max-width: 70ch;
+  font-size: var(--fs-body);
+  max-width: var(--measure);
 }
 .plainList li + li {
   margin-top: 4px;
@@ -423,7 +478,7 @@
   gap: 8px;
 }
 .contactItem {
-  font-size: 16px;
+  font-size: var(--fs-body);
   overflow-wrap: anywhere;
 }
 .nameNote {
@@ -432,7 +487,7 @@
   padding: 0 7px;
   border: 1px dashed var(--warn);
   border-radius: var(--radius-sm);
-  font-size: 13px;
+  font-size: var(--fs-tag);
   font-weight: 600;
   color: var(--warn);
   background: var(--warn-bg);
@@ -441,7 +496,7 @@
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 6px 16px;
-  font-size: 16px;
+  font-size: var(--fs-body);
   margin: 0;
 }
 .kv dt {
@@ -468,7 +523,7 @@
   padding: 0 9px;
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 550;
   background: var(--surface);
 }
@@ -477,7 +532,7 @@
   color: var(--text-2);
 }
 .tagKind {
-  font-size: 12px;
+  font-size: var(--fs-tag);
   font-weight: 650;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -486,7 +541,7 @@
 .refItem {
   padding: 10px 0;
   border-top: 1px solid var(--divider);
-  font-size: 15px;
+  font-size: 0.9375rem;
 }
 .refItem:first-of-type {
   border-top: 0;
@@ -512,7 +567,7 @@
   gap: 4px 12px;
   padding: 10px 0;
   border-top: 1px solid var(--divider);
-  font-size: 16px;
+  font-size: var(--fs-body);
 }
 .linkRow:first-child {
   border-top: 0;
@@ -522,7 +577,7 @@
   font-weight: 600;
 }
 .kind {
-  font-size: 14px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--text-2);
   border: 1px solid var(--border-control);

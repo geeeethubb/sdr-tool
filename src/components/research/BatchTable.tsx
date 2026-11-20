@@ -1,14 +1,17 @@
 "use client";
 /**
- * The reference-company rows: Reference company | Company brief | East Bay matches.
- * A finished cell is an action link ("Open brief", "View 4 matches") with its provenance and the eligible vs
- * needs-review counts in words beneath it; an unfinished cell shows icon + short state (Queued, Setup needed …).
- * Failed runs offer Retry on that run only. Link names are the visible text plus the company (sr-only), so the
- * accessible name always contains what is on screen.
+ * The reference-company rows: Reference company | Company brief | Matches.
+ * A finished cell is an action link ("Open brief", "View 2 eligible", "Review 3 held", "0 matches") with the line
+ * beneath it ("2 need review" → the held list, "Edit this search", "0 eligible"), and its provenance unless the section
+ * states one shared line for every cell; an unfinished cell shows icon + short state (Queued, Setup needed …). Failed
+ * runs offer Retry on that run only. Link names are the visible text plus the company (sr-only), so the accessible name
+ * always contains what is on screen. Text links carry no leading icon or trailing chevron (one cue per action).
  */
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { Archive, ChevronRight, Info, LoaderCircle, RotateCcw } from "lucide-react";
+import { LoaderCircle, RotateCcw } from "lucide-react";
+import { MATCHES_COLUMN } from "@/lib/client/vocabulary";
+import { ICON } from "@/components/ui/icons";
 import type { CellState, ResearchRow } from "./batchRows";
 import { StateIcon } from "./StateIcon";
 import s from "./research.module.css";
@@ -21,12 +24,15 @@ export function StateCell({
   context,
   onRetry,
   retrying,
+  field,
 }: {
   cell: CellState;
-  /** Accessible context, e.g. "World Pantry company brief". */
+  /** Accessible context, e.g. "<company> company brief". */
   context: string;
   onRetry?: (runId: string) => void;
   retrying?: boolean;
+  /** data-field of the action link and its secondary link ("match" → data-field="match-action" / "match-secondary"). */
+  field?: "match" | "brief";
 }) {
   const retryButton = (small: boolean) =>
     cell.retryRunId && onRetry ? (
@@ -37,7 +43,7 @@ export function StateCell({
         disabled={retrying}
         aria-label={`Retry ${context}`}
       >
-        {retrying ? <LoaderCircle size={15} className="spin" aria-hidden /> : <RotateCcw size={15} aria-hidden />}
+        {retrying ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : <RotateCcw size={ICON} aria-hidden />}
         {retrying ? "Retrying" : "Retry"}
       </button>
     ) : null;
@@ -49,21 +55,18 @@ export function StateCell({
   if (failed && cell.retryRunId && onRetry) {
     main = retryButton(false);
   } else if (action) {
-    // Finished result: the visible text is the action; provenance and counts follow as plain text.
+    // Finished result: the visible text is the action (an underlined link, no icon); the lines beneath follow.
     main = (
-      <Link href={cell.href!} className={`${s.state} ${s.stateAction}`}>
-        <StateIcon icon={cell.icon} tone={cell.tone} />
+      <Link href={cell.href!} className={`${s.state} ${s.stateAction}`} data-field={field ? `${field}-action` : undefined}>
         <span className={s.stateLabel}>
           {action}
           <span className="sr-only"> — {context}</span>
         </span>
-        <ChevronRight size={16} aria-hidden className={s.chev} />
       </Link>
     );
   } else if (cell.href) {
     main = (
-      <Link href={cell.href} className={s.state}>
-        <StateIcon icon={cell.icon} tone={cell.tone} />
+      <Link href={cell.href} className={`${s.state} ${s.stateLink}`}>
         <span className={s.stateText}>
           <span className={s.stateLabel}>
             <span className="sr-only">{context}: </span>
@@ -71,7 +74,6 @@ export function StateCell({
           </span>
           {cell.detail ? <span className={s.stateDetail}>{cell.detail}</span> : null}
         </span>
-        <ChevronRight size={16} aria-hidden className={s.chev} />
       </Link>
     );
   } else {
@@ -89,25 +91,32 @@ export function StateCell({
     );
   }
 
+  const beneath = action ? [cell.beneath, cell.counts].filter(Boolean).join(" · ") : null;
+  const hasMeta = action && (beneath || cell.secondary || cell.provenance || cell.detail);
   return (
     <div className={s.cell}>
       {main}
-      {action && (cell.counts || cell.detail) ? (
+      {hasMeta ? (
         <div className={s.cellMeta}>
-          {cell.counts ? <span className={s.cellCounts}>{cell.counts}</span> : null}
+          {cell.secondary ? (
+            <Link href={cell.secondary.href} className={s.secondaryLink} data-field={field ? `${field}-secondary` : undefined}>
+              {cell.secondary.label}
+              <span className="sr-only"> — {context}</span>
+            </Link>
+          ) : null}
+          {beneath ? <span className={s.cellCounts}>{beneath}</span> : null}
+          {cell.provenance ? <span className={s.stateDetail}>{cell.provenance}</span> : null}
           {cell.detail ? <span className={s.stateDetail}>{cell.detail}</span> : null}
         </div>
       ) : null}
       {!action && cell.counts ? <span className={s.cellCounts}>{cell.counts}</span> : null}
+      {!action && cell.provenance ? <span className={s.stateDetail}>{cell.provenance}</span> : null}
       {cell.reason ? (
         INLINE_REASON.has(cell.icon) ? (
           <p className={s.reason}>{cell.reason}</p>
         ) : (
           <details className={s.why}>
-            <summary>
-              <Info size={13} aria-hidden />
-              Why
-            </summary>
+            <summary>Why</summary>
             <p className={s.reason}>{cell.reason}</p>
           </details>
         )
@@ -115,7 +124,6 @@ export function StateCell({
       {!failed ? retryButton(true) : null}
       {cell.saved ? (
         <Link href={cell.saved.href} className={s.savedLink}>
-          <Archive size={13} aria-hidden />
           {cell.saved.label}
         </Link>
       ) : null}
@@ -134,12 +142,12 @@ export function BatchTable({
 }) {
   return (
     <table className={s.batch}>
-      <caption className="sr-only">Reference companies: company brief and East Bay matches</caption>
+      <caption className="sr-only">Reference companies: company brief and matches</caption>
       <thead>
         <tr>
           <th scope="col">Reference company</th>
           <th scope="col">Company brief</th>
-          <th scope="col">East Bay matches</th>
+          <th scope="col">{MATCHES_COLUMN}</th>
         </tr>
       </thead>
       <tbody>
@@ -150,25 +158,21 @@ export function BatchTable({
               {row.place ? <span className={s.companyPlace}>{row.place}</span> : null}
             </th>
             <td>
-              <span className={s.cellLabel} aria-hidden>
-                Company brief
-              </span>
               <StateCell
                 cell={row.brief}
                 context={`${row.name} company brief`}
                 onRetry={onRetry}
                 retrying={!!row.brief.retryRunId && retrying.has(row.brief.retryRunId)}
+                field="brief"
               />
             </td>
             <td>
-              <span className={s.cellLabel} aria-hidden>
-                East Bay matches
-              </span>
               <StateCell
                 cell={row.matches}
-                context={`${row.name} East Bay matches`}
+                context={`${row.name} matches`}
                 onRetry={onRetry}
                 retrying={!!row.matches.retryRunId && retrying.has(row.matches.retryRunId)}
+                field="match"
               />
             </td>
           </tr>

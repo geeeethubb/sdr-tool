@@ -2,17 +2,18 @@
 /** Facility detail parts: DNC control, match contexts, history timeline, follow-ups, CRM record, Formic references. */
 import Link from "next/link";
 import { useId, useState } from "react";
-import { CalendarClock, ChevronRight, ExternalLink, LoaderCircle, Lock, ShieldBan, ShieldOff, UserRound } from "lucide-react";
+import { CalendarClock, ChevronRight, LoaderCircle, Lock, ShieldBan, ShieldOff, UserRound } from "lucide-react";
 import type { ActivityView, FacilityDetail as FacilityDetailData, FollowUpView, MatchReasonView } from "@/lib/api-types";
 import { CALL_OUTCOMES } from "@/lib/types";
-import { CRM_LABEL, DNC_LABEL, FORMIC_REFERENCE_KIND_LABEL, MATCH_KIND_LABEL, RESULT_REVIEW_LABEL, fmtDateWithYear, leadReviewReason } from "@/lib/client/vocabulary";
+import { CRM_LABEL, DNC_LABEL, FORMIC_REFERENCE_KIND_LABEL, MATCH_KIND_LABEL, RESULT_REVIEW_LABEL, fmtDateWithYear, leadReviewReason, removedFromSearchesLabel } from "@/lib/client/vocabulary";
 import { api } from "@/lib/client/api";
-import { Pill, ProvenanceBadge } from "@/components/ui";
+import { Pill, ProvenanceBadge, Uncertain } from "@/components/ui";
+import { ICON } from "@/components/ui/icons";
 import { GroupedEvidence } from "@/components/research/Evidence";
 import { basisLabel } from "@/components/research/labels";
 import { briefHref, searchHref } from "@/components/research/batchRows";
 import { cellText } from "@/components/settings/importResolutions";
-import { fmtDateTimeWithYear, orderMatchReasons } from "./facilityModel";
+import { firstSentence, fmtDateTimeWithYear, splitMatchReasons } from "./facilityModel";
 import f from "./facility.module.css";
 
 const OUTCOME_LABEL = Object.fromEntries(CALL_OUTCOMES.map((o) => [o.value, o.label])) as Record<string, string>;
@@ -71,14 +72,14 @@ export function DncControl({
           {!open ? (
             <div>
               <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>
-                <ShieldOff size={14} aria-hidden />
+                <ShieldOff size={ICON} aria-hidden />
                 Remove do-not-contact
               </button>
             </div>
           ) : (
             <div className="inline">
-              <button type="button" className="btn btn-dark btn-sm" onClick={() => void submit(false)} disabled={busy}>
-                {busy ? <LoaderCircle size={14} className="spin" aria-hidden /> : null}
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void submit(false)} disabled={busy}>
+                {busy ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
                 Confirm remove
               </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(false)} disabled={busy}>
@@ -90,7 +91,7 @@ export function DncControl({
       ) : !open ? (
         <div>
           <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>
-            <ShieldBan size={14} aria-hidden />
+            <ShieldBan size={ICON} aria-hidden />
             Mark do not contact
           </button>
         </div>
@@ -101,8 +102,8 @@ export function DncControl({
             <input id={`${uid}-why`} className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. Asked not to be called" />
           </div>
           <div className="inline">
-            <button type="button" className="btn btn-dark btn-sm" onClick={() => void submit(true)} disabled={busy}>
-              {busy ? <LoaderCircle size={14} className="spin" aria-hidden /> : null}
+            <button type="button" className="btn btn-danger btn-sm" onClick={() => void submit(true)} disabled={busy}>
+              {busy ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
               Mark do not contact
             </button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(false)} disabled={busy}>
@@ -124,17 +125,36 @@ export function DncControl({
 /* Match contexts                                                      */
 /* ------------------------------------------------------------------ */
 
-/** One search's reason for listing this facility: shared work step, reason, match type, review state, reference. */
-export function MatchSummary({ m }: { m: MatchReasonView }) {
+/** The reason minus its first sentence (the fit line at the top of the page already says it), or null. */
+export function reasonBeyondFit(reason: string | null | undefined): string | null {
+  const full = (reason ?? "").replace(/\s+/g, " ").trim();
+  if (!full) return null;
+  // Split at the first sentence end that is not an abbreviation ("707 W. Tower"): a period followed by a capital word.
+  const m = /^(.+?[.!?])\s+(?=[A-Z][a-z])/.exec(full);
+  if (!m || firstSentence(m[1]).length === 0) return null;
+  const rest = full.slice(m[0].length).trim();
+  return rest || null;
+}
+
+/**
+ * One search's reason for listing this facility: shared work step, reason, match type, review state, reference.
+ * `addsOnly` (the leading match when the fit line heads the page): the fit is shown once, so the shared work step and
+ * the reason's first sentence are left out and only what adds information stays (B19).
+ */
+export function MatchSummary({ m, addsOnly }: { m: MatchReasonView; addsOnly?: boolean }) {
   const held = m.reviewStatus && m.reviewStatus !== "eligible" ? m.reviewStatus : null;
   // A held match leads with its identity problem (else its duplicate question), never a product claim.
   const heldWhy = held ? leadReviewReason(m.reviewReasons) : null;
+  const compact = !!addsOnly && !held;
+  const reason = compact ? reasonBeyondFit(m.reason) : m.reason;
   return (
     <div className={f.match} data-search={m.searchId}>
-      {m.sharedWorkflow ? <p className={f.workflow}>{m.sharedWorkflow}</p> : null}
-      {m.reason ? <p className={f.reasonText}>{m.reason}</p> : null}
+      {m.sharedWorkflow && !compact ? <p className={f.workflow}>{m.sharedWorkflow}</p> : null}
+      {reason ? <p className={f.reasonText}>{reason}</p> : null}
       <p className={f.matchMeta}>
-        <span className={f.kindChip}>{MATCH_KIND_LABEL[m.matchKind]}</span>
+        <span className="tag" data-field="match-kind">
+          {MATCH_KIND_LABEL[m.matchKind]}
+        </span>
         <span>
           In <Link href={searchHref(m.searchId)}>{m.searchName}</Link>
         </span>
@@ -147,8 +167,11 @@ export function MatchSummary({ m }: { m: MatchReasonView }) {
       </p>
       {held ? (
         <p className={f.heldLine} data-review={held}>
-          <span className="strong">{RESULT_REVIEW_LABEL[held]}</span>
-          {heldWhy ? ` · ${heldWhy.text}` : ""}
+          {/* Amber uncertainty always with its words (V10). */}
+          <Uncertain>
+            <span className="strong">{RESULT_REVIEW_LABEL[held]}</span>
+            {heldWhy ? ` · ${heldWhy.text}` : ""}
+          </Uncertain>
         </p>
       ) : null}
       {m.unconfirmed.length ? (
@@ -169,22 +192,24 @@ function MatchEvidence({ m, now }: { m: MatchReasonView; now?: Date }) {
   return (
     <details className={f.subDisc}>
       <summary>
-        <ChevronRight size={16} aria-hidden className={f.chevron} />
+        <ChevronRight size={ICON} aria-hidden className={f.chevron} />
         Evidence for this match ({m.evidence.length})
       </summary>
       <div className={f.subDiscBody}>
-        <GroupedEvidence evidence={m.evidence} now={now} />
+        <GroupedEvidence evidence={m.evidence} now={now} anchors={false} />
       </div>
     </details>
   );
 }
 
 /**
- * "Why it's on your list": the match context of the search the rep came from (`from=search:<id>`) first, its
- * evidence one click away; every other search that lists this facility is folded under "Also matched in …".
+ * "Why it's on your list": the match context of the search the rep came from (`from=search:<id>`, else the first
+ * eligible one) first, its evidence one click away; every other search that lists this facility is folded under "Also
+ * matched in …"; searches whose validation removed it are named apart and never counted as matches (B24).
+ * `fitShown`: the page leads with the fit line, so the leading match shows only what adds information (B19).
  */
-export function MatchReasons({ reasons, from, now }: { reasons: MatchReasonView[]; from?: string | null; now?: Date }) {
-  const { primary, others } = orderMatchReasons(reasons, from);
+export function MatchReasons({ reasons, from, now, fitShown }: { reasons: MatchReasonView[]; from?: string | null; now?: Date; fitShown?: boolean }) {
+  const { primary, others, removed } = splitMatchReasons(reasons, from);
   return (
     <section className={f.sec} aria-labelledby="match-h">
       <h2 id="match-h" className={f.secTitle}>
@@ -192,7 +217,7 @@ export function MatchReasons({ reasons, from, now }: { reasons: MatchReasonView[
       </h2>
       {primary ? (
         <>
-          <MatchSummary m={primary} />
+          <MatchSummary m={primary} addsOnly={fitShown} />
           <MatchEvidence m={primary} now={now} />
         </>
       ) : (
@@ -201,7 +226,7 @@ export function MatchReasons({ reasons, from, now }: { reasons: MatchReasonView[
       {others.length ? (
         <details className={f.subDisc}>
           <summary>
-            <ChevronRight size={16} aria-hidden className={f.chevron} />
+            <ChevronRight size={ICON} aria-hidden className={f.chevron} />
             Also matched in {others.length} other {others.length === 1 ? "search" : "searches"}
           </summary>
           <div className={f.subDiscBody}>
@@ -213,6 +238,17 @@ export function MatchReasons({ reasons, from, now }: { reasons: MatchReasonView[
             ))}
           </div>
         </details>
+      ) : null}
+      {removed.length ? (
+        <p className={f.removedLine} data-field="removed-from-searches">
+          {removedFromSearchesLabel(removed.length)}:{" "}
+          {removed.map((m, i) => (
+            <span key={m.searchId}>
+              {i ? ", " : ""}
+              <Link href={`${searchHref(m.searchId)}#removed-by-validation`}>{m.searchName}</Link>
+            </span>
+          ))}
+        </p>
       ) : null}
     </section>
   );
@@ -241,14 +277,14 @@ function ActivityItem({ a, timeZone }: { a: ActivityView; timeZone?: string }) {
         ) : null}
         {a.referral ? (
           <span>
-            <UserRound size={13} aria-hidden style={{ verticalAlign: -2 }} /> Ask for <span className="strong">{a.referral.askFor}</span>
+            <UserRound size={ICON} aria-hidden style={{ verticalAlign: -3 }} /> Ask for <span className="strong">{a.referral.askFor}</span>
             {a.referral.referrer ? ` · referred by ${a.referral.referrer}` : ""}
             {a.referral.reason ? ` · ${a.referral.reason}` : ""}
           </span>
         ) : null}
         {a.followUp ? (
           <span>
-            <CalendarClock size={13} aria-hidden style={{ verticalAlign: -2 }} /> {fmtDateTimeWithYear(a.followUp.dueAt, a.followUp.dueTimezone)} · {a.followUp.action}
+            <CalendarClock size={ICON} aria-hidden style={{ verticalAlign: -3 }} /> {fmtDateTimeWithYear(a.followUp.dueAt, a.followUp.dueTimezone)} · {a.followUp.action}
           </span>
         ) : null}
         {a.wrongPerson ? <span>Wrong person: pairing retired</span> : null}
@@ -299,7 +335,7 @@ export function FollowUps({ followUps }: { followUps: FollowUpView[] }) {
         {sorted.map((fu) => (
           <li key={fu.id} className={f.listItem}>
             <div className="inline">
-              <CalendarClock size={15} aria-hidden />
+              <CalendarClock size={ICON} aria-hidden />
               <span className="strong tnum">{fmtDateTimeWithYear(fu.dueAt, fu.dueTimezone)}</span>
               {fu.status === "open" && fu.isDue ? <Pill tone="accent">Due</Pill> : null}
               {fu.status === "done" ? <Pill tone="ok">Done</Pill> : null}
@@ -371,10 +407,9 @@ export function FormicRefs({ refs }: { refs: FacilityDetailData["formicReference
         <li key={r.id} className={f.listItem}>
           <div className="inline">
             {r.url ? (
-              <a href={r.url} target="_blank" rel="noopener noreferrer nofollow" className="strong inline" style={{ gap: 4 }}>
+              <a href={r.url} target="_blank" rel="noopener noreferrer nofollow" className="strong">
                 {r.title}
-                <ExternalLink size={12} aria-hidden />
-                <span className="sr-only">(opens in new tab)</span>
+                <span className="sr-only"> (opens in new tab)</span>
               </a>
             ) : (
               <span className="strong">{r.title}</span>

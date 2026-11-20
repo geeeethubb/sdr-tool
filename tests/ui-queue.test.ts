@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { chipCounts, contactLine, groupQueue, matchesChip, moveInOrder, placeLabel, resolveSelection } from "../src/components/calls/queue";
 import { queueItem } from "./ui-fixtures";
+import { followUp, queueView } from "./ui-daily-workflow-fixtures";
+import { tsxRenderer } from "./workflow-render-tsx";
 
 const callback = queueItem({ facilityId: "a", bucket: "due_callback", lastTouch: { at: "2026-11-17T18:00:00Z", outcome: "gatekeeper", notes: null, campaignName: null } });
 const warm = queueItem({ facilityId: "b", bucket: "warm", lastTouch: { at: "2026-11-16T18:00:00Z", outcome: "referral", notes: null, campaignName: null } });
@@ -74,5 +76,42 @@ describe("labels", () => {
     expect(placeLabel("Oakland", "CA")).toBe("Oakland, CA");
     expect(placeLabel(null, "CA")).toBe("CA");
     expect(placeLabel(null, null)).toBe("");
+  });
+});
+
+describe("phone list: start with the due callback (K11)", () => {
+  const NOW = new Date("2026-11-19T17:00:00Z"); // Thu 9:00 AM PT
+  const due = followUp({ dueAt: "2026-11-19T18:00:00.000Z", status: "open", isDue: true });
+  const render = (props: Record<string, unknown>) =>
+    tsxRenderer("src/components/calls/QueuePanel.tsx")("QueuePanel", {
+      chip: "all",
+      selectedId: null,
+      busyId: null,
+      autoScroll: false,
+      showEmptyAction: true,
+      hrefFor: (id: string) => `/calls?f=${id}`,
+      onSelect: () => {},
+      onSkip: () => {},
+      onMove: () => {},
+      now: NOW,
+      ...props,
+    });
+  const cb = queueItem({ facilityId: "cb", bucket: "due_callback", dueFollowUp: due, contact: { id: "c", name: "Dana", title: "Fulfillment lead", targetRole: null } });
+  const fresh = queueItem({ facilityId: "new", bucket: "prospect" });
+
+  it("the first pending call is a due callback: one primary button names when and who, and opens it", () => {
+    const html = render({ queue: queueView({ items: [cb, fresh], generatedAt: NOW.toISOString() }) });
+    const btn = html.match(/<a [^>]*data-action="start-with-callback"[^>]*>[^<]*<\/a>/)![0];
+    expect(btn).toContain('href="/calls?f=cb"');
+    expect(btn).toContain('class="btn btn-primary"');
+    expect(btn).toContain(">Start with callback due 10:00 AM PT · Dana</a>");
+    expect(html.indexOf('data-action="start-with-callback"')).toBeLessThan(html.indexOf('data-row="cb"'));
+    expect(html.match(/btn-primary/g)).toHaveLength(1);
+  });
+
+  it("no button on desktop, under a filter, or when the first call is not a due callback", () => {
+    expect(render({ queue: queueView({ items: [cb, fresh] }), showEmptyAction: false })).not.toContain("start-with-callback");
+    expect(render({ queue: queueView({ items: [cb, fresh] }), chip: "callbacks" })).not.toContain("start-with-callback");
+    expect(render({ queue: queueView({ items: [fresh, cb] }) })).not.toContain("start-with-callback");
   });
 });

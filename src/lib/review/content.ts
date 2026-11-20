@@ -15,10 +15,12 @@
 import type { DB } from "../db";
 import { parseJson } from "../db";
 import type { CompanyResearchInput, DiscoveryCriteria, DiscoveryInput, FacilityType, MatchKind, Provenance, ResultReviewStatus, ReviewReason, RouteType } from "../types";
+import type { AskFor, RouteView } from "../api-types";
 import { FACILITY_TYPE_LABEL, ROUTE_TYPE_LABEL } from "../types";
-import { bestRoutes, contactStatus, evidenceForSubjects, getFacilityRow, repRejectedFacility, routeViews, searchCounts as readSearchCounts, type FacilityRow } from "../read";
+import { bestRoutes, contactStatus, evidenceForSubjects, facilityDisplayName, getFacilityRow, repRejectedFacility, routeViews, searchCounts as readSearchCounts, type FacilityRow } from "../read";
 import { audit } from "../repo";
-import { buildBrief, collectOperatingFacts, describeFact, facilityTagRows, routeSummary, tagStrength, type OperatingFact, type TagRow } from "../research/brief";
+import { buildBrief, collectOperatingFacts, describeFact, facilityTagRows, routeDateClause, tagStrength, type OperatingFact, type TagRow } from "../research/brief";
+import { askForPhrase, nextActionLine, siteNoun, sitePhrase } from "../callprep";
 import { identityQuestion } from "../talktrack";
 import { matchReasonFor, prepareCriteria, sharedWorkflowFor, universalOnly, type PreparedCriteria } from "../research/matching";
 import { factOrgIds, resolveOrgSet } from "../research/orgset";
@@ -30,6 +32,7 @@ import { EvidenceJudge, OPERATING_FIELDS, STORED_EVIDENCE_SQL, siteRowScopeOverr
 import { checkContactName } from "./contacts";
 import { STORED_ROUTE_SQL, classifyRouteType, routeDecisions, storedRouteFacts, type StoredRouteRow } from "./routes";
 import { classifyStoredResult, dedupeReasons } from "./classify";
+import { IDENTITY_REVIEW_CODES } from "../client/vocabulary";
 
 export interface PassScope {
   /** Limit to these facilities (and their evidence, contacts, routes); null/undefined = whole workspace. */
@@ -633,16 +636,78 @@ function storedRoleToAskFor(db: DB, f: FacilityRow): string {
 }
 
 /**
- * Next action for a result row: the best callable route with its type and kind of date, else where to find one.
- * Same text as discovery writes when the run is saved; a site under review asks to verify the site first.
+ * The words for the site in a routing instruction or opener ("Alameda Point bakery", "Reno plant"): the facility-name
+ * suffix after " — ", else "{City} {noun}" with the noun from the facility type and the confirmed tags. The same inputs
+ * as the call prep (src/lib/calls/prep.ts), so the stored next action and the Calls screen name the site alike.
  */
-export function nextActionText(db: DB, f: FacilityRow, verifySite: boolean): string {
+export function sitePhraseFor(
+  db: DB,
+  f: Pick<FacilityRow, "id" | "name" | "city" | "facility_type"> & { display_name?: string | null },
+  judge: EvidenceJudge = new EvidenceJudge(db),
+): string {
+  const confirmed = acceptedFacilityTags(db, f.id, judge).map((t) => t.value.toLowerCase().trim());
+  return sitePhrase({ facilityName: facilityDisplayName(f), city: f.city, noun: siteNoun({ facilityType: f.facility_type, confirmedTags: confirmed }) });
+}
+
+/** The person on a route (unless the name is held for review), else the role to ask for; and who referred the rep. */
+function routeAskFor(db: DB, f: FacilityRow, route: RouteView, role: string | null): { askFor: AskFor; referrer: string | null } {
+  const c = route.contactId
+    ? (db
+        .prepare(
+          `SELECT c.full_name, c.title, c.target_role, c.name_status, c.suggested_name, c.referred_by_text, r.full_name AS referrer_name
+           FROM contacts c LEFT JOIN contacts r ON r.id = c.referred_by_contact_id WHERE c.id = ?`,
+        )
+        .get(route.contactId) as
+        | {
+            full_name: string | null;
+            title: string | null;
+            target_role: string | null;
+            name_status: string | null;
+            suggested_name: string | null;
+            referred_by_text: string | null;
+            referrer_name: string | null;
+          }
+        | undefined)
+    : undefined;
+  const referrer = c ? (c.referrer_name ?? c.referred_by_text ?? null) : null;
+  if (c) {
+    // A name held for review (or rejected) is not presented as the person on the line; a rep-set name replaces it.
+    const held = c.name_status === "needs_review" || c.name_status === "rejected";
+    const name = held ? null : c.name_status === "ok" && c.suggested_name ? c.suggested_name : c.full_name;
+    if (name) return { askFor: askForPhrase({ contactName: name, contactTitle: c.title }), referrer };
+    const contactRole = c.target_role ?? c.title;
+    if (contactRole) return { askFor: askForPhrase({ role: contactRole }), referrer };
+  }
+  return { askFor: askForPhrase({ role: role ?? storedRoleToAskFor(db, f) }), referrer };
+}
+
+/**
+ * Next-action text for a phone route (decision 6, callprep.nextActionLine): the routing instruction, then the kind of
+ * date — "Company line · Ask for the Alameda Point bakery, then the production or packing manager · page date unknown,
+ * retrieved Nov 18, 2026". No phone number: every screen shows the route's number beside it from the structured route.
+ * opts.role overrides the stored role to ask for (the saved-corpus loader passes the record's role-only contact).
+ */
+export function routeNextAction(db: DB, f: FacilityRow, route: RouteView, opts: { role?: string | null; judge?: EvidenceJudge } = {}): string {
+  const { askFor, referrer } = routeAskFor(db, f, route, opts.role ?? null);
+  return nextActionLine({
+    routeType: route.routeType,
+    askFor,
+    site: sitePhraseFor(db, f, opts.judge),
+    referrer,
+    dateClause: routeDateClause(db, route),
+  });
+}
+
+/**
+ * Next action for a result row: the best callable route's routing instruction with its kind of date, else where to
+ * find one. Same text as discovery writes when the run is saved; a site under review asks to verify the site first.
+ */
+export function nextActionText(db: DB, f: FacilityRow, verifySite: boolean, judge?: EvidenceJudge): string {
   const routes = routeViews(db, f.id);
   const { best } = bestRoutes(routes, (cid) => contactStatus(db, cid));
   let text: string;
   if (best?.phone) {
-    const summary = routeSummary(db, best);
-    text = best.contactId ? summary : `${summary} — ask for the ${storedRoleToAskFor(db, f)}`;
+    text = routeNextAction(db, f, best, { judge });
   } else {
     const op = f.operator_org_id
       ? (db.prepare(`SELECT domain, website FROM organizations WHERE id = ?`).get(f.operator_org_id) as { domain: string | null; website: string | null } | undefined)
@@ -830,7 +895,7 @@ function computeResult(
       match_kind: r.match_kind,
       match_reason: why.filter(Boolean).join(" "),
       shared_workflow: null,
-      next_action: nextActionText(db, f, verifySite),
+      next_action: nextActionText(db, f, verifySite, judge),
       review_status: status,
       review_reasons_json: JSON.stringify(reasons),
     };
@@ -852,7 +917,7 @@ function computeResult(
     match_kind: kind,
     match_reason: reason,
     shared_workflow: shared,
-    next_action: nextActionText(db, f, verifySite && decision !== "confirm"),
+    next_action: nextActionText(db, f, verifySite && decision !== "confirm", judge),
     review_status: status,
     review_reasons_json: JSON.stringify(reasons),
   };
@@ -943,4 +1008,53 @@ export function rebuildBriefs(db: DB, scope: PassScope): number {
     }
   })();
   return n;
+}
+
+/* ------------------------------------------------------------------ */
+/* Facility type rule (docs/pilot/IMPLEMENTATION_PLAN.md B13)          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The facility type rule, moved out of buildBrief (brief.ts, the inline `typeVerified`) so the brief and the facility
+ * read model use one rule instead of two copies. Signature frozen.
+ *   typeVerified  = facility exists AND type !== "unconfirmed" AND isVerified(facility_type_status) AND
+ *                   (no verified facility_type evidence for that type OR some of it is accepted by `judge`)
+ *   typeConfirmed = typeVerified AND identity not unresolved (no open identity hold: review_status "needs_review" for an
+ *                   identity reason, or identity_basis "unresolved")
+ *   typeBasis     = "identity_unresolved" (identity hold) | "accepted" (accepted type evidence, or a verified type with
+ *                   no type evidence to judge) | "weak_only" (only weak/rejected evidence) | null (no facility /
+ *                   unconfirmed type).
+ * "rep" stays in the type for the frozen signature but is never returned: the data model has no rep-set facility type
+ * (lead answer G5), so there is no branch for it.
+ */
+export function facilityTypeConfirmation(
+  db: DB,
+  facilityId: string,
+  judge: EvidenceJudge = new EvidenceJudge(db),
+): { typeVerified: boolean; typeConfirmed: boolean; typeBasis: "accepted" | "weak_only" | "identity_unresolved" | "rep" | null } {
+  const f = db
+    .prepare(`SELECT facility_type, facility_type_status, review_status, review_reasons_json, identity_basis FROM facilities WHERE id = ?`)
+    .get(facilityId) as
+    | { facility_type: FacilityType; facility_type_status: string; review_status: string | null; review_reasons_json: string | null; identity_basis: string | null }
+    | undefined;
+  if (!f) return { typeVerified: false, typeConfirmed: false, typeBasis: null };
+  const facilityType = f.facility_type ?? "unconfirmed";
+  const facEv = evidenceForSubjects(db, "facility", [facilityId]);
+  const typeEvAll = facEv.filter((e) => e.field === "facility_type" && isVerified(e.status) && (e.value ?? "") === facilityType);
+  const typeEv = typeEvAll.filter((e) => judge.acceptanceOf(e.id) === "accepted");
+  // The brief's rule, unchanged: a stored type resting only on weak / rejected evidence is treated as unconfirmed.
+  const typeVerified =
+    facilityType !== "unconfirmed" && isVerified(f.facility_type_status as Parameters<typeof isVerified>[0]) && (!typeEvAll.length || typeEv.length > 0);
+
+  const reasons = parseJson<ReviewReason[]>(f.review_reasons_json ?? "[]", []);
+  const identityUnresolved =
+    f.identity_basis === "unresolved" ||
+    (f.review_status === "needs_review" && reasons.some((r) => IDENTITY_REVIEW_CODES.has(r?.code)));
+  const typeConfirmed = typeVerified && !identityUnresolved;
+
+  let typeBasis: "accepted" | "weak_only" | "identity_unresolved" | "rep" | null;
+  if (identityUnresolved) typeBasis = "identity_unresolved";
+  else if (facilityType === "unconfirmed" || !isVerified(f.facility_type_status as Parameters<typeof isVerified>[0])) typeBasis = null;
+  else typeBasis = typeVerified ? "accepted" : "weak_only";
+  return { typeVerified, typeConfirmed, typeBasis };
 }

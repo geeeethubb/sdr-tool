@@ -1,12 +1,13 @@
 /**
- * Field helpers for saved-search result rows and cited lines (pure, unit-tested). Every factual line Nick sees
+ * Field helpers for saved-search result rows and cited lines (pure, unit-tested). Every factual line the rep sees
  * carries its source (domain + retrieval date) beside it; quotes are untrusted source text and only ever become
  * plain text (a tooltip), never HTML. Counts follow the run status: "0 matches" only after a successful search.
  */
-import type { CitedClaim, EvidenceView, SavedSearchSummary, SearchResultView, SourceView } from "@/lib/api-types";
+import type { AskFor, CitedClaim, EvidenceView, SavedSearchSummary, SearchResultView, SourceView } from "@/lib/api-types";
 import type { EvidenceStatus, MatchKind, Provenance } from "@/lib/types";
 import { plural } from "@/lib/client/format";
-import { ROUTE_BASIS_LABEL, ROUTE_TYPE_LABEL, fmtDateWithYear } from "@/lib/client/vocabulary";
+import { ASK_FOR, ROUTE_BASIS_LABEL, ROUTE_TYPE_LABEL, fmtDateWithYear } from "@/lib/client/vocabulary";
+import { askForPhrase, routingInstruction } from "@/lib/callprep";
 import { placeOf, shortDate } from "./labels";
 import { eligibilityText } from "./batchRows";
 
@@ -427,4 +428,57 @@ export function routeCell(r: Pick<SearchResultView, "facility" | "nextAction"> &
   }
   if (f.bestPhone) return { kind: "route", typeLabel: null, phone: f.bestPhone.display, basis: null, note: r.nextAction?.trim() || null };
   return { kind: "needs_number", typeLabel: null, phone: null, basis: null, note: r.nextAction?.trim() || null };
+}
+
+/* ------------------------------------------------------------------ */
+/* Pilot pass: the fit sentence and the routing line on a match row    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The row's one fit sentence (decision 6, R14): the server's fit line ("Baking and mixing documented here in 2022.",
+ * built once by callprep.fitLine and shared with the facility page and Calls), else the older composition
+ * ("<shared workflow> — <short reason>") for a payload without it. `fromServer` says which.
+ */
+export function fitText(r: Pick<SearchResultView, "fit" | "sharedWorkflow" | "shortReason" | "matchReason">): { text: string | null; workflow: string | null; fromServer: boolean } {
+  const own = r.fit?.text?.replace(/\s+/g, " ").trim();
+  if (own) return { text: own, workflow: null, fromServer: true };
+  return { text: shortReasonText(r), workflow: r.sharedWorkflow?.trim() || null, fromServer: false };
+}
+
+/** Who to ask for, as the routing line words it: a named contact "<Name>, <Title>", else "the <role>". */
+export function askForOf(r: Pick<SearchResultView, "askFor"> & { askForKind?: SearchResultView["askForKind"] }): AskFor | null {
+  const raw = r.askFor?.replace(/\s+/g, " ").trim();
+  if (!raw) return null;
+  // The server writes a named contact as "<Name> — <Title>"; a role is a plain phrase ("Production / packing manager").
+  const contact = r.askForKind === "contact" || (r.askForKind == null && raw.includes(" — "));
+  if (contact) {
+    const [name, ...title] = raw.split(" — ");
+    return askForPhrase({ contactName: name, contactTitle: title.join(" — ") || null });
+  }
+  return askForPhrase({ role: raw });
+}
+
+/**
+ * The routing line beside the number (R15): "Company line · Ask for the production or packing manager". The server's
+ * row form (SearchResultView.routeLine, the shared callprep wording) wins; otherwise the same function builds it from
+ * the best route and the ask-for. Without a route type it reads "Ask for <who>". Null when nothing is known.
+ */
+export function routeLineText(r: Pick<SearchResultView, "askFor" | "routeLine" | "askForKind"> & { bestRoute?: BestRoute | null }): string | null {
+  const own = r.routeLine?.replace(/\s+/g, " ").trim();
+  if (own) return own;
+  const ask = askForOf(r);
+  if (r.bestRoute?.routeType) return routingInstruction({ routeType: r.bestRoute.routeType, askFor: ask }, "row");
+  return ask ? `${ASK_FOR} ${ask.text}` : null;
+}
+
+/** Split a routing line into its route part and its ask-for part ("Ask for …" or a direct line's contact). */
+export function splitRouteLine(line: string): { route: string | null; ask: string | null } {
+  const i = line.indexOf(`${ASK_FOR} `);
+  if (i >= 0) {
+    const route = line.slice(0, i).replace(/\s*·\s*$/, "").trim();
+    return { route: route || null, ask: line.slice(i).trim() };
+  }
+  const dot = line.indexOf(" · ");
+  if (dot >= 0 && /^Direct line\b/.test(line)) return { route: line.slice(0, dot), ask: line.slice(dot + 3) };
+  return { route: line, ask: null };
 }

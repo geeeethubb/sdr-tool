@@ -125,7 +125,7 @@ function expectDecisionsApplied(d: DB): void {
   // Its date is a rep-confirmation date, never a page or retrieval date; the footer number keeps its own dates.
   const fbRow = getSavedSearchView(d, ids.snack)!.results.find((r) => r.facility.id === ids.firebrand)!;
   expect(fbRow.bestRoute).toMatchObject({ routeType: "direct_line", basis: "rep_confirmed" });
-  expect(fbRow.nextAction).toMatch(/^Direct business line · Dana Ruiz \(Fixture\) · confirmed by rep Nov 19, 2026/);
+  expect(fbRow.nextAction).toMatch(/^Direct line · Dana Ruiz \(Fixture\), Production manager · confirmed by rep Nov 19, 2026/);
   expect(fbRow.nextAction).not.toMatch(/published|retrieved/);
   expect(routeViews(d, ids.firebrand).find((r) => r.label === "Company number (site footer)")).toMatchObject({ routeType: "company_line", basis: "published", callable: true });
   // Counts follow the decisions (distinct canonical facilities).
@@ -346,7 +346,7 @@ describe("7 · rep decisions and manual corrections persist", () => {
     // The corpus loader rewrites the saved public-records list's next-action text from the current best route, so the
     // rep's corrected direct line now shows there too. Everything else is unchanged.
     const firebrandSaved = rows<{ id: string; next_action: string }>(db(), `SELECT r.id, r.next_action FROM search_results r JOIN saved_searches s ON s.id = r.saved_search_id WHERE s.input_kind = 'saved_records' AND r.facility_id = ?`, ids.firebrand)[0];
-    expect(firebrandSaved.next_action).toMatch(/rep-confirmed\): \(510\) 555-0188/);
+    expect(firebrandSaved.next_action).toMatch(/^Direct line · Dana Ruiz \(Fixture\), Production manager · confirmed by rep Nov 19, 2026/);
     const withoutSavedNext = (s: ReturnType<typeof state>) => ({
       ...s,
       results: (s.results as { id: string; next_action: string | null }[]).map((r) => (r.id === firebrandSaved.id ? { ...r, next_action: null } : r)),

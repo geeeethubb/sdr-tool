@@ -19,6 +19,14 @@
 //      referred contact first in the queue with who referred them and the prior notes, then books a meeting;
 //   5. checks the drafted handoff (summary + Download CSV + Export CSV) and that Pilot metrics counted every saved
 //      call exactly once (attempts, reached a person, next step; dials separate).
+// Pilot pass (docs/pilot/IMPLEMENTATION_PLAN.md QA3): the new labels (View N eligible, the "{n} selected" toggle and
+// panel, the dialog's prefilled name and "Create campaign with N facilities", Open call queue → /campaigns/<id>?f=…,
+// a repeat add → "Already in … · Open in queue" with one membership each); returning-rep checks (the callback banner's
+// person, referrer, time and zone, the same four on the upcoming row, the prior note once and above the opener, Save &
+// next saving once on a double click, campaign Attempts = metrics Completed attempts = saved outcomes, the handoff's
+// agreed next step and research to verify, an unassigned owner reading "Unassigned"); campaign scope switching (K38);
+// and the populated Calls captures at 1366x768, 840x900 and 390x844 with their geometry in <shots>/populated.json
+// (dial block, banner, prep spacing, the last queue item reachable on a phone), read by pilot-capture.mjs --check.
 // Results: test-results/acceptance/research-to-call.json, screenshots in test-results/acceptance/r2c (or --shots).
 import fs from "node:fs";
 import path from "node:path";
@@ -51,6 +59,233 @@ async function metricsNow(label) {
   return m;
 }
 
+
+/* ---------------- Pilot pass helpers (QA3) ---------------- */
+
+const POPULATED_SIZES = [
+  { width: 1366, height: 768 },
+  { width: 840, height: 900 },
+  { width: 390, height: 844 },
+];
+const populated = { generatedAt: null, buildId, sizes: {} };
+
+/** Geometry of the populated Calls panel (dial block, banner, prep spacing), measured in the page. */
+function measurePopulatedPanel() {
+  const r = (el) => {
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { top: Math.round(b.top + scrollY), bottom: Math.round(b.bottom + scrollY), left: Math.round(b.left), right: Math.round(b.right), height: Math.round(b.height) };
+  };
+  const t = (el) => (el?.innerText ?? "").replace(/\s+/g, " ").trim();
+  const panel = document.querySelector('[aria-label="Selected facility"]') ?? document;
+  const dial = panel.querySelector('[data-field="dial-block"]');
+  const num = panel.querySelector('[data-prep="number"]');
+  const route = panel.querySelector('[data-prep="route-line"]');
+  // The element that holds the number (and its Call / Copy buttons): the route line must be its next sibling.
+  let numRow = num;
+  while (numRow && numRow.parentElement && numRow.parentElement !== dial) numRow = numRow.parentElement;
+  const say = panel.querySelector('[data-prep="say"]');
+  const logBtn = [...panel.querySelectorAll("button")].find((b) => /^(Log outcome|Next call)$/.test(t(b)));
+  let actions = logBtn?.parentElement ?? null;
+  while (actions && actions.parentElement && actions.parentElement !== say?.closest("section, article, div[aria-label]") && getComputedStyle(actions).borderTopStyle === "none" && actions !== panel) actions = actions.parentElement;
+  const acs = actions ? getComputedStyle(actions) : null;
+  const banner = panel.querySelector('[data-field="callback-banner"]');
+  const bannerLines = banner ? [...banner.querySelectorAll(":scope > p")].map(t) : [];
+  const vw = innerWidth;
+  const spaceTask = vw <= 720 ? 28 : 32;
+  const sayR = r(say);
+  const actR = r(actions);
+  return {
+    viewport: { width: innerWidth, height: innerHeight },
+    overflowX: document.documentElement.scrollWidth > innerWidth + 1,
+    number: { text: t(num), rect: r(num) },
+    routeLine: { text: t(route), rect: r(route) },
+    routeDirectlyUnderNumber: !!numRow && !!route && numRow.nextElementSibling === route,
+    numberRouteRoleGrouped: !!dial && !!num && !!route && dial.contains(num) && dial.contains(route) && /^(Company line|Corporate office|Site switchboard|Direct line|Referral|Email|Web contact form)\b/.test(t(route)) && (/Ask (for|who)/.test(t(route)) || /^Direct line · .+/.test(t(route))),
+    say: { text: t(say).slice(0, 300), rect: sayR, background: say ? getComputedStyle(say).backgroundColor : null },
+    actions: { rect: actR, borderTop: acs ? `${acs.borderTopWidth} ${acs.borderTopStyle}` : null, hairline: !!acs && acs.borderTopStyle !== "none" && parseFloat(acs.borderTopWidth) > 0 },
+    gapSayToActions: sayR && actR ? actR.top - sayR.bottom : null,
+    spaceTask,
+    banner: banner ? { lines: bannerLines, rect: r(banner) } : null,
+    bannerLine2PersonAndReferrer: bannerLines.length >= 2 && /\S/.test(bannerLines[1]) && /Referred by /.test(bannerLines[1]) && !/^Referred by/.test(bannerLines[1]),
+  };
+}
+
+async function capturePopulated(dueNow, campaignId) {
+  populated.generatedAt = new Date().toISOString();
+  const members = (await api()("GET", `/api/campaigns/${campaignId}`)).data?.members ?? [];
+  for (const size of POPULATED_SIZES) {
+    const key = `${size.width}x${size.height}`;
+    const phone = size.width < 600;
+    const ctx = await newContext(browser, { viewport: size, isMobile: phone, hasTouch: phone, extraHTTPHeaders: { "x-sdr-now": dueNow } });
+    const pg = await ctx.newPage();
+    watchErrors(pg, errors);
+    const out = { size: key };
+    try {
+      await pg.goto(`${ws.srv.url}/campaigns/${campaignId}`);
+      const list = pg.getByRole("list", { name: "To call" });
+      await list.waitFor({ timeout: 20000 });
+      // The first queue item is the due callback: open it (a phone shows the list first).
+      const first = list.locator("li a[data-qrow], li a").first();
+      if (phone) {
+        await first.click();
+        await pg.getByRole("region", { name: "Selected facility" }).getByRole("heading", { level: 2 }).waitFor({ timeout: 15000 });
+      }
+      await pg.locator('[data-field="dial-block"]').first().waitFor({ timeout: 15000 });
+      await pg.waitForTimeout(300);
+      out.panel = await pg.evaluate(measurePopulatedPanel);
+      await pg.screenshot({ path: path.join(SHOTS, `populated--${key}.png`) });
+      await pg.screenshot({ path: path.join(SHOTS, `populated--${key}--full.png`), fullPage: true });
+      if (phone) {
+        // K37: the last queue item and its outcome controls are reachable above the bottom bar / safe-area inset.
+        await pg.goto(`${ws.srv.url}/campaigns/${campaignId}`);
+        await list.waitFor({ timeout: 20000 });
+        const last = list.locator(":scope > li").last();
+        await last.scrollIntoViewIfNeeded();
+        await pg.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await pg.waitForTimeout(250);
+        const reach = await last.evaluate((li) => {
+          const b = li.getBoundingClientRect();
+          // Anything fixed at the bottom of the screen (tab bar, sticky actions) that could cover the row.
+          const fixed = [...document.querySelectorAll("body *")].filter((el) => {
+            const cs = getComputedStyle(el);
+            if (cs.position !== "fixed" && cs.position !== "sticky") return false;
+            const r = el.getBoundingClientRect();
+            return r.height > 0 && r.bottom >= innerHeight - 2 && r.top > innerHeight / 2;
+          });
+          const coverTop = fixed.length ? Math.min(...fixed.map((el) => el.getBoundingClientRect().top)) : innerHeight;
+          return { name: (li.innerText ?? "").split("\n")[0].trim().slice(0, 80), top: Math.round(b.top), bottom: Math.round(b.bottom), coverTop: Math.round(coverTop), reachable: b.top >= 0 && b.bottom <= coverTop + 0.5 };
+        });
+        out.lastItem = reach;
+        await pg.screenshot({ path: path.join(SHOTS, `populated-last-item--${key}.png`) });
+        await last.locator("a").first().click();
+        const panel = pg.getByRole("region", { name: "Selected facility" });
+        await panel.getByRole("heading", { level: 2 }).waitFor({ timeout: 15000 });
+        const call = panel.getByRole("link", { name: /^Call$/ }).or(panel.getByRole("link", { name: /Call/ })).first();
+        const log = panel.getByRole("button", { name: "Log outcome" }).first();
+        const ctlReach = async (loc) => {
+          if (!(await loc.count())) return { found: false };
+          await loc.scrollIntoViewIfNeeded();
+          await pg.waitForTimeout(150);
+          return loc.evaluate((el) => {
+            const b = el.getBoundingClientRect();
+            const fixed = [...document.querySelectorAll("body *")].filter((x) => {
+              const cs = getComputedStyle(x);
+              if (cs.position !== "fixed" && cs.position !== "sticky") return false;
+              if (x.contains(el)) return false;
+              const r = x.getBoundingClientRect();
+              return r.height > 0 && r.bottom >= innerHeight - 2 && r.top > innerHeight / 2;
+            });
+            const coverTop = fixed.length ? Math.min(...fixed.map((x) => x.getBoundingClientRect().top)) : innerHeight;
+            return { found: true, top: Math.round(b.top), bottom: Math.round(b.bottom), coverTop: Math.round(coverTop), reachable: b.top >= 0 && b.bottom <= coverTop + 0.5 };
+          });
+        };
+        out.lastItemCall = await ctlReach(call);
+        out.lastItemLogOutcome = await ctlReach(log);
+        if (await log.count()) {
+          await log.click();
+          const save = pg.getByRole("button", { name: "Save & next" });
+          await save.waitFor({ timeout: 10000 });
+          out.lastItemSave = await ctlReach(save);
+          await pg.screenshot({ path: path.join(SHOTS, `populated-last-item-form--${key}.png`) });
+        }
+      }
+    } catch (e) {
+      out.error = String(e?.message ?? e).slice(0, 400);
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+    populated.sizes[key] = out;
+  }
+  fs.writeFileSync(path.join(SHOTS, "populated.json"), JSON.stringify(populated, null, 2));
+  for (const [key, o] of Object.entries(populated.sizes)) {
+    const p = o.panel ?? {};
+    c.ok(`populated Calls ${key}: the routing instruction sits directly under the number, with route type and role`, p.routeDirectlyUnderNumber === true && p.numberRouteRoleGrouped === true, { route: p.routeLine?.text, error: o.error });
+    c.ok(`populated Calls ${key}: ≥ ${p.spaceTask ?? 32}px and a hairline between the opener and the outcome controls`, typeof p.gapSayToActions === "number" && p.gapSayToActions >= (p.spaceTask ?? 32) && p.actions?.hairline === true, { gap: p.gapSayToActions, border: p.actions?.borderTop });
+    c.ok(`populated Calls ${key}: due banner line 2 carries the person and the referrer`, p.bannerLine2PersonAndReferrer === true, p.banner?.lines);
+    if (key === "390x844") {
+      c.ok("phone: the last queue item, its Call and Log outcome controls and the form's Save are reachable (K37)", !!o.lastItem?.reachable && !!o.lastItemCall?.reachable && !!o.lastItemLogOutcome?.reachable && !!o.lastItemSave?.reachable, { lastItem: o.lastItem, call: o.lastItemCall, log: o.lastItemLogOutcome, save: o.lastItemSave });
+    }
+    c.ok(`populated Calls ${key}: no horizontal page scroll`, p.overflowX === false, p.overflowX);
+  }
+  void members;
+}
+
+/** Book a meeting with the territory rep left blank on the campaign's current call; the handoff owner reads Unassigned. */
+async function bookUnassigned(campaignId) {
+  const pg = await (await newContext(browser, { viewport: { width: 1280, height: 800 } })).newPage();
+  watchErrors(pg, errors);
+  try {
+    await pg.goto(`${ws.srv.url}/campaigns/${campaignId}`);
+    const panel = pg.getByRole("region", { name: "Selected facility" });
+    await panel.getByRole("heading", { level: 2 }).waitFor({ timeout: 20000 });
+    const name = squish(await panel.getByRole("heading", { level: 2 }).innerText());
+    await panel.getByRole("button", { name: "Log outcome" }).click();
+    await pg.getByRole("button", { name: "Meeting booked", exact: true }).click();
+    await pg.getByLabel("Date", { exact: true }).first().fill(nextWeekdayLocalDate(3));
+    await pg.getByLabel("Time", { exact: true }).first().fill("11:00");
+    const placeholder = await pg.getByLabel("Territory rep").getAttribute("placeholder");
+    await pg.getByLabel("Automation interest").fill("Case erecting (test)");
+    await pg.getByRole("button", { name: "Save & next" }).click();
+    await pg.getByRole("status").filter({ hasText: /meeting/ }).first().waitFor({ timeout: 15000 });
+    await pg.goto(`${ws.srv.url}/handoffs`);
+    const short = name.split(" — ")[0];
+    const row = pg.locator("tbody tr").filter({ hasText: short }).first();
+    await row.waitFor({ timeout: 15000 });
+    const rowText = squish(await row.innerText());
+    await row.getByRole("link").first().click();
+    await pg.waitForURL(/\/handoffs\/[^/]+$/);
+    await pg.locator("dt[data-summary]").first().waitFor({ timeout: 15000 });
+    const owner = squish(await pg.locator('[data-field="owner"]').first().innerText().catch(() => ""));
+    await shot(pg, "11-handoff-unassigned");
+    return { ok: /Unassigned/.test(rowText) && /^Unassigned/.test(owner) && placeholder === "Unassigned", facility: name, rowText, owner, placeholder };
+  } catch (e) {
+    return { ok: false, error: String(e?.message ?? e).slice(0, 300) };
+  } finally {
+    await pg.context().close().catch(() => {});
+  }
+}
+
+/** K38: switch the Calls scope between two campaigns and back; each shows its own items, no stale rows. */
+async function scopeSwitch(campA, campB) {
+  if (!campB) {
+    c.ok("scope switching: a second campaign exists", false, campB);
+    return;
+  }
+  const pg = await (await newContext(browser, { viewport: { width: 1280, height: 800 } })).newPage();
+  watchErrors(pg, errors);
+  try {
+    await pg.goto(`${ws.srv.url}/calls`);
+    const scope = pg.locator("#calls-scope");
+    await scope.waitFor({ timeout: 20000 });
+    const membersA = ((await api()("GET", `/api/campaigns/${campA}`)).data?.members ?? []).map((m) => m.facility.name.split(" — ")[0]);
+    const listText = async () => squish(await pg.getByRole("list", { name: "To call" }).innerText({ timeout: 4000 }).catch(() => ""));
+    await scope.selectOption(campA);
+    await pg.getByRole("list", { name: "To call" }).waitFor({ timeout: 15000 }).catch(() => {});
+    await pg.waitForTimeout(500);
+    const a1 = await listText();
+    await scope.selectOption(campB);
+    await pg.locator("[data-empty-state]").first().waitFor({ timeout: 15000 }).catch(() => {});
+    await pg.waitForTimeout(500);
+    const b1 = { list: await listText(), empty: await pg.locator("[data-empty-state]").count() };
+    await scope.selectOption(campA);
+    await pg.getByRole("list", { name: "To call" }).waitFor({ timeout: 15000 }).catch(() => {});
+    await pg.waitForTimeout(500);
+    const a2 = await listText();
+    await shot(pg, "12-scope-switch");
+    const aHasOwn = a1.length > 0 && membersA.some((n) => a1.includes(n));
+    c.ok(
+      "scope switching (K38): each campaign shows its own items, the empty one its empty state, no stale rows after switching back",
+      aHasOwn && b1.list === "" && b1.empty === 1 && a2 === a1,
+      { a1: a1.slice(0, 200), b1, a2: a2.slice(0, 200) },
+    );
+  } catch (e) {
+    c.ok("scope switching (K38) ran", false, String(e?.message ?? e).slice(0, 300));
+  } finally {
+    await pg.context().close().catch(() => {});
+  }
+}
+
 try {
   const snackId = ws.bySlot[4]?.savedSearchId;
   const wpBriefId = ws.bySlot[2]?.outputBriefId;
@@ -79,15 +314,16 @@ try {
 
   /* ---------------- 1. Filter, select, hide, review, restore, open a facility and return ---------------- */
   await page.goto(ws.srv.url + "/research");
-  const viewMatches = page.getByRole("link", { name: /^View \d+ match(es)?\b.*Mary/ });
+  const viewMatches = page.locator(`a[data-field="match-action"][href^="/research/searches/${snackId}"]`).or(page.getByRole("link", { name: /^View \d+ (eligible|match(es)?)\b.*Mary/ }));
   await viewMatches.first().waitFor({ timeout: 20000 });
+  const vmText = squish(await viewMatches.first().innerText());
   await viewMatches.first().click();
   await page.waitForURL(new RegExp(`/research/searches/${snackId}$`));
   const searchUrl = page.url();
   const list = page.getByRole("list", { name: "Matches" });
   await list.waitFor();
   const shown = () => list.locator(":scope > li").count();
-  c.ok("Research → View N matches opens the snack/bakery matches", (await shown()) === eligible.length, { shown: await shown(), eligible: eligible.length });
+  c.ok("Research → View N eligible opens the snack/bakery matches", (await shown()) === eligible.length && /^View \d+ eligible\b/.test(vmText), { vmText, shown: await shown(), eligible: eligible.length });
 
   const filter = page.getByRole("searchbox", { name: "Filter matches" });
   await filter.fill("Firebrand");
@@ -100,14 +336,14 @@ try {
   await filter.fill("Bayline");
   await page.waitForTimeout(200);
   const hiddenNote = bar.locator('[data-field="hidden-selection"]');
-  const willAdd = squish(await bar.locator('[data-field="will-add"]').innerText().catch(() => ""));
   c.ok(
-    "changing the filter hides the selected row: the bar says 1 selected row hidden by filters",
-    (await shown()) === 1 && (await list.innerText()).includes("Bayline") && /1 selected row hidden by filters/.test(await hiddenNote.innerText().catch(() => "")),
+    "changing the filter hides the selected row: the bar says 1 hidden by filters",
+    (await shown()) === 1 && (await list.innerText()).includes("Bayline") && /1 hidden by filters/.test(await hiddenNote.innerText().catch(() => "")),
     { shown: await shown(), note: await hiddenNote.innerText().catch(() => null) },
   );
-  c.ok("the bar states what Add to campaign will add, hidden row included", /^Add to campaign adds 1 facility: Firebrand.*\(1 hidden by filters\)\.$/.test(willAdd), willAdd);
-  await bar.getByRole("button", { name: "Review selection" }).click();
+  const barText = squish(await bar.innerText());
+  c.ok("the bar is one compact line: \"1 selected\" and Add to campaign, no will-add sentence", /^1 selected\b/.test(squish(await bar.locator('[data-action="selection-toggle"]').innerText())) && !/adds \d+ facilit/i.test(barText) && (await bar.locator('[data-field="will-add"]').count()) === 0, barText);
+  await bar.locator('[data-action="selection-toggle"]').click();
   const review = page.getByRole("list", { name: "Selected facilities" });
   await review.waitFor();
   const reviewText = squish(await review.innerText());
@@ -145,10 +381,22 @@ try {
 
   /* ---------------- 2. Add eligible results to a test campaign, twice ---------------- */
   await page.getByRole("checkbox", { name: new RegExp(`^Select all ${eligible.length} shown$`) }).check();
-  await bar.getByRole("button", { name: "Add to campaign" }).click();
+  await bar.getByRole("button", { name: /Add to campaign/ }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByPlaceholder("Campaign name").fill(CAMPAIGN);
-  await dialog.getByRole("button", { name: "Create" }).click();
+  const nameField = dialog.locator('[data-field="campaign-name"]');
+  await nameField.waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => !!document.querySelector('[data-field="campaign-name"]')?.value, null, { timeout: 15000 }).catch(() => {});
+  const prefilled = await nameField.inputValue();
+  const commitBtn = dialog.locator('[data-action="create-campaign"]');
+  const commitText = squish(await commitBtn.innerText());
+  c.ok("the dialog's name is prefilled with the stored search name; the commit says what will be added", prefilled === snack.name.slice(0, 80) && commitText === `Create campaign with ${eligible.length} ${eligible.length === 1 ? "facility" : "facilities"}`, { prefilled, stored: snack.name, commitText });
+  await nameField.fill(CAMPAIGN);
+  const createReqs = [];
+  const onReq = (r) => {
+    if (r.method() === "POST" && /\/api\/campaigns(\/[^/]+\/members)?$/.test(new URL(r.url()).pathname)) createReqs.push({ path: new URL(r.url()).pathname, body: r.postDataJSON?.() ?? null });
+  };
+  page.on("request", onReq);
+  await commitBtn.click();
   const note = bar.locator(".status-note");
   await note.filter({ hasText: CAMPAIGN }).waitFor({ timeout: 15000 });
   const note1 = squish(await note.innerText());
@@ -158,17 +406,29 @@ try {
     note1,
     members: members1.map((m) => m.facility.name),
   });
+  c.ok("one create request: POST /api/campaigns with facilityIds and a requestKey (no separate members POST)", createReqs.length === 1 && createReqs[0].path === "/api/campaigns" && Array.isArray(createReqs[0].body?.facilityIds) && /^[A-Za-z0-9_-]{8,100}$/.test(createReqs[0].body?.requestKey ?? ""), createReqs);
   const openQueue = note.getByRole("link", { name: "Open call queue" });
-  c.ok("the result offers Open call queue for that campaign", (await openQueue.getAttribute("href")) === `/campaigns/${camp?.id}`, await openQueue.getAttribute("href"));
+  const oqHref = await openQueue.getAttribute("href");
+  c.ok("the result offers Open call queue on that campaign's entry (/campaigns/<id>?f=<facility>)", new RegExp(`^/campaigns/${camp?.id}\\?f=fac_`).test(oqHref ?? "") && eligible.some((r) => (oqHref ?? "").endsWith(`f=${r.facility.id}`)), oqHref);
   await shot(page, "03-added-to-campaign");
-  await bar.getByRole("button", { name: "Add to campaign" }).click();
-  await dialog.getByRole("button", { name: new RegExp(CAMPAIGN) }).click();
-  await note.filter({ hasText: /already in/i }).waitFor({ timeout: 15000 });
-  const note2 = squish(await note.innerText());
+  // A repeat add: every selected facility is already there, so the dialog links to the queue instead of adding.
+  createReqs.length = 0;
+  await bar.getByRole("button", { name: /Add to campaign/ }).click();
+  const already = dialog.locator(`[data-field="already-in"][data-campaign-id="${camp.id}"]`);
+  await already.waitFor({ timeout: 15000 });
+  const alreadyText = squish(await already.innerText());
+  const alreadyHref = await already.getAttribute("href");
+  await page.keyboard.press("Escape");
+  page.off("request", onReq);
   const members2 = (await api()("GET", `/api/campaigns/${camp?.id}`)).data?.members ?? [];
-  c.ok(`second add: "All ${eligible.length} already in ${CAMPAIGN}", nothing duplicated`, note2.startsWith(`All ${eligible.length} already in ${CAMPAIGN}`) && members2.length === eligible.length, { note2, members: members2.length });
+  const ids2 = members2.map((m) => m.facility.id);
+  c.ok(
+    `repeat add: "Already in ${CAMPAIGN} · Open in queue", nothing posted, one membership each`,
+    alreadyText === `Already in ${CAMPAIGN} · Open in queue` && new RegExp(`^/campaigns/${camp.id}\\?f=`).test(alreadyHref ?? "") && createReqs.length === 0 && members2.length === eligible.length && new Set(ids2).size === ids2.length,
+    { alreadyText, alreadyHref, posts: createReqs, members: members2.length },
+  );
   await note.getByRole("link", { name: "Open call queue" }).click();
-  await page.waitForURL(new RegExp(`/campaigns/${camp.id}$`));
+  await page.waitForURL(new RegExp(`/campaigns/${camp.id}\\?f=`));
   const queueOk = await page.getByRole("list", { name: "To call" }).waitFor({ timeout: 20000 }).then(() => true, () => false);
   c.ok("Open call queue opens that campaign's call queue", queueOk && (await page.getByRole("list", { name: "To call" }).locator(":scope > li").count()) === eligible.length, page.url());
 
@@ -192,12 +452,13 @@ try {
   const wpFacility = (await api()("GET", `/api/briefs/${wpBriefId}`)).data?.facilityId ?? null;
   const wpStatus = wpFacility ? (await api()("GET", `/api/facilities/${wpFacility}`)).data?.facility?.reviewStatus : null;
   await page.goto(`${ws.srv.url}/research/briefs/${wpBriefId}`);
-  await page.locator("#call-prep").waitFor({ timeout: 20000 });
-  const briefAdd = page.locator("#call-prep").getByRole("button", { name: "Add to campaign" });
+  const prepSec = page.locator("#reference-contact, #call-prep").first();
+  await prepSec.waitFor({ timeout: 20000 });
+  const briefAdd = prepSec.getByRole("button", { name: /Add to campaign/ });
   await briefAdd.waitFor({ timeout: 10000 }).catch(() => {});
   if (wpFacility && (await briefAdd.count())) {
     if (wpStatus === "needs_review") {
-      const bblocked = page.locator('#call-prep [data-field="add-blocked"]').first();
+      const bblocked = prepSec.locator('[data-field="add-blocked"]').first();
       await bblocked.waitFor({ timeout: 15000 }).catch(() => {});
       const btxt = squish(await bblocked.innerText().catch(() => ""));
       c.ok(
@@ -208,7 +469,7 @@ try {
     } else {
       await briefAdd.click();
       await page.getByRole("dialog").getByRole("button", { name: new RegExp(CAMPAIGN) }).click();
-      const bnote = page.locator("#call-prep .status-note");
+      const bnote = prepSec.locator(".status-note");
       await bnote.waitFor({ timeout: 15000 });
       const btxt = squish(await bnote.innerText());
       c.ok("from World Pantry's brief, Add to campaign adds its eligible site", /Added 1 to/.test(btxt), { reviewStatus: wpStatus, note: btxt });
@@ -280,10 +541,11 @@ try {
   await panel.getByRole("button", { name: "Log outcome" }).click();
   await page.getByRole("button", { name: "Wrong number", exact: true }).click();
   await page.getByRole("radio", { name: /Line disconnected/ }).check();
-  await page.getByRole("button", { name: "Save & next" }).click();
+  // K36: a double click on Save & next saves once (the second click is ignored while the first is in flight).
+  await page.getByRole("button", { name: "Save & next" }).dblclick();
   await page.getByRole("status").filter({ hasText: /number retired/ }).first().waitFor({ timeout: 15000 });
   const m2 = await metricsNow("wrong number (disconnected)");
-  c.ok("metrics: two completed attempts after the second save", m2?.completedAttempts === 2, m2);
+  c.ok("metrics: two completed attempts after the second save (a double click on Save & next saved once)", m2?.completedAttempts === 2, m2);
   if (secondId) {
     const fd = (await api()("GET", `/api/facilities/${secondId}`)).data;
     const callable = (fd?.routes ?? []).filter((r) => r.callable);
@@ -301,6 +563,8 @@ try {
   const upText = squish(await upcoming.innerText());
   const firstShort = first.split(" — ")[0];
   c.ok("after reload the callback waits under Upcoming callbacks", upText.includes(firstShort) && !squish(await toCall.innerText().catch(() => "")).includes(firstShort), upText.slice(0, 300));
+  const upRow = squish(await upcoming.locator('[data-field="upcoming-callback"]').filter({ hasText: firstShort }).first().innerText().catch(() => ""));
+  c.ok("the upcoming row carries the person, the referrer, the time and the zone (K32, C28)", /Dana Example/.test(upRow) && /Referred by /.test(upRow) && /Receptionist/.test(upRow) && /10:00\s?AM/.test(upRow) && /\bPT\b|Pacific/.test(upRow), upRow);
   await shot(page, "07-upcoming-callback");
 
   // Thursday 10:05 PT: the referred contact comes back first, with who referred them and the notes.
@@ -317,7 +581,19 @@ try {
   await tPanel.getByRole("note", { name: "Callback due" }).waitFor({ timeout: 10000 });
   const dueText = squish(await tPanel.innerText());
   c.ok("resume: the referred person, who referred them and the prior notes are on screen", /Dana Example/.test(dueText) && /Referred by .*Receptionist/i.test(dueText) && /bagging-to-case/.test(dueText) && /Callback due · /.test(dueText), dueText.slice(0, 600));
+  const banner = tPanel.locator('[data-field="callback-banner"]');
+  const bannerTitle = squish(await banner.locator("p").first().innerText());
+  const bannerWho = squish(await banner.locator('[data-field="callback-who"]').innerText().catch(() => ""));
+  c.ok("due banner: line 1 time and Pacific zone; line 2 the person and the referrer (C28, K32)", /^Callback due · .*10:00\s?AM.*\b(PT|Pacific)\b/.test(bannerTitle) && /Dana Example/.test(bannerWho) && /Referred by .*Receptionist/.test(bannerWho), { bannerTitle, bannerWho });
+  const notePos = await tPanel.evaluate((root) => {
+    const hits = [...root.querySelectorAll("*")].filter((el) => !el.children.length && /bagging-to-case/.test(el.textContent ?? ""));
+    const visible = hits.filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden");
+    const say = root.querySelector('[data-prep="say"]');
+    return { count: visible.length, noteY: visible[0]?.getBoundingClientRect().top ?? null, sayY: say?.getBoundingClientRect().top ?? null };
+  });
+  c.ok("the prior note shows once, above the opener (K34)", notePos.count === 1 && notePos.noteY !== null && notePos.sayY !== null && notePos.noteY < notePos.sayY, notePos);
   await shot(tp, "08-callback-due");
+  await capturePopulated(dueNow, camp.id);
   await tPanel.getByRole("button", { name: "Log outcome" }).click();
   await tp.getByRole("button", { name: "Meeting booked", exact: true }).click();
   const mtgDate = nextWeekdayLocalDate(2, new Date(Date.parse(dueNow))); // the Tuesday after
@@ -345,7 +621,8 @@ try {
   await page.waitForURL(/\/handoffs\/[^/]+$/);
   await page.getByText("Next commitment").first().waitFor({ timeout: 15000 });
   const hText = squish(await page.locator("main").innerText());
-  c.ok("the handoff leads with next commitment, contact, meeting and owner", /Next commitment/.test(hText) && /Contact/.test(hText) && /Dana Example/.test(hText) && /Meeting/.test(hText) && /Test Territory Rep/.test(hText) && /End-of-line case packing/.test(hText), hText.slice(0, 700));
+  const hFields = (await api()("GET", `/api/handoffs/${page.url().split("/").pop()}`)).data?.fields ?? {};
+  c.ok("the handoff leads with next commitment, contact, meeting and owner (the automation interest kept in its field)", /Next commitment/.test(hText) && /Contact/.test(hText) && /Dana Example/.test(hText) && /Meeting/.test(hText) && /Test Territory Rep/.test(hText) && hFields.automationInterest === "End-of-line case packing", { text: hText.slice(0, 500), automationInterest: hFields.automationInterest, nextStep: hFields.nextStep });
   await shot(page, "09-handoff");
   const [download] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.getByRole("button", { name: "Download CSV" }).click()]);
   const csvPath = path.join(SHOTS, "handoff.csv");
@@ -375,6 +652,33 @@ try {
     { ui1, ui2, api: { attempts: mEnd?.completedAttempts, reached: mEnd?.reachedPerson, nextStep: mEnd?.openedNextStep, dials: mEnd?.dialsOpened }, trail: metricsTrail },
   );
   c.ok("the attempt counter rose by exactly one per saved call", metricsTrail.map((m) => m.completedAttempts).join(",") === "0,0,1,2,3,3", metricsTrail);
+  const campAfter = ((await api()("GET", "/api/campaigns")).data ?? []).find((x) => x.id === camp.id);
+  c.ok("campaign Attempts = metrics Completed attempts = saved outcomes (3), dials kept apart (K44)", campAfter?.attemptCount === 3 && mEnd?.completedAttempts === 3 && (mEnd?.dialsOpened ?? 0) >= 1, { campaignAttempts: campAfter?.attemptCount, completed: mEnd?.completedAttempts, dials: mEnd?.dialsOpened });
+
+  /* ---------------- 6. Returning rep: handoff fields, an unassigned owner, scope switching ---------------- */
+  const hid = ((await api()("GET", "/api/handoffs")).data ?? []).find((h) => String(h.facilityName ?? "").startsWith(firstShort))?.id ?? null;
+  const hv = hid ? (await api()("GET", `/api/handoffs/${hid}`)).data : null;
+  c.ok("the drafted handoff carries the agreed next step and research to verify (K41/K42 fields)", !!hv && typeof hv.fields?.nextStep === "string" && typeof hv.fields?.researchToVerify === "string", hv ? { nextStep: hv.fields.nextStep, researchToVerify: hv.fields.researchToVerify } : hid);
+  if (hid) {
+    await page.goto(`${ws.srv.url}/handoffs/${hid}`);
+    const ns = page.getByLabel("Agreed next step");
+    await ns.waitFor({ timeout: 15000 });
+    await ns.fill("Site walk of the case-packing line (test)");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.waitForTimeout(800);
+    const hv2 = (await api()("GET", `/api/handoffs/${hid}`)).data;
+    const csv2 = await (await fetch(`${ws.srv.url}/api/handoffs/csv`)).text();
+    const head = csv2.split(/\r?\n/)[0] ?? "";
+    c.ok("the agreed next step is saved and leads Next commitment; the CSV ends with its two new columns", hv2?.fields?.nextStep === "Site walk of the case-packing line (test)" && /Site walk of the case-packing line/.test(squish(await page.locator("dt[data-summary] + dd").first().innerText().catch(() => ""))) && /Agreed next step,Unverified from research\s*$/.test(head), { nextStep: hv2?.fields?.nextStep, head: head.slice(-120) });
+  }
+  // A meeting booked with no territory rep: its handoff owner reads "Unassigned" (never guessed).
+  const camp2 = (await api()("POST", "/api/campaigns", { name: "R2C second campaign" })).data;
+  const unassignedTarget = eligible.find((r) => r.facility.id !== dncTarget.facility.id && !membersAfterHeld.some((m) => m.facility.id === r.facility.id)) ?? null;
+  // K38 first (the campaign still has a call left), then the unassigned meeting uses that call.
+  await scopeSwitch(camp.id, camp2?.id ?? null);
+  const ownerProbe = await bookUnassigned(camp.id);
+  c.ok("returning rep: a meeting with no territory rep shows the owner as Unassigned (list and detail)", ownerProbe.ok, ownerProbe);
+  void unassignedTarget;
   c.ok("no tel: (or other non-HTTP) navigation was ever attempted", nonHttp.length === 0, nonHttp);
   await ctx.close();
 } catch (e) {

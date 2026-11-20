@@ -8,15 +8,21 @@
 //      "How to evaluate matches" (filters kept) and the calls panel's "How to log a call" land on /workflow with ONLY
 //      that chapter open and its summary focused; "Back to …" returns to the exact place.
 //   2. The Quick start in a FRESH workspace (no batch) and after a COMPLETED batch (live mock research, and saved
-//      research without a key): step 1 adapts, and every control it names is on the Research screen.
+//      research without a key): step 1 adapts, and every control it names is on the Research screen. Every bold label
+//      of every Quick start step maps to a guide control (guide.quickStartControl) that was found on its page (V29).
 //   3. Every internal link in the Workflow tab resolves (page status and #anchor on the target page).
 //   4. Every control the guide names (CONTROLS in src/components/workflow/guide.ts, the guide's machine-readable data)
 //      exists with that role and accessible name on its page, found while walking the states the guide describes
 //      (fresh, running, saved-only, run pending, failed, completed, selection, Add to campaign, held / linked records,
-//      the contact form, do-not-contact, the outcome form for every outcome, a failed save, a due callback, a handoff,
-//      metrics, settings, narrow header). Controls whose state the test data cannot produce are listed with the reason.
+//      the contact form, do-not-contact, the outcome form for every outcome, a failed save, a due callback, a handoff
+//      and one with a blank field, a reference brief whose local search is all held, metrics, settings, narrow header).
+//      Controls whose state the test data cannot produce are listed with the reason.
 //   5. World Pantry's brief answers the four SOP questions: which site is documented, which number is usable (route
-//      type + basis), what work remains unverified, and what to do next.
+//      type + routing line), what work remains unverified, and what to do next (Local matches, then Verify the site).
+//   The walk follows the pilot-pass labels (docs/pilot/IMPLEMENTATION_PLAN.md decision 11): Edit this search, the
+//   selection toggle, the campaign dialog (New campaign name, Create campaign with N facilities, Add N to <campaign>,
+//   Already in <campaign> · Open in queue), the reference brief (Local matches, Contact the reference company) and the
+//   Calls start shortcut.
 // Results: test-results/acceptance/sop.json (+ sop-controls.json), screenshots in test-results/acceptance/sop.
 import fs from "node:fs";
 import os from "node:os";
@@ -189,8 +195,20 @@ async function quickStart(page, base) {
       text: (step?.textContent ?? "").replace(/\s+/g, " ").trim(),
       named: [...(step?.querySelectorAll("strong") ?? [])].map((s) => s.textContent.trim()),
       links: [...(step?.querySelectorAll("a[href]") ?? [])].map((a) => ({ text: a.textContent.trim(), href: a.getAttribute("href") })),
+      // Every bold label of every step (V29), and step 1's note under its links (why saved research is shown).
+      allNamed: [...(qs?.querySelectorAll("li[id^='step-'] strong") ?? [])].map((s) => s.textContent.trim()),
+      note: (step?.querySelector("p:not(:first-of-type)")?.textContent ?? "").trim(),
     };
   });
+}
+
+/** Quick start bold labels seen in any state → the guide control each one names (null when none: a failure). */
+const quickStartNamed = new Map();
+function rememberQuickStart(q) {
+  for (const n of q.allNamed ?? []) {
+    const ctl = guide.quickStartControl(n);
+    quickStartNamed.set(n, ctl ? CONTROL_LIST.find((x) => x.page === ctl.page && x.role === ctl.role && x.name === ctl.name && x.label === ctl.label)?.id ?? null : null);
+  }
 }
 
 /** Every name the adaptive step 1 prints in bold is a control on the Research screen right now. */
@@ -226,6 +244,7 @@ try {
   watchErrors(fp, errors);
 
   const q0 = await quickStart(fp, F.srv.url);
+  rememberQuickStart(q0);
   c.ok("fresh workspace: Quick start step 1 is “1. Run the research”, naming Run first research batch", q0.phase === "fresh" && q0.title === "1. Run the research" && q0.named.includes("Run first research batch"), q0);
   await inventory(fp, "fresh");
   await shot(fp, "01-workflow-fresh");
@@ -269,12 +288,21 @@ try {
   await inventory(fp, "saved only (no key)");
   await shot(fp, "03-research-no-key");
   const q1 = await quickStart(fp, F.srv.url);
+  rememberQuickStart(q1);
   const named1 = await namedOnResearch(fp, F.srv.url, q1.named);
   c.ok(
-    "completed batch without a key: step 1 is “1. Reopen the research”, naming the saved brief and saved matches shown on Research",
-    q1.title === "1. Reopen the research" && q1.named.some((n) => /^Saved brief · [A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(n)) && q1.named.some((n) => /saved match/.test(n)) && Object.values(named1).every(Boolean),
+    "completed batch without a key: step 1 is “1. Reopen the research”, one sentence naming the saved matches shown on Research, with why in a note",
+    q1.title === "1. Reopen the research" && q1.named.some((n) => /saved match/.test(n)) && /saved versions/.test(q1.text) && Object.values(named1).every(Boolean),
     { q1, named1 },
   );
+  // Empty Calls with saved research: one next step from research (Review N eligible in <search>); opening it adds nothing.
+  await goto(fp, F.srv.url + "/calls");
+  await fp.locator("[data-empty-state]").first().waitFor({ timeout: 15000 }).catch(() => {});
+  await fp.waitForTimeout(600);
+  await inventory(fp, "calls · start from saved research");
+  await goto(fp, F.srv.url + "/campaigns");
+  await fp.waitForTimeout(600);
+  await inventory(fp, "campaigns · empty with saved research");
   // Live research configured after the batch ran: Run pending research.
   extraMock = await startMockAnthropic({ scenario: "observed" });
   await F.restart({ ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: extraMock.url });
@@ -306,10 +334,11 @@ try {
   await page.waitForTimeout(2500); // the table polls
   await inventory(page, "completed");
   const q2 = await quickStart(page, C.srv.url);
+  rememberQuickStart(q2);
   const named2 = await namedOnResearch(page, C.srv.url, q2.named);
   c.ok(
-    "completed batch: step 1 is “1. Reopen the research”, naming Open brief / View N matches as shown on Research",
-    q2.phase === "ready" && q2.title === "1. Reopen the research" && q2.named.includes("Open brief") && q2.named.some((n) => /^View \d+ match/.test(n)) && Object.values(named2).every(Boolean),
+    "completed batch: step 1 is “1. Reopen the research”, naming the count label shown on Research (View N eligible / Review N held / 0 matches)",
+    q2.phase === "ready" && q2.title === "1. Reopen the research" && q2.named.some((n) => /^(View \d+ eligible|Review \d+ held|0 matches|Open brief)$/.test(n)) && Object.values(named2).every(Boolean),
     { q2, named2 },
   );
   await shot(page, "05-workflow-completed");
@@ -372,7 +401,11 @@ try {
   c.ok("the chapter offers “Back to World Pantry brief” at its top", (await back1.innerText()).trim() === "Back to World Pantry brief" && st1.back.length === 1 && st1.back[0].inChapter, st1.back);
   // A reader can answer the SOP questions from the chapter's worked example too.
   const ch2 = squish(await page.locator("#read-a-brief").innerText());
-  c.ok("chapter 2's worked example is World Pantry's Newark brief (route, unknown, next step)", /Newark/.test(ch2) && /Corporate office/.test(ch2) && /Union City/.test(ch2) && /View East Bay matches/.test(ch2) && /Verify the site/.test(ch2), ch2.slice(0, 500));
+  c.ok(
+    "chapter 2's worked example is World Pantry's Newark brief (identity, local matches, route, unknown, next step)",
+    /Newark/.test(ch2) && /Reference site/.test(ch2) && /Local matches/.test(ch2) && /Contact the reference company/.test(ch2) && /Corporate office/.test(ch2) && /Union City/.test(ch2) && /Verify the site/.test(ch2),
+    ch2.slice(0, 500),
+  );
   await back1.click();
   await page.waitForURL(briefUrl);
   await page.locator("#call-prep").waitFor({ timeout: 20000 });
@@ -385,21 +418,31 @@ try {
   const unknown = await prep("unknown");
   const route = await prep("route");
   const say = await prep("say");
-  const actions = squish(await page.locator("#call-prep").locator("a.btn, button.btn").allInnerTexts().then((a) => a.join(" | ")));
-  const factSource = await page.locator('[data-prep="fact"] a[href^="http"]').count();
+  const routeLine = await prep("route-line");
+  const identity = squish(await page.locator('[data-field="identity-line"]').first().innerText().catch(() => ""));
+  const localActions = squish(await page.locator("#local-matches").locator("a.btn, button.btn").allInnerTexts().then((a) => a.join(" | ")));
+  const refActions = squish(await page.locator("#reference-contact").locator("a.btn, button.btn").allInnerTexts().then((a) => a.join(" | ")));
+  // The fact's source is an in-page attribution ("Publisher · year") that focuses the saved excerpt (UB6).
+  const factSource = await page.locator('[data-prep="fact"] [data-field="claim-attribution"][href^="#ex-"]').count();
   const bestRoute = wpBrief?.content?.whoKnowsTheWork?.bestRoute ?? null;
-  c.ok("SOP · which site is documented: Newark, as a ship point with its source; the site itself unverified", /Newark/.test(site) && /Site unverified/.test(site) && /Newark/.test(fact) && factSource > 0, { site, fact, factSource });
   c.ok(
-    "SOP · which number is usable: the Corporate office line, published, shown with its number",
-    /Corporate office/.test(route) && /\(516\) 518-4781/.test(route) && /Published/.test(route) && bestRoute?.routeType === "corporate_office",
-    { route, bestRoute: bestRoute && { routeType: bestRoute.routeType, summary: bestRoute.summary } },
+    "SOP · which site is documented: Newark, as a ship point with its source; the site itself unverified; a reference outside the territory",
+    /Newark/.test(site) && /Site unverified/.test(site) && /Newark/.test(fact) && factSource > 0 && /^Reference site · .* · Outside territory$/.test(identity),
+    { site, fact, factSource, identity },
+  );
+  c.ok(
+    "SOP · which number is usable: the Corporate office line with its number, and the routing line right under it",
+    /Corporate office/.test(route) && /\(516\) 518-4781/.test(route) && /Ask/.test(routeLine) && bestRoute?.routeType === "corporate_office",
+    { route, routeLine, bestRoute: bestRoute && { routeType: bestRoute.routeType, summary: bestRoute.summary } },
   );
   c.ok("SOP · what remains unverified: who operates Newark and what work happens there", /Newark/.test(unknown) && /(operat|who runs)/i.test(`${unknown} ${say}`) && /what work happens there|what happens/i.test(`${unknown} ${say}`), { unknown, say });
   c.ok(
-    "SOP · what to do next: ask the Verify first question; then View East Bay matches or Verify the site",
-    /^Verify first/.test(say) && /\?/.test(say) && /View East Bay matches/.test(actions) && /Verify the site/.test(actions),
-    { say, actions },
+    "SOP · what to do next: ask the Verify first question; the Local matches action leads, and Verify the site qualifies the reference",
+    /^Verify first/.test(say) && /\?/.test(say) && /View \d+ eligible|Review \d+ held|Edit this search|Open search|Find similar plants/.test(localActions) && /Verify the site/.test(refActions),
+    { say, localActions, refActions },
   );
+  // V28: the brief's help link round-trips with ?from (checked above); the reference's Add to campaign never leads.
+  c.ok("the reference brief's Add to campaign is secondary (never the filled button)", (await page.locator('#reference-contact button.btn-primary', { hasText: "Add to campaign" }).count()) === 0, refActions);
   await shot(page, "07-world-pantry-brief");
 
   /* ---- 1b. Matches → How to evaluate matches → Back, filters kept ---- */
@@ -425,41 +468,61 @@ try {
     { url: page.url(), pressed: await chip.getAttribute("aria-pressed") },
   );
 
-  /* ---- Matches: filters, selection, hidden selection, Details, Add to campaign ---- */
+  /* ---- Matches: filters, selection, hidden selection, Evidence & details, Add to campaign ---- */
   await inventory(page, "matches · filtered + selected");
   await page.getByRole("searchbox", { name: "Filter matches" }).fill("Bayline");
   await page.waitForTimeout(200);
   await inventory(page, "matches · selection hidden");
   await page.getByRole("button", { name: "Show them" }).click();
-  await page.getByRole("button", { name: "Review selection" }).click();
-  await inventory(page, "matches · review selection");
+  // The "{n} selected" toggle opens the selected names (Remove, Clear selection).
+  await page.locator('[data-action="selection-toggle"]').click();
+  await inventory(page, "matches · selected names open");
   await page.getByRole("button", { name: "Clear filters" }).first().click();
-  await page.getByText("Match criteria").first().click();
+  await page.getByRole("button", { name: "Match criteria" }).first().click();
+  await page.getByRole("button", { name: "Match types" }).first().click();
   const firstRow = page.locator("[data-result]:not([data-review]):not([data-blocked])").first();
-  await firstRow.getByRole("button", { name: /^Details\b/ }).click();
-  for (const r of await page.locator('[data-field="evidence"] > summary').all()) await r.click().catch(() => {});
+  await firstRow.getByRole("button", { name: /^Evidence & details\b/ }).click();
+  for (const r of await page.locator('[data-field="source-row"] > summary, [data-field="evidence"] > summary').all()) await r.click().catch(() => {});
   const process = page.locator("summary").filter({ hasText: /^\s*Process/ });
   if (await process.count()) await process.first().click();
   await inventory(page, "matches · details open");
-  await page.getByRole("checkbox", { name: /^Select all \d+ shown$/ }).check();
-  await page.getByRole("region", { name: "Selection" }).getByRole("button", { name: "Add to campaign" }).click();
+  // Start a campaign with Firebrand alone (the dialog: New campaign name prefilled, Create campaign with 1 facility).
+  const region = page.getByRole("region", { name: "Selection" });
+  if (!(await page.getByRole("button", { name: "Clear selection" }).isVisible().catch(() => false))) await page.locator('[data-action="selection-toggle"]').click().catch(() => {});
+  await page.getByRole("button", { name: "Clear selection" }).click();
+  await page.getByRole("checkbox", { name: `Select ${firebrand.facility.name}` }).check();
+  await region.getByRole("button", { name: "Add to campaign" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^Create campaign with \d+ facilit/ }).waitFor({ timeout: 15000 });
+  const prefilled = await dialog.getByLabel("New campaign name").inputValue();
+  c.ok("the campaign dialog prefills New campaign name with the stored search name and says what will be added", prefilled === snack.name && (await dialog.getByRole("button", { name: "Create campaign with 1 facility" }).count()) === 1, { prefilled, search: snack.name });
   await inventory(page, "matches · Add to campaign dialog");
-  await page.getByRole("dialog").getByPlaceholder("Campaign name").fill("SOP test campaign");
-  await page.getByRole("dialog").getByRole("button", { name: "Create" }).click();
+  await dialog.getByLabel("New campaign name").fill("SOP test campaign");
+  await dialog.getByRole("button", { name: /^Create campaign with \d+ facilit/ }).click();
   await page.locator(".status-note").filter({ hasText: /SOP test campaign/ }).waitFor({ timeout: 15000 });
   await inventory(page, "matches · added");
-  await page.getByRole("region", { name: "Selection" }).getByRole("button", { name: "Add to campaign" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: /SOP test campaign/ }).click();
+  // Add the rest to that campaign: "Add N to SOP test campaign" with "1 already in this campaign".
+  await page.getByRole("checkbox", { name: /^Select all \d+ shown$/ }).check();
+  await region.getByRole("button", { name: "Add to campaign" }).click();
+  await dialog.getByRole("button", { name: /^Add \d+ to SOP test campaign/ }).waitFor({ timeout: 15000 });
+  await inventory(page, "matches · Add to campaign dialog (existing campaign)");
+  await dialog.getByRole("button", { name: /^Add \d+ to SOP test campaign/ }).click();
   await page.locator(".status-note").filter({ hasText: /already in/ }).waitFor({ timeout: 15000 });
   await inventory(page, "matches · added again");
   await shot(page, "08-matches-added-again");
+  // Everything is in it now: the dialog offers "Already in SOP test campaign · Open in queue" and adds nothing.
+  await region.getByRole("button", { name: "Add to campaign" }).click();
+  await dialog.getByRole("link", { name: /^Already in SOP test campaign · Open in queue$/ }).waitFor({ timeout: 15000 });
+  await inventory(page, "matches · Add to campaign dialog (all already in)");
+  await page.keyboard.press("Escape");
   const camp = ((await C.api("GET", "/api/campaigns")).data ?? []).find((x) => x.name === "SOP test campaign");
   // World Pantry's brief: its Newark site is held, so Add to campaign is disabled with the reason beside it
   // ("Held for review: confirm this site …"), as the guide's brief chapter says.
   await goto(page, `${C.srv.url}/research/briefs/${wpBriefId}`, { wait: "#call-prep" });
-  await page.locator('#call-prep [data-field="add-blocked"]').first().waitFor({ timeout: 15000 }).catch(() => {});
+  const addBlocked = page.locator('#reference-contact [data-field="add-blocked"], #call-prep [data-field="add-blocked"]');
+  await addBlocked.first().waitFor({ timeout: 15000 }).catch(() => {});
   await inventory(page, "brief · held site, Add to campaign disabled");
-  const heldOnBrief = await page.locator('#call-prep [data-field="add-blocked"]').getByText(/held for review/i).count();
+  const heldOnBrief = await addBlocked.getByText(/held for review/i).count();
   if (heldOnBrief && !found.has("campaign.held")) found.set("campaign.held", { how: "visible", route: "/research/briefs/[id]", state: "Add to campaign disabled on a held brief site, with the held-for-review reason", url: new URL(page.url()).pathname });
   for (const slot of [1, 3]) {
     if (!bySlot[slot]?.outputBriefId) continue;
@@ -471,6 +534,23 @@ try {
     await goto(page, `${C.srv.url}/research/searches/${bySlot[slot].savedSearchId}`);
     await page.waitForTimeout(800);
     await inventory(page, `matches ${slot}`);
+  }
+  // Edit this search (/research?edit=<id>#find-similar): the same form, prefilled, territory read-only; nothing runs.
+  {
+    const editId = bySlot[5].savedSearchId;
+    const writes = [];
+    const onReq = (r) => {
+      if (r.method() !== "GET" && new URL(r.url()).pathname.startsWith("/api/")) writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
+    };
+    page.on("request", onReq);
+    await goto(page, `${C.srv.url}/research?edit=${encodeURIComponent(editId)}#find-similar`, { wait: "h1" });
+    await page.getByRole("button", { name: "Run edited search" }).waitFor({ timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    await inventory(page, "research · Edit this search");
+    const query = await page.getByLabel("What to find").inputValue().catch(() => "");
+    page.off("request", onReq);
+    c.ok("Edit this search opens the Research form prefilled from the saved search, with no write", query.trim().length > 0 && writes.length === 0, { query, writes });
+    await page.getByRole("button", { name: "Cancel edit" }).click().catch(() => {});
   }
   // "Removed by validation (N)" holds only automatic evidence failures (rep rejections have their own group), so
   // visit a search whose removed rows the review produced, before any rep decision is made below.
@@ -680,6 +760,20 @@ try {
   await page.locator("tbody tr").first().getByRole("link").first().click();
   await page.getByText("Next commitment").first().waitFor({ timeout: 15000 });
   await inventory(page, "handoff");
+  // A blank summary field reads "Not recorded" (the owner alone reads "Unassigned"): clear the contact in the editor,
+  // as a rep would when the referral named the wrong person, and save.
+  for (const label of ["Contact name", "Contact title", "Contact phone", "Contact email"]) await page.getByLabel(label, { exact: true }).fill("").catch(() => {});
+  const contactCell = page.locator('[data-field="contact"]');
+  await contactCell.getByText("Not recorded", { exact: true }).waitFor({ timeout: 5000 }).catch(() => {});
+  await page.getByRole("button", { name: "Save", exact: true }).click({ timeout: 5000 }).catch(() => {});
+  await page.getByText("Unsaved changes").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByText("Next commitment").first().waitFor({ timeout: 15000 });
+  await inventory(page, "handoff · contact cleared and saved");
+  c.ok("a blank handoff field reads “Not recorded” after a reload (the owner stays “Unassigned”)", squish(await contactCell.innerText().catch(() => "")) === "Not recorded" && (await page.locator('[data-field="owner"]').innerText().catch(() => "")).includes("Unassigned"), {
+    contact: await contactCell.innerText().catch(() => null),
+    owner: await page.locator('[data-field="owner"]').innerText().catch(() => null),
+  });
   await goto(page, `${C.srv.url}/metrics`);
   await page.locator('[data-figure="attempts"]').waitFor({ timeout: 15000 });
   await inventory(page, "metrics with data");
@@ -704,7 +798,7 @@ try {
     await inventory(page, "facility · after CRM import");
   }
 
-  // Rep decisions that empty a search's eligible list or remove a row: Review N matches, Removed by validation (N).
+  // Rep decisions that empty a search's eligible list or remove a row: Review N held or 0 matches, Removed by validation (N).
   const protein = (await C.api("GET", `/api/searches/${bySlot[6].savedSearchId}`)).data;
   const proteinEligible = (protein?.results ?? []).filter(eligibleOf);
   const decide = async (searchId, facilityId, note) => {
@@ -720,6 +814,19 @@ try {
   await goto(page, `${C.srv.url}/research/searches/${snack.id}`, { wait: "h1" });
   await page.waitForTimeout(800);
   await inventory(page, "matches · after rep decisions");
+  // The protein search now holds everything for review, so its reference brief (True Story, slot 3) leads Local
+  // matches with "Review N held in <search>" (the guide's brief.reviewHeld).
+  for (const slot of [3, 1, 2]) {
+    if (!bySlot[slot]?.outputBriefId) continue;
+    await goto(page, `${C.srv.url}/research/briefs/${bySlot[slot].outputBriefId}`, { wait: "#local-matches, #call-prep" });
+    await page.waitForTimeout(600);
+    await inventory(page, `brief ${slot} · after rep decisions`);
+  }
+  c.ok(
+    "a reference brief whose local search holds everything for review leads with “Review N held in <search>”",
+    found.get("brief.reviewHeld")?.route === "/research/briefs/[id]",
+    found.get("brief.reviewHeld") ?? { proteinEligibleRejected: proteinEligible.length },
+  );
 
   // Narrow header: More.
   await page.setViewportSize({ width: 855, height: 643 });
@@ -868,6 +975,10 @@ c.ok(
   missing.map((m) => `${m.id} [${m.role} "${m.name}" on ${m.page}${m.when ? ` when ${m.when}` : ""}]`),
 );
 c.ok("unreachable states are few and explained", unreachable.length <= 10, unreachable.map((u) => `${u.id}: ${u.reason}`));
+// V29: every bold label the Quick start printed (all six steps, in each workspace state seen) names a guide control,
+// and that control was found on its page during the walk.
+const qsProblems = [...quickStartNamed].filter(([, id]) => !id || !(found.has(id) || UNREACHABLE[id])).map(([n, id]) => `${n} → ${id ?? "no guide control"}`);
+c.ok(`every Quick start label names a control that is on its page (${quickStartNamed.size} labels)`, quickStartNamed.size >= 10 && qsProblems.length === 0, { problems: qsProblems, labels: Object.fromEntries(quickStartNamed) });
 const realErrors = errors.filter((e) => !/status of 503/.test(e)); // the simulated outage above answers 503 on purpose
 c.ok("no page errors or console errors (besides the simulated 503)", realErrors.length === 0, realErrors.slice(0, 8));
 const ok = writeResults("sop", c, { buildId, shots: SHOTS, controls: { total: coverage.length, missing: missing.length, unreachable: unreachable.map((u) => ({ id: u.id, reason: u.reason })) } });

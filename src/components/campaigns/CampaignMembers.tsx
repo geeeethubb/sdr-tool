@@ -2,23 +2,50 @@
 /**
  * Campaign members as facility rows with reorder (up / down) and remove (two-step confirm). Each row shows the
  * call readiness in words: Do not contact, the callable number, or Needs a number; plus Needs review (with the
- * reason) for a site still held for review, and the linked canonical record for a duplicate.
+ * reason) for a site still held for review, and the linked canonical record for a duplicate. An open follow-up reads
+ * "Callback due …" when it is due now and "Upcoming callback …" (with who and who referred them) when it is not (K33).
  */
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Ban, BadgeCheck, CalendarClock, CircleHelp, FlaskConical, Link2, Phone, Trash2 } from "lucide-react";
-import type { CampaignMemberView, CampaignView, UpdateMembersRequest } from "@/lib/api-types";
+import type { CallsStartView, CampaignMemberView, CampaignView, UpdateMembersRequest } from "@/lib/api-types";
 import { FACILITY_TYPE_LABEL } from "@/lib/types";
 import { api } from "@/lib/client/api";
 import { fmtShortDate } from "@/lib/client/format";
-import { CRM_LABEL, DNC_LABEL, FACILITY_REVIEW_LABEL, LEAD_LABEL, NEEDS_NUMBER_LABEL, PROVENANCE_LABEL, leadReviewReason } from "@/lib/client/vocabulary";
+import {
+  CALLBACK_DUE,
+  CRM_LABEL,
+  DNC_LABEL,
+  FACILITY_REVIEW_LABEL,
+  LEAD_LABEL,
+  NEEDS_NUMBER_LABEL,
+  NO_FACILITIES_IN_CAMPAIGN,
+  PROVENANCE_LABEL,
+  UPCOMING_CALLBACK,
+  addMoreFromLabel,
+  leadReviewReason,
+  referredByLabel,
+} from "@/lib/client/vocabulary";
 import { EmptyState, ErrorNotice, Pill, useToast } from "@/components/ui";
+import { ICON } from "@/components/ui/icons";
+import { addMoreTarget } from "@/components/calls/start";
 import { moveInOrder, outcomeLabel, placeLabel } from "@/components/calls/queue";
 import { fmtCallbackWhen } from "@/components/calls/outcome";
 import { ADD_FROM_RESEARCH, memberReadiness } from "./messages";
 import s from "./campaigns.module.css";
 
-export function CampaignMembers({ campaign, onChange, now = new Date() }: { campaign: CampaignView; onChange: (v: CampaignView) => void; now?: Date }) {
+export function CampaignMembers({
+  campaign,
+  onChange,
+  now = new Date(),
+  start = null,
+}: {
+  campaign: CampaignView;
+  onChange: (v: CampaignView) => void;
+  now?: Date;
+  /** The Calls start view, for the way back to research when no member names its source search. */
+  start?: Pick<CallsStartView, "sources"> | null;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ msg: string; retry: () => void } | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -79,18 +106,20 @@ export function CampaignMembers({ campaign, onChange, now = new Date() }: { camp
     void patch({ remove: [m.facility.id] }, () => notify(`Removed ${m.facility.name}`));
   };
 
-  // The empty campaign's one next action, under the label the operating guide names (the header link is hidden then).
+  // The empty campaign's one next action: the top saved list ("Add more from <search>"), else Add from Research (the
+  // header link is hidden then).
   if (!members.length) {
+    const back = addMoreTarget([], start, { addMoreFrom: addMoreFromLabel, fallback: ADD_FROM_RESEARCH });
     return (
       <EmptyState
+        title={NO_FACILITIES_IN_CAMPAIGN}
+        state="empty_campaign"
         action={
-          <Link href="/research" className="btn">
-            {ADD_FROM_RESEARCH}
+          <Link href={back.href} className="btn btn-primary" data-action="add-more">
+            {back.label}
           </Link>
         }
-      >
-        No facilities in this campaign
-      </EmptyState>
+      />
     );
   }
 
@@ -125,7 +154,7 @@ export function CampaignMembers({ campaign, onChange, now = new Date() }: { camp
                   {f.reviewStatus === "needs_review" && heldWhy ? <span className={s.mreason}>{heldWhy.text}</span> : null}
                   {f.reviewStatus === "linked" && f.linkedTo ? (
                     <span>
-                      <Link2 size={13} aria-hidden />
+                      <Link2 size={ICON} aria-hidden />
                       {FACILITY_REVIEW_LABEL.linked}:{" "}
                       <Link href={`/facilities/${f.linkedTo.facilityId}`}>{f.linkedTo.name}</Link>
                     </span>
@@ -157,12 +186,7 @@ export function CampaignMembers({ campaign, onChange, now = new Date() }: { camp
                       {PROVENANCE_LABEL.fixture}
                     </Pill>
                   ) : null}
-                  {m.openFollowUp ? (
-                    <span>
-                      <CalendarClock size={13} aria-hidden />
-                      Callback {fmtCallbackWhen(m.openFollowUp.dueAt, m.openFollowUp.dueTimezone, now)}
-                    </span>
-                  ) : null}
+                  {m.openFollowUp ? <MemberCallback fu={m.openFollowUp} now={now} /> : null}
                   {m.lastTouch ? (
                     <span>
                       {outcomeLabel(m.lastTouch.outcome)} · {fmtShortDate(m.lastTouch.at)}
@@ -232,5 +256,32 @@ export function CampaignMembers({ campaign, onChange, now = new Date() }: { camp
       </ol>
       {toast}
     </>
+  );
+}
+
+/**
+ * A member's open follow-up: due now ("Callback due Mon 10:00 AM PT") or scheduled later ("Upcoming callback Mon, Nov
+ * 30 · 10:00 AM PT · Dana — Fulfillment lead · Referred by Maria on Nov 18"), with the time, its zone, the person and
+ * the referrer together (K32/K33).
+ */
+export function MemberCallback({ fu, now }: { fu: NonNullable<CampaignMemberView["openFollowUp"]>; now: Date }) {
+  const when = fmtCallbackWhen(fu.dueAt, fu.dueTimezone, now);
+  const referrer = fu.referrer?.trim() ? referredByLabel(fu.referrer.trim(), fmtShortDate(fu.createdAt)) : null;
+  const who = [fu.contactLabel, referrer].filter(Boolean).join(" · ");
+  if (fu.isDue) {
+    return (
+      <span className={s.mdue} data-field="callback-due">
+        <CalendarClock size={ICON} aria-hidden />
+        {CALLBACK_DUE} {when}
+        {who ? ` · ${who}` : ""}
+      </span>
+    );
+  }
+  return (
+    <span data-field="upcoming-callback">
+      <CalendarClock size={ICON} aria-hidden />
+      {UPCOMING_CALLBACK} {when}
+      {who ? ` · ${who}` : ""}
+    </span>
   );
 }

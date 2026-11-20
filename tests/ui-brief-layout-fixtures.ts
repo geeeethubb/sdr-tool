@@ -15,7 +15,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import type { BriefView, FacilityDetail } from "../src/lib/api-types";
 import type { BriefContent } from "../src/lib/types";
 import { findChrome } from "./browser-harness";
-import { contact, ev, facilityDetail, matchReason, referenceBrief, route, src, unresolvedBrief } from "./ui-brief-render-fixtures";
+import { callPrepView, contact, ev, facilityDetail, localTargetBrief as localTargetRender, matchReason, referenceBrief, route, src, unresolvedBrief } from "./ui-brief-render-fixtures";
 
 export const chrome = findChrome();
 const ROOT = path.resolve(__dirname, "..");
@@ -25,6 +25,12 @@ export const SIZES: readonly (readonly [number, number])[] = [
   [390, 844],
   [855, 643],
   [1440, 900],
+];
+/** The pilot pass sizes (docs/pilot/IMPLEMENTATION_PLAN.md decision 14, UB9). */
+export const PILOT_SIZES: readonly (readonly [number, number])[] = [
+  [1366, 768],
+  [840, 900],
+  [390, 844],
 ];
 
 /* ------------------------------------------------------------------ */
@@ -229,7 +235,56 @@ export function longReferenceBrief(): BriefView {
       ev("e_trade", { field: "work_step", claim: "Work step: bagging", quote: "The weigher feeds a bagger that runs 42 bags of snacks a minute.", source: TRADE, scope: "company" }),
       ev("e_trade2", { field: "contact_title", claim: "Contact: automation engineer", quote: "Before Lee Park, automation engineer, arrived at the bakery, …", source: TRADE }),
     ],
+    // The derived local search, reviewed: eligible and held counts, its territory snapshot, what connects them.
+    derivedSearches: [
+      {
+        id: "ss_snack",
+        name: "Harbor snack & bakery plants (Fixture)",
+        resultCount: 7,
+        status: "succeeded",
+        eligibleCount: 2,
+        reviewCount: 2,
+        removedCount: 3,
+        callableCount: 2,
+        territoryName: "Harbor district (Fixture)",
+        connects: "snacks & bakery · baking, mixing",
+        editable: true,
+      },
+    ],
   };
+}
+
+/** The long reference brief with the reference site's call prep from the server (Contact the reference company). */
+export function referenceWithPrep(): BriefView {
+  return {
+    ...longReferenceBrief(),
+    id: "brf_refprep",
+    role: "reference",
+    callPrep: callPrepView({
+      whyThisSite: null,
+      route: { routeId: "rt_direct", routeType: "direct_line", phoneDisplay: "(289) 555-0100", telUri: "tel:+12895550100", dates: "Dated Aug 7, 2025 · Retrieved Nov 18, 2026", datedAt: "2025-08-07", timeZone: "America/Los_Angeles", timeScope: "site" },
+      askFor: { text: "Dana Rivers, Director, Engineering", kind: "contact" },
+      routeLine: "Direct line · Dana Rivers",
+      routingInstruction: "Direct line · Dana Rivers",
+      opener: "Hi, this is Sam Rep (Fixture) with Formic. I'm trying to reach whoever oversees packing at the Reno plant. Are you the right person?",
+      question: "How do finished crackers get packed for shipping today?",
+      caveats: ["Number dated 2025"],
+    }),
+  };
+}
+
+/**
+ * The in-territory (local target) brief with call prep from the server: role "local_target" and `callPrep` set. No
+ * such brief exists in the workspace, so this fixture is the evidence for the call-prep-first layout (UB4, B6; E1).
+ */
+export function localTargetBrief(): BriefView {
+  return localTargetRender({ role: "local_target", callPrep: callPrepView() });
+}
+
+/** A bakery inside the territory with call prep from the server (the Firebrand-like record of decision 14's targets). */
+export function prepFacilityDetail(): FacilityDetail {
+  const d = facilityDetail({ callPrep: callPrepView() }, { id: "fac_prep" });
+  return { ...d, routes: d.routes.map((r) => ({ ...r, facilityId: "fac_prep" })) };
 }
 
 /** The reference site's facility record as the brief loads it: a direct line for a named person, name statuses. */

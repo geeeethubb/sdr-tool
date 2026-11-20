@@ -32,7 +32,8 @@ import {
   type ContactInput,
 } from "../repo";
 import { nowIso, sha256, stableId } from "../util/ids";
-import { bestRoutes, contactStatus, routeLabel, routeViews } from "../read";
+import { bestRoutes, contactStatus, getFacilityRow, routeViews } from "../read";
+import { routeNextAction } from "../review/content";
 import { checkTerritory, getActiveTerritory } from "../research/territory";
 
 /** The corpus bundled with the app. */
@@ -106,10 +107,6 @@ function dateOnly(d: string | null | undefined): string | null {
   const s = d.trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
   return null;
-}
-
-function lcFirst(s: string): string {
-  return s ? s.charAt(0).toLowerCase() + s.slice(1) : s;
 }
 
 export function getSavedCorpusIndex(db: DB): SavedCorpusIndex | null {
@@ -338,20 +335,27 @@ function loadInTransaction(db: DB, corpus: SavedCorpus, hash: string): LoadSaved
       setFacilityTag(db, facilityId, t.kind, t.value, t.status, evId);
     }
 
-    // The README's first question to test, kept as a hypothesis so the queue/brief can read it.
+    // The README's first question to test, kept as a hypothesis research note so the queue/brief can read it (they
+    // use it only when it names nothing the site does not confirm: src/lib/questions.ts). README text is not a claim
+    // from a source, so a new question row cites none; a question already stored for the site (with or without the
+    // source an older load cited) is not added again. Stored rows are never edited or deleted (decision 7).
     if (f.question) {
-      const s = f.facts[0] ? src(f.facts[0].sourceKey, `${where} question`) : null;
-      addEvidence(db, {
-        subjectType: "facility",
-        subjectId: facilityId,
-        field: "question",
-        claim: f.question,
-        value: f.question,
-        status: "hypothesis",
-        sourceId: s?.id ?? null,
-        observedAt: s?.observedAt ?? corpusDate,
-        provenance: "saved",
-      });
+      const known = db
+        .prepare(`SELECT 1 FROM evidence WHERE subject_type = 'facility' AND subject_id = ? AND field = 'question' AND lower(COALESCE(value, claim)) = lower(?) LIMIT 1`)
+        .get(facilityId, f.question);
+      if (!known) {
+        addEvidence(db, {
+          subjectType: "facility",
+          subjectId: facilityId,
+          field: "question",
+          claim: f.question,
+          value: f.question,
+          status: "hypothesis",
+          sourceId: null,
+          observedAt: corpusDate,
+          provenance: "saved",
+        });
+      }
       counts.evidence++;
     }
 
@@ -638,16 +642,16 @@ function upsertSavedRecordsSearch(
   return records.length;
 }
 
-/** Best callable route summary ("Office phone: (510) 763-1763 · ask for …"), else the key unknown. */
+/**
+ * The best callable route's routing instruction with its kind of date (callprep.nextActionLine, the one stored
+ * next-action format: "Site switchboard · Ask for the wholesale packing or production lead · dated …"), else the key
+ * unknown. The record's role-only contact is the role to ask for.
+ */
 function nextActionFor(db: DB, f: SavedFacility, facilityId: string): string {
   const routes = routeViews(db, facilityId);
   const { best } = bestRoutes(routes, (cid) => contactStatus(db, cid));
-  if (best?.phone) {
-    const label = routeLabel(best);
-    const role = targetRoleOf(f);
-    const ask = role && !/ask for/i.test(label) ? ` · ask for ${lcFirst(role)}` : "";
-    return `${label}: ${best.phone.display}${ask}`;
-  }
+  const row = best?.phone ? getFacilityRow(db, facilityId) : null;
+  if (best?.phone && row) return routeNextAction(db, row, best, { role: targetRoleOf(f) });
   return f.keyUnknown ?? "Research a contact route for this site.";
 }
 

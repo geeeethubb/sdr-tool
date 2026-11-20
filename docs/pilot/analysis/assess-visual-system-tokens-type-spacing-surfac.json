@@ -1,0 +1,823 @@
+{
+ "area": "Visual system (tokens, type, spacing, surfaces, icons, pills/buttons, shared UI components, empty-state composition), Workflow guide (Quick start + SDR operating guide + guide-facts tests + sop.mjs CONTROLS), Pilot metrics, Settings, Navigation, and the TEST IMPACT MAP for the whole redesign",
+ "items": [
+  {
+   "requirement": "Use the existing Formic typeface and a consistent outline icon family",
+   "source": "Design · Establish a visual system (intro + Icons row)",
+   "status": "done",
+   "evidence": "src/app/layout.tsx imports @fontsource-variable/inter; globals.css:56 --font \"Inter Variable\", Inter…; all icons come from lucide-react (outline set, package.json lucide-react ^1.75.0).",
+   "change": "none (keep Inter and lucide).",
+   "files": [
+    "src/app/globals.css",
+    "src/app/layout.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": []
+  },
+  {
+   "requirement": "Page titles 28–32 px",
+   "source": "Design · Establish a visual system · Type",
+   "status": "conflict",
+   "evidence": "globals.css:124-126 h1 {font-size:24px}; same 24px override repeated in research.module.css:7 (.head), research.module.css:532 (.searchHead h1), brief.module.css:35, facility.module.css:39. Captures: every h1 is 30 px tall at y=80 (pilot-before/measurements.json sizes.*.h1). Prior lead decision 6 fixed page titles at 24 px.",
+   "change": "Add :root token --fs-title: 28px (use the low end so first-screen budgets barely move: +4 px) with line-height 1.2; set h1 {font-size: var(--fs-title)} and replace the four module overrides with var(--fs-title) (or delete them). Keep calls.module.css .bname (24px, it is the selected facility h2, not a page title).",
+   "files": [
+    "src/app/globals.css",
+    "src/components/research/research.module.css",
+    "src/components/research/brief.module.css",
+    "src/components/facility/facility.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Matches/brief first-screen measurements shift ~4 px; re-run ui-research-layout and capture budgets.",
+   "testsAffected": [
+    "tests/ui-settings-shell.test.ts:78 (expects h1 font-size: 24px)",
+    "tests/ui-research-layout.test.ts (above-the-fold positions)",
+    "scripts/acceptance/capture.mjs (first eligible facility in first viewport)"
+   ]
+  },
+  {
+   "requirement": "Section headings 19–21 px; semibold for section titles",
+   "source": "Design · Establish a visual system · Type",
+   "status": "done",
+   "evidence": "globals.css:127-129 h2 20px, weight 650; module section titles 20px (facility.module.css:128,195,369; brief.module.css:106,131; research.module.css:54,1047; settings.module.css:32; workflow.module.css:42). Sub-sections (.section-title, h3) 18px.",
+   "change": "none; optionally expose --fs-section: 20px and reference it from the module overrides so they cannot drift.",
+   "files": [
+    "src/app/globals.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/ui-settings-shell.test.ts:79 (h2 20px — unchanged)"
+   ]
+  },
+  {
+   "requirement": "Working text 15–16 px at regular weight; semibold only for names, section titles and the primary action",
+   "source": "Design · Establish a visual system · Type",
+   "status": "partial",
+   "evidence": "Body 16px/1.5 regular (globals.css:80-91) OK. But every button is semibold: .btn font-weight 600 (globals.css:532) applies to secondary/ghost buttons too; .tab/.chip/.util-link 550.",
+   "change": "Set .btn {font-weight: 500}; .btn-primary {font-weight: 600}. Leave tabs/chips at 550 (they are navigation/filters). Facility names in rows stay 600–650.",
+   "files": [
+    "src/app/globals.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Low; visual only.",
+   "testsAffected": []
+  },
+  {
+   "requirement": "Metadata 13–14 px (never smaller)",
+   "source": "Design · Establish a visual system · Type",
+   "status": "partial",
+   "evidence": ".small 14px OK (globals.css:197-199) but .xsmall 12px (globals.css:201-203), .pill 12px (globals.css:630) and 12px in calls.module.css:188, campaigns.module.css:152, facility.module.css:439, handoff.module.css:73, brief.module.css:480, workflow.module.css:130,330,377,444; odd sizes 13.5px ×7 (research.module.css:485, workflow.module.css:254,423,432,505,628,655) and 12.5px (workflow.module.css:417).",
+   "change": "Add tokens --fs-meta: 14px and --fs-tag: 13px. .pill and .xsmall → 13px; replace every 12px with 13px (tags) and 13.5px with 14px, 12.5px with 13px. Pill icons follow (see icons item).",
+   "files": [
+    "src/app/globals.css",
+    "src/components/calls/calls.module.css",
+    "src/components/campaigns/campaigns.module.css",
+    "src/components/facility/facility.module.css",
+    "src/components/handoff/handoff.module.css",
+    "src/components/research/brief.module.css",
+    "src/components/research/research.module.css",
+    "src/components/workflow/workflow.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Pills grow ~1 px; check row heights in matches first screen.",
+   "testsAffected": [
+    "tests/ui-settings-shell.test.ts:77 (.small 14px — unchanged)",
+    "tests/ui-research-layout.test.ts (positions only)"
+   ]
+  },
+  {
+   "requirement": "Body line height ~1.5",
+   "source": "Design · Establish a visual system · Type",
+   "status": "done",
+   "evidence": "globals.css:88 html,body line-height 1.5; headings 1.25.",
+   "change": "none",
+   "files": [
+    "src/app/globals.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/ui-settings-shell.test.ts:76"
+   ]
+  },
+  {
+   "requirement": "Keep multi-sentence text within 60–70 characters per line; prose gets a narrower measure inside a wide page",
+   "source": "Design · Establish a visual system · Type + Structure",
+   "status": "partial",
+   "evidence": ".prose {max-width:70ch} (globals.css:220-222) is used in one TSX file; modules hard-code 70ch (×25), 75ch (Evidence.module.css:140), 80ch (brief.module.css:43), 100ch (research.module.css:686), 46ch (workflow.module.css:93). In Inter, 1ch = width of '0' ≈ 0.62em, so 70ch ≈ 85–90 characters: the metrics dials line at 1366 wraps after ~90 chars (\"Dials opened: 0 — dialer or copy actions, not attempts. An attempt counts once its outcome\", metrics--1366x768.png). Settings territory line (\"East Bay waterfront, CA · 4 zones · Search places…\") runs ~1280 px with no measure (settings.module.css .terrLine).",
+   "change": "Add :root --measure: 35em (≈65–70 characters of Inter at any font size; tune on rendered screens) and use it in .prose and in every prose max-width currently 70ch/75ch/80ch (narrative paragraphs, notices, guide text, metrics definition, settings leads). Keep 100ch only for non-prose lists. Add max-width: var(--measure) to settings .terrLine.",
+   "files": [
+    "src/app/globals.css",
+    "src/components/**/*.module.css (70ch/75ch/80ch occurrences)",
+    "src/components/settings/settings.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Narrower prose increases height of brief/facility paragraphs on desktop; re-check first-screen goals.",
+   "testsAffected": [
+    "tests/ui-settings-shell.test.ts:80 (.prose max-width: 70ch → update to var(--measure))"
+   ]
+  },
+  {
+   "requirement": "Spacing scale: 4–6 px name→location, 8–12 px within related facts, 16–20 px row padding, 28–36 px between sections; remove repeated content before adding padding",
+   "source": "Design · Establish a visual system · Space",
+   "status": "partial",
+   "evidence": "Tokens exist only for --space-task 32 (24 at ≤720), --space-panel 16/20, --space-row 12 (globals.css:48-50,61-71). No token for the 4–6 or 8–12 steps; .meta-line gap 2px 12px; .row padding 12px (globals.css:727); .table td padding 12px (globals.css:765); .facts gap 10px 16px.",
+   "change": "Add :root --space-xs: 4px (name→location), --space-sm: 8px, --space-md: 12px (related facts), --pad-row: 16px (20px at ≥1100), keep --space-task as the 28–36 section gap (32px; 28px at ≤720 instead of 24 to stay in range). Use --pad-row for vertical padding of .row, .table td and the match/queue rows (module owners), --space-xs between a name and its city line. Apply only after the copy trims in the other areas (\"remove repeated content before increasing padding\").",
+   "files": [
+    "src/app/globals.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Row padding 12→16 adds ~8 px per row; the 1366×768 goal of two eligible rows must be re-measured after the match-list trims.",
+   "testsAffected": [
+    "tests/ui-research-layout.test.ts (first-screen positions)",
+    "scripts/acceptance/capture.mjs and pilot-capture.mjs (first-view measurements)"
+   ]
+  },
+  {
+   "requirement": "White working rows, warm neutral canvas, pale peach for the reference area / one call-prep item, deeper burnt orange for primary controls and links",
+   "source": "Design · Establish a visual system · Surface and color",
+   "status": "done",
+   "evidence": "globals.css:11-31: --bg #f8f7f4, --surface #fff, --ref-bg #fff3e8 (+ --ref-border, --ref-hover), --accent #963c0d with white ink, --link #963c0d underlined (:where(a) globals.css:103-113). Research reference section is peach (research--1366x768.png).",
+   "change": "none at token level (the call-prep 'one item' usage is owned by the brief/facility areas). Update the stale DESIGN.md color row (#FF681D with charcoal lettering) to the shipped tokens.",
+   "files": [
+    "src/app/globals.css",
+    "DESIGN.md"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/brand-logo.test.ts (favicon keeps #FF681D — do not recolor the logo)"
+   ]
+  },
+  {
+   "requirement": "Use amber with a text label for uncertainty",
+   "source": "Design · Establish a visual system · Surface and color; Design · Match list (\"Keep 'Packing method unconfirmed' visible\")",
+   "status": "missing",
+   "evidence": "Uncertainty is mostly a faint grey '?' with sr-only words: Unknown/UnverifiedTag (BriefView.tsx:92-109), FacilityDetail.tsx:457; unconfirmed work steps are dashed grey chips 'Bagging ?' (MatchRows.tsx:187-195, research.module.css:1026-1034; FacilityParts.tsx:154-160) and a muted 'Unconfirmed: …' line in Calls (FacilityBriefPanel.tsx:498). Only EvidenceBadge(hypothesis) is an amber pill 'Unverified' (ui/index.tsx:71). Firebrand capture: unconfirmed = ['Bagging?','Case packing?','Manual case packing?','Manual bagging?'] shown as grey chips.",
+   "change": "Add tokens --uncertain: var(--warn) and --uncertain-bg: var(--warn-bg). Add a shared <Uncertain> in src/components/ui/index.tsx: 16px CircleHelp icon + visible text in --uncertain (e.g. 'Packing method unconfirmed', 'Site unverified', 'Page date unknown'), optional tinted background, never color-only. Replace the grey dashed qChip groups with one Uncertain line (keep role=\"group\" aria-label=\"Unconfirmed\" on the container); keep the visible '?' only for blank values inside fact tables and keep the sr-only '(unverified)' wording.",
+   "files": [
+    "src/app/globals.css",
+    "src/components/ui/index.tsx",
+    "src/components/research/MatchRows.tsx",
+    "src/components/research/research.module.css",
+    "src/components/facility/FacilityParts.tsx",
+    "src/components/calls/FacilityBriefPanel.tsx",
+    "src/components/research/BriefView.tsx"
+   ],
+   "apiOrDataNeeds": "Optional: a client helper (or SearchResultView.caveat?: string) that folds unconfirmed work-step tags of one family (bagging, case packing, manual bagging) into one caveat such as 'Packing method unconfirmed'; until then render 'Unconfirmed: bagging, case packing'.",
+   "risk": "Markup change touches pinned '?' strings; keep '(unverified)' sr text and the 'Unconfirmed' group name.",
+   "testsAffected": [
+    "tests/ui-copy-dedupe.test.ts:250-251,327-328",
+    "tests/ui-research-brief-callprep.test.ts:194,311-312",
+    "tests/ui-research-citations.test.ts:411",
+    "tests/ui-brief-facility-fixes.test.ts:192",
+    "tests/ui-facility-detail.test.ts:298"
+   ]
+  },
+  {
+   "requirement": "Check text contrast, including metadata and hover states",
+   "source": "Design · Establish a visual system · Surface and color",
+   "status": "partial",
+   "evidence": "Token pairs documented in docs/audit/analysis/U2-ui.md §1.4 and asserted in tests/ui-settings-shell.test.ts:147-176 (22 pairs). Not asserted: --text-3 (used by .faint metadata, e.g. SourceLink dates ui/index.tsx:125) on --select-bg 4.69, --ref-bg 5.04, --ref-hover 4.62; --text-2 on --ref-bg/--ref-hover 6.96/6.38; --link on --ref-hover/--select-bg 5.98/6.08; --warn on --surface/--ref-bg 7.13/6.53 (needed for amber labels). --text-3 on --surface-3 is 4.38 (fails; currently unused).",
+   "change": "Extend the contrast table in ui-settings-shell.test.ts with those pairs; add a comment on --surface-3 forbidding --text-3 on it; verify hover by keeping row hovers on --surface-2/--ref-hover only.",
+   "files": [
+    "tests/ui-settings-shell.test.ts",
+    "src/app/globals.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/ui-settings-shell.test.ts (additions only)"
+   ]
+  },
+  {
+   "requirement": "Put list headings, row values and controls on the same column tracks",
+   "source": "Design · Establish a visual system · Structure; Design · Match list (one shared grid)",
+   "status": "partial",
+   "evidence": "No shared track mechanism: .row is display:grid without a template (globals.css:723-733). Snack list header vs values are off by Δx -26 (Why it fits) and -63 (Route and next step) (measurements.json summary.1366x768.snack.headerAlignment). Settings provider rows each size their own tracks with an `auto` state column (settings.module.css:48-56), so the value column starts at x=448 for Live research and x=459 for Apollo/geocoding (settings 1366 capture).",
+   "change": "Add a .grid-list utility in globals.css: container {display:grid; grid-template-columns: var(--cols)}; header and each row {display:grid; grid-column:1/-1; grid-template-columns: subgrid}. Match list (owned by the match-list area) uses it for checkbox | facility | fit | contact route | details; Settings providers use --cols: minmax(12rem,16rem) minmax(0,1fr) 9rem. Phone (≤720) falls back to stacked rows.",
+   "files": [
+    "src/app/globals.css",
+    "src/components/settings/settings.module.css",
+    "src/components/settings/ProvidersPanel.tsx",
+    "src/components/research/research.module.css (match list owner)"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Subgrid is supported in the target Chrome/Edge; keep a non-subgrid fallback for tests that bundle with esbuild (CSS passes through unchanged).",
+   "testsAffected": [
+    "tests/ui-research-layout.test.ts (left→right field order at 1280; provider innerText at :673-681)",
+    "tests/ui-copy-dedupe.test.ts:367-379 (.checkCell rule must keep align-self: stretch; cursor: pointer)"
+   ]
+  },
+  {
+   "requirement": "Hairline divider between repeated rows; whitespace (not boxes) between sections",
+   "source": "Design · Establish a visual system · Structure",
+   "status": "done",
+   "evidence": ".rows/.row/.table/.disclosure use 1px var(--divider) (#e4dfd8) (globals.css:717-733,748-771,950-952); sections separated by --space-task. Exceptions that read as cards: metrics figures (metrics.module.css:17-26), settings zone editor (.zone), Workflow example frames.",
+   "change": "none required; optional: metrics figures as one row separated by hairlines instead of three bordered cards.",
+   "files": [
+    "src/app/globals.css",
+    "src/components/calls/metrics.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": []
+  },
+  {
+   "requirement": "Reserve filled buttons for the primary action",
+   "source": "Design · Establish a visual system · Structure",
+   "status": "partial",
+   "evidence": "Besides .btn-primary, filled charcoal .btn-dark is used for secondary commits: ContactForm.tsx:204, ContactsRoutes.tsx:135,154, EnrichPanel.tsx:164, FacilityParts.tsx:80,104, ReviewBanner.tsx:50,62, CrmImport.tsx:256 (Preview) and :320 (Import). Workflow previews render filled orange buttons (Previews.tsx:56-82).",
+   "change": "Retire .btn-dark in components: an open sub-form whose commit is the only action in view uses .btn-primary (ContactForm Save contact, CRM Import, Enrich); everything else uses .btn (CRM Preview, Restore/Retire route, review-banner secondary decisions). Add .btn-danger (outline, --bad text/icon) for Mark do not contact / Retire. Keep the CSS class until unused, keep its focus rule.",
+   "files": [
+    "src/components/facility/ContactForm.tsx",
+    "src/components/facility/ContactsRoutes.tsx",
+    "src/components/facility/EnrichPanel.tsx",
+    "src/components/facility/FacilityParts.tsx",
+    "src/components/facility/ReviewBanner.tsx",
+    "src/components/settings/CrmImport.tsx",
+    "src/app/globals.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Facility owners must confirm the single primary per view (Add to campaign vs review decision).",
+   "testsAffected": [
+    "tests/ui-campaigns-add.test.ts:89 (exactly one btn-primary on empty Campaigns)",
+    "tests/ui-research-brief-callprep.test.ts:172-372 (btn-primary counts in call prep)",
+    "tests/ui-facility-detail.test.ts:289,407,466",
+    "tests/ui-eligibility.test.ts:160",
+    "tests/ui-brief-facility-fixes.test.ts:220-243"
+   ]
+  },
+  {
+   "requirement": "Pills only for selectable filters or consequential status",
+   "source": "Design · Establish a visual system · Structure",
+   "status": "partial",
+   "evidence": "ProvenanceBadge renders a Pill (ui/index.tsx:54-64) and is used in BriefView (×2), FacilityDetail (×2), ContactsRoutes (×2), SavedSearchView, MatchRows, Evidence, ResearchLists (×2), FacilityParts, FacilityBriefPanel; EvidenceBadge pill per evidence line (Evidence.tsx ×3, FacilityDetail, ContactsRoutes, FacilityBriefPanel, BriefView). Settings section nav links are pill-shaped (settings.module.css:3-24, settings captures); provider 'Optional' outline pill; route type outline pill in Calls. Research rows already show provenance as plain text (research--1366x768.png).",
+   "change": "Make ProvenanceBadge render plain metadata (14px --text-2 + 16px outline icon, no pill) except provenance 'fixture' (keep warn pill: test data is consequential). EvidenceBadge: fold Published/Rep-confirmed into the source line text; hypothesis → <Uncertain>. Settings nav → plain underlined links. Provider 'Optional' → plain text. Keep pills for: filter chips, Setup needed, Needs review/held, Do not contact, handoff Draft/Reviewed, Formic customer, To investigate.",
+   "files": [
+    "src/components/ui/index.tsx",
+    "src/components/settings/settings.module.css",
+    "src/components/settings/ProvidersPanel.tsx",
+    "src/components/calls/FacilityBriefPanel.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Pinned text strings unaffected; only one test pins a pill class.",
+   "testsAffected": [
+    "tests/ui-copy-dedupe.test.ts:244 (pill pill-warn To investigate — keep)",
+    "tests/ui-research-rows.test.ts:130 (detail string unchanged)"
+   ]
+  },
+  {
+   "requirement": "Consistent 16–18 px outline icons; pin = site, phone = route, document = evidence, chevron = disclosure; one cue per action",
+   "source": "Design · Establish a visual system · Icons; Design audit table · Research (\"icon, underlined text and a chevron\")",
+   "status": "partial",
+   "evidence": "Icon sizes in components: 14px ×61, 15px ×51, 13px ×20, 12px ×7, 11px ×3 vs 16px ×43, 17px ×5, 18px ×9 (grep size={N}). Pill icons 13px (ui/index.tsx:32). Research cells and the Workflow ActionCell stack icon + underline + chevron (Previews.tsx:85-96). FileText marks both 'Log outcome' (FacilityBriefPanel.tsx:337) and 'Open brief' (:353); external links use both ExternalLink (12px) and SquareArrowOutUpRight (FacilityBriefPanel.tsx:357); spinners are Loader2 and LoaderCircle; MapPin and MapPinned both used.",
+   "change": "Add src/components/ui/icons.ts: ICON=16, ICON_LG=18 and a semantic map SITE=MapPin, ROUTE=Phone, EVIDENCE=FileText, EXPAND=ChevronDown (rotates), EXTERNAL=ExternalLink, BACK=ArrowLeft, LOADING=LoaderCircle, LOG_OUTCOME=ClipboardPen, BRIEF=BookOpenText. Standalone icons 16px (18px beside 20px+ headings); 14px only inside 13px pills. Text links keep the underline as their single cue (drop leading icons/trailing chevrons on Research cells and in Workflow ActionCell); chevrons only on disclosures.",
+   "files": [
+    "src/components/ui/icons.ts (new)",
+    "src/components/ui/index.tsx",
+    "src/components/calls/FacilityBriefPanel.tsx",
+    "src/components/research/BatchTable.tsx",
+    "src/components/workflow/Previews.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Wide but mechanical; no test pins icon sizes.",
+   "testsAffected": [
+    "tests/ui-settings-shell.test.ts:32,40 (tab/util-link markup allows an optional <svg>; unchanged)"
+   ]
+  },
+  {
+   "requirement": "Ambiguous icons get visible labels; icon-only controls get accessible names; visible focus",
+   "source": "Design · Establish a visual system · Icons; Usability prompt item 6 (visible focus, named controls)",
+   "status": "done",
+   "evidence": "All .btn-icon buttons carry aria-label (QueuePanel.tsx:119-124 'Skip …', RowMenu.tsx:103-104, CampaignMembers.tsx:179-218 'Move … up/down'); header utilities have visible text at every width (AppHeader.tsx, ui-settings-shell tests); :focus-visible 2px/2px and white inset ring on fills (globals.css:141-152).",
+   "change": "none; keep when adding new icon buttons (selection disclosure, evidence index).",
+   "files": [
+    "src/app/globals.css",
+    "src/components/shell/AppHeader.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/ui-settings-shell.test.ts:84-90"
+   ]
+  },
+  {
+   "requirement": "Empty states: one composition aligned to the page heading — one heading, one sentence if needed, the existing next action, small queue/phone icon only when it helps",
+   "source": "Design · Workflow and supporting screens (Calls, Campaigns and Handoffs bullet); Design audit table · Workflow and empty screens",
+   "status": "partial",
+   "evidence": "EmptyState (ui/index.tsx:154-161) renders .empty centered (globals.css:1022-1031 text-align:center, padding 24px 12px); titles are <span class=\"empty-title\">, not headings. Horizontal offset of the empty title from the h1 at 1366: Calls 124 px (two panels), Campaigns 250, Handoffs 598, Metrics 21 (bordered .emptyRange panel) (measurements.json summary.*.empty; campaigns--1366x768.png).",
+   "change": "Change EmptyState to ({title, children?, action?, icon?, headingLevel=2}): left-aligned block at the page heading's x (no panel/border), title as an h2 (20px semibold), optional one sentence (--text-2, --measure), action 12px below, optional 18px icon (Phone/ListChecks) before the title. .empty → text-align:start; padding 0. Callers: QueueEmptyState (Calls area renders it once), CampaignList (keep the single primary + 'Create an empty campaign' disclosure), CampaignDetail, CampaignMembers, HandoffList, HandoffEditor, PilotMetrics (replace .emptyRange), not-found states.",
+   "files": [
+    "src/components/ui/index.tsx",
+    "src/app/globals.css",
+    "src/components/calls/QueuePanel.tsx",
+    "src/components/campaigns/CampaignList.tsx",
+    "src/components/handoff/HandoffList.tsx",
+    "src/components/calls/PilotMetrics.tsx",
+    "src/components/calls/metrics.module.css"
+   ],
+   "apiOrDataNeeds": "none (Calls' new copy/actions are owned by the Calls area: queueEmptyState in src/components/calls/queue.ts)",
+   "risk": "Headings add to the document outline; keep one h1 per page.",
+   "testsAffected": [
+    "tests/ui-queue-empty.test.ts:140-156",
+    "tests/ui-handoff-summary.test.ts:56 (exact text incl. spacing)",
+    "tests/ui-campaigns-add.test.ts:89-91",
+    "tests/ui-browser.test.ts:305-330",
+    "scripts/e2e-ui.mjs:120-131",
+    "scripts/acceptance/pilot-capture.mjs:758 (empty-title alignment measure)"
+   ]
+  },
+  {
+   "requirement": "Workflow: give each step one short instruction",
+   "source": "Design · Workflow and supporting screens · Workflow bullet",
+   "status": "partial",
+   "evidence": "steps.ts:55-155 copies DESIGN.md 'Workflow tab · ready-to-use copy' verbatim (pinned by tests/workflow-copy.test.ts:50-59): 1–2 sentences, up to ~34 words. The adapted step 1 (researchState.ts firstStep:166-200) is 3 sentences/~50 words: \"Open Research. Under Reference companies, choose Open brief beside Mary's Gone Crackers to read its brief, then View 2 matches for its East Bay matches. Live research needs setup before new runs; these results stay open meanwhile.\" (workflow--1366x768--full.png).",
+   "change": "Rewrite DESIGN.md table rows and steps.ts in the same change to one sentence each, naming the revised controls (final labels from the other areas): 1 fresh 'Open Research and choose **Run first research batch**.'; 1 ready 'On **Research**, choose **View N eligible** beside {company}.' (move the setup note to a small aside under the links, only when setupNeeded); 2 'Open a match list and read each row's reason, route and role; **Evidence & details** shows the source.'; 3 'Tick the facilities you want, then choose **Add to campaign**.'; 4 'Choose a facility, press **Call** and read the opener.'; 5 'Choose **Log outcome**; add **Referral** or **Add callback** if you agreed one, then **Save & next**.'; 6 'When a callback is due, open **Calls**: the person, who referred you and your note are there.' Update the bold list and previewLabel strings accordingly.",
+   "files": [
+    "DESIGN.md",
+    "src/components/workflow/steps.ts",
+    "src/components/workflow/researchState.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "workflow-copy reads DESIGN.md: both files must change together.",
+   "testsAffected": [
+    "tests/workflow-copy.test.ts:50-95 (verbatim rows, bold list, step-5 plain text, links)",
+    "tests/workflow-state.test.ts:112-146,226-230",
+    "tests/workflow-page-render.test.ts:128-183",
+    "tests/workflow-facts.test.ts:83-109",
+    "tests/workflow-browser.test.ts:213-217",
+    "scripts/e2e-ui.mjs (text '1. Run the research', 'Pick up the conversation', 'Save & next')",
+    "scripts/acceptance/sop.mjs:308-313"
+   ]
+  },
+  {
+   "requirement": "Workflow: one cropped illustration of what to click per step",
+   "source": "Design · Workflow bullet; Design audit table · Workflow (\"examples repeat nearly every word of the instruction in a miniature interface\")",
+   "status": "partial",
+   "evidence": "Previews.tsx draws whole mini-screens: step 2 = a matches cell + a full match card + open Details (198-246); step 3 = three rows + selection bar + 'Add to campaign adds 2 facilities: …' + add result (258-298); step 5 = the full Log outcome form with 9 outcome buttons and 5 fields (358-396); step 6 = queue row + callback banner + Handoffs box (402-447). Page height 3198 px at 1366, 4087 at 840, 4908 at 390; the operating guide starts at y=2621/3518/4199 (measurements.json sizes.*.workflow).",
+   "change": "Crop each frame to the taught control plus at most one line of context and ring the target (2px dashed --accent outline + small step marker): 1 one reference row with the revised Research action ('View 2 eligible' / '2 need review'); 2 one match row (name+city, one fit sentence with year, route + role) with 'Evidence & details' ringed; 3 one checked row + the compact selection bar ('1 selected · Add to campaign') ringed; 4 number + Call + route/role line + opener callout; 5 outcome segment with Referral pressed + Add callback + Save & next only; 6 the due-callback banner (person, referrer, time + zone, prior note). Target page height ≤ ~1800 px at 1366.",
+   "files": [
+    "src/components/workflow/Previews.tsx",
+    "src/components/workflow/workflow.module.css",
+    "src/components/workflow/steps.ts (previewLabel)",
+    "src/components/workflow/samples.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Frame content assertions are detailed; update them with the crop.",
+   "testsAffected": [
+    "tests/workflow-copy.test.ts:144-190 (six role=img frames, aria-label equality, per-frame contents)",
+    "tests/workflow-page-render.test.ts:144-183 (reopen frame contents)"
+   ]
+  },
+  {
+   "requirement": "Workflow: keep an \"Example\" label",
+   "source": "Design · Workflow bullet",
+   "status": "done",
+   "evidence": "PreviewFrame (Previews.tsx:42-53) prints an 'Example' tag (aria-hidden) and each frame's aria-label starts 'Example of …'; samples are fictional 'Example … Co.' (samples.ts).",
+   "change": "Keep; make the tag a visible bordered label with a 16px icon so it reads before the picture.",
+   "files": [
+    "src/components/workflow/Previews.tsx",
+    "src/components/workflow/workflow.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/workflow-copy.test.ts:154 (frame contains 'Example')"
+   ]
+  },
+  {
+   "requirement": "Workflow selection step: a checked row and the resulting selection bar",
+   "source": "Design · Workflow bullet; Usability prompt item 6 (count + campaign action on one compact bar; names/review/clear behind a disclosure)",
+   "status": "partial",
+   "evidence": "CampaignPreview (Previews.tsx:252-298) shows three rows (two checked), a bar with '2 selected · Review selection · Add to campaign', the repeated sentence 'Add to campaign adds 2 facilities: Example Kitting Co. and Example Bakery Co..' (the line the Review asks to drop) and the add result. Sample workflows 'Bagged loaves into wholesale cases' / 'Coffee bags into shipping cases' presuppose bagging.",
+   "change": "Mirror the revised SavedSearchView bar: one checked row + bar '1 selected' (disclosure holding names, Review, Clear) + 'Add to campaign'; optionally a second crop of the dialog commit 'Create campaign with 1 facility' and the 'Open call queue' result. Replace bagging sample phrases with neutral ones (e.g. 'Wholesale bread packing').",
+   "files": [
+    "src/components/workflow/Previews.tsx",
+    "src/components/workflow/steps.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Depends on the match-list area's final bar labels.",
+   "testsAffected": [
+    "tests/workflow-copy.test.ts:172-175 (two checked inputs, Review selection, Open call queue)"
+   ]
+  },
+  {
+   "requirement": "Keep instructional visuals visually distinct from live controls",
+   "source": "Design · Workflow bullet",
+   "status": "partial",
+   "evidence": "FakeButton reuses .btn/.btn-primary 'exactly' (Previews.tsx:55-82); the only difference is a --surface-2 frame and a 12px uppercase 'EXAMPLE' (workflow.module.css:118-140). In the capture the orange 'Add to campaign', 'Call', 'Save & next' look identical to live buttons; the real 'Open Research' links sit beside them.",
+   "change": "Frame: 1px dashed --border-control, inner canvas at 14px base. FakeButton renders illustration style (no fill: --accent border and text for primary, --border-control for others); only the ringed target keeps emphasis. Keep inert + role=img + tabindex=-1.",
+   "files": [
+    "src/components/workflow/Previews.tsx",
+    "src/components/workflow/workflow.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/workflow-copy.test.ts:178 (frames[3] expects class btn btn-primary on Call)"
+   ]
+  },
+  {
+   "requirement": "Keep the detailed SOP chapters (eight, deep-linkable) with strong left alignment",
+   "source": "Design · Workflow bullet; Review · What I'd keep (operating guide)",
+   "status": "done",
+   "evidence": "OperatingGuide.tsx renders 8 <details> chapters with stable ids (guideNav.ts GUIDE_CHAPTER_IDS), When to use / Steps / What success looks like, admin subsection; workflow-guide.test.ts:84-147. Chapter h3s sit 28 px right of the page edge because of the summary chevron (measurements headings deltaXFromH1 28).",
+   "change": "Keep; optionally hang the disclosure chevron in the gutter (negative margin) so chapter titles align with Quick start titles.",
+   "files": [
+    "src/components/workflow/OperatingGuide.tsx",
+    "src/components/workflow/workflow.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/workflow-page-render.test.ts:80-121"
+   ]
+  },
+  {
+   "requirement": "Guide labels must match the revised UI (step names reps see; compare guide button labels with the running UI)",
+   "source": "Usability prompt item 6 (last sentence) + Verify table 'Operating guide'; Review · Workflow and navigation row",
+   "status": "partial",
+   "evidence": "guide.ts CONTROLS (158-455) registers every bold label with a literal `source` string checked against the page's import graph (workflow-guide.test.ts:306-328) and on screen by scripts/acceptance/sop.mjs (CONTROL_LIST, MISSING fails :865-869). Labels the other areas are changing: research.viewMatches 'View N matches' (source \"View ${e} ${nounMatches(e)}\"), research.reviewMatches 'Review N matches', research.openSearch 'Open search'; brief.viewMatches 'View East Bay matches', brief.referenceCompany 'Reference company', brief.callPrep id=\"call-prep-h\", brief.evidence title=\"Evidence\"; matches.details 'Details' (source \"Details<span\"), matches.kindHelp 'What the match types mean', matches.whyItFits/routeNext column labels, matches.askFor 'Ask for:', matches.willAdd 'Add to campaign adds N facilities: …', matches.reviewSelection/hidden/showThem/remove, matches.needsReview 'Needs review (N)'; campaign.dialog 'Add N facilities', campaign.newCampaign 'New campaign' (source \"New campaign\\n\"), campaign.create 'Create'; facility.why 'Why it’s on your list', facility.callPrep id=\"fac-prep-h\", route 'Contact route', nextAction 'Next action'; metrics.dials. Chapter texts quoting them: ch1 steps 2,4,7; ch2 steps 1-2,8 + example; ch3 steps 2,4,5,8 + success; ch5 steps 2-4; ch6 step 1 (no empty-Calls shortcut yet).",
+   "change": "After the other areas land: rename the CONTROLS entries and chapter text to the shipped labels — e.g. research.viewMatches → 'View N eligible' (name /^View \\d+ eligible\\b/), add research.needReview ('N need review'), research.editSearch/matches.editSearch 'Edit this search', research.findPlantsShortcut/researchCompanyShortcut near the title, brief.reviewLocal ('Review N eligible … plants'), brief.contactReference 'Contact the reference company', matches.details → 'Evidence & details', matches.sourcesNeedingName 'Sources needing a business name (N)', selection disclosure control replacing willAdd/reviewSelection, campaign.campaignName field (prefilled) and campaign.create 'Create campaign with N facilities' (/^Create campaign with \\d+ facilit(y|ies)$/), calls.emptyShortcut ('Review N … matches' pattern) + calls.findOtherPlants. Prefer `source` = the exported label constant name (as already done for PROVENANCE_LABEL/ROUTE_TYPE_LABEL) so later copy edits do not break the source check.",
+   "files": [
+    "src/components/workflow/guide.ts",
+    "src/lib/client/vocabulary.ts (or new src/lib/client/controlLabels.ts)",
+    "scripts/acceptance/sop.mjs"
+   ],
+   "apiOrDataNeeds": "Shared exported label builders from the owning modules (see sharedNeeds).",
+   "risk": "High churn: every renamed control fails one per-control test and sop.mjs until both sides change in the same commit.",
+   "testsAffected": [
+    "tests/workflow-guide.test.ts (per-control source tests :323-328; coverage lists :156-219 incl. '0 matches','Details','Review selection','Show them','selected rows hidden by filters','New campaign','Create','View East Bay matches'; brief source regexes :242-251; Evidence.tsx/brief.module.css regexes :262-276; help-link labels :387-391)",
+    "tests/workflow-calls-facts.test.ts (Calls chapter quotes)",
+    "scripts/acceptance/sop.mjs (CONTROLS coverage, :311 /^View \\d+ match/, :445-452 dialog 'Campaign name'/'Create')"
+   ]
+  },
+  {
+   "requirement": "Guide examples must not carry unsupported presuppositions and must match the corrected facility reason/opener",
+   "source": "Usability prompt item 3 + item 6 ('Update affected Workflow examples'); Review §3 (Firebrand cues)",
+   "status": "missing",
+   "evidence": "guide.ts:635 (ch4 Firebrand worked decision): \"Ask to be routed to the bakery, then ask whether loaves are still bagged and cased by hand.\" — assumes bagging. guide.ts:597 (ch3) quotes the reason \"Firebrand Artisan Breads makes bread and baked goods, with baking on site.\", which workflow-facts.test.ts:201 requires to equal firebrand.shortReason, so it must follow the new 'Baking and mixing documented here in 2022.' wording. samples.ts:44 SAMPLE_OPENER comes from buildTalkTrack ('Hi, this is Nick with Formic. Who oversees packaging at the Alameda plant?', pinned workflow-copy.test.ts:115).",
+   "change": "ch4: \"Ask for the Alameda bakery, then the production or packing manager. Once routed, ask “How do finished loaves get packed for wholesale orders today?” — the packing method is unconfirmed.\" with the quotes taken from the facility's own call-prep fields and asserted in workflow-facts against getFacilityDetail. ch3: quote the new shortReason and say TCHO is a product comparison reached through a company line dated 2021. SAMPLE_OPENER follows whatever talktrack produces after the content fix.",
+   "files": [
+    "src/components/workflow/guide.ts",
+    "src/components/workflow/samples.ts",
+    "tests/workflow-facts.test.ts"
+   ],
+   "apiOrDataNeeds": "Facility read model must expose the routing instruction and the plain-language question (owned by the facility/content areas).",
+   "risk": "workflow-facts runs on src/lib/saved/corpus.json; corpus.json:242 still stores 'How are bagged loaves grouped into wholesale orders?'.",
+   "testsAffected": [
+    "tests/workflow-facts.test.ts:193-218 (shortReason quote; facilityNextAction /^Call the company line and ask to be routed to the Alameda site/)",
+    "tests/workflow-copy.test.ts:114-116"
+   ]
+  },
+  {
+   "requirement": "Guide uses dynamic counts or clearly labeled examples; no hard-coded territory, rep name or seed companies in reusable parts",
+   "source": "Review · Workflow and navigation row; Usability prompt item 2 (never hard-code Nick, East Bay or seed companies into reusable components)",
+   "status": "partial",
+   "evidence": "Step 1 adapts to the workspace (researchState.ts) — good. But steps.ts:64,76, Previews.tsx:148,202 and researchState.ts:169-175 hard-code 'East Bay matches'; guide.ts:490 (ch1 step 3, an instruction, not a labeled example) lists 'Mary’s Gone Crackers (Reno, NV), World Pantry (Newark, CA) and True Story Foods (Fairfield, CA)'; samples.ts SAMPLE_OPENER uses sdrName 'Nick'.",
+   "change": "readWorkflowWorkspace already reads batch + searches: also return batchTerritoryName(batch, searches) (src/components/research/batchRows.ts:345) and providerStatusFor(db).sdrName; pass them to WorkflowPage/steps so headings read '{territory} matches' (or 'local matches' when null). Move the three seed names into ch1's 'From the saved public records' example or render them from the workspace rows. Sample opener uses the configured caller or a neutral placeholder.",
+   "files": [
+    "src/app/workflow/workspace.ts",
+    "src/components/workflow/WorkflowPage.tsx",
+    "src/components/workflow/steps.ts",
+    "src/components/workflow/researchState.ts",
+    "src/components/workflow/guide.ts",
+    "src/components/workflow/samples.ts"
+   ],
+   "apiOrDataNeeds": "none new (batchTerritoryName and ProviderStatus.sdrName exist).",
+   "risk": "DESIGN.md verbatim test: steps with templated territory need the test to compare after substitution.",
+   "testsAffected": [
+    "tests/workflow-copy.test.ts",
+    "tests/workflow-guide.test.ts:113-125 (saved/sample example rules)",
+    "tests/workflow-page-render.test.ts"
+   ]
+  },
+  {
+   "requirement": "Retain contextual guide links and their return target (open 'How to read this brief', return to the same company)",
+   "source": "Review · Workflow and navigation row; Usability Verify table · Operating guide; Usability item 6 (contextual return links)",
+   "status": "done",
+   "evidence": "guideHref(chapter, from) in BriefView.tsx, SavedSearchView.tsx, FacilityBriefPanel.tsx (workflow-guide.test.ts:367-391); safeFrom/backLabel (guideNav.ts); workflow-browser.test.ts:132-156 returns to 'Back to East Bay snack & bakery plants'; sop.mjs:357-424 brief→chapter→back and matches keeps filters/selection.",
+   "change": "Keep the help links inside the redesigned brief identity header and the match-list toolbar; if 'Edit this search' becomes a Research URL (e.g. /research?edit=ss_id#find-similar) no new route is needed (APP_ROUTES unchanged).",
+   "files": [
+    "src/components/research/BriefView.tsx",
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/calls/FacilityBriefPanel.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Removing/renaming the link labels breaks workflow-guide.test.ts:387-391.",
+   "testsAffected": [
+    "tests/workflow-guide.test.ts:367-391",
+    "tests/workflow-browser.test.ts",
+    "tests/workflow-page-render.test.ts:186-263",
+    "scripts/acceptance/sop.mjs:357-424,553-563"
+   ]
+  },
+  {
+   "requirement": "Verify guide labels against the running UI for every Quick start step, not only step 1",
+   "source": "Usability Verify table · Operating guide ('Compare button labels in the guide with the running UI')",
+   "status": "partial",
+   "evidence": "sop.mjs checks step-1 bold names on Research (namedOnResearch, :307-313) and every CONTROLS entry by role/name; Quick start steps 2-6 bold labels (steps.ts) are not in CONTROLS and not checked on screen.",
+   "change": "Register the Quick start bold labels as GuideControls (or map each to an existing CONTROLS entry) and have sop.mjs assert they resolve on their pages; add a unit test that every bold run in steps.ts is a registered control.",
+   "files": [
+    "src/components/workflow/steps.ts",
+    "src/components/workflow/guide.ts",
+    "scripts/acceptance/sop.mjs",
+    "tests/workflow-guide.test.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/workflow-guide.test.ts (new assertion)",
+    "scripts/acceptance/sop.mjs"
+   ]
+  },
+  {
+   "requirement": "Metrics: aligned numbers with concise labels",
+   "source": "Design · Workflow and supporting screens · Metrics and Settings",
+   "status": "partial",
+   "evidence": "Three figure cards share one grid (metrics.module.css:11-46; capture rows y=195 labels, 219 numbers, 262 subs); detailed tables right-aligned tabular-nums (metrics.module.css .num). Dials opened is a number inside a sentence (PilotMetrics.tsx:78-81), so it does not line up with the figures; on phone each figure is a stacked card (metrics--390x844.png).",
+   "change": "Render 'Dials opened' as a quieter fourth figure on the same track (label 'Dials opened', number, sub 'not attempts') or a one-row dl aligned to the figure grid; keep tabular numerals.",
+   "files": [
+    "src/components/calls/PilotMetrics.tsx",
+    "src/components/calls/metrics.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "A fourth [data-figure] breaks the exact 3-label assertion.",
+   "testsAffected": [
+    "tests/ui-browser.test.ts:353-377 ([data-figure] dt exactly 3 labels; 'Dials opened: 4')",
+    "tests/ui-campaigns-metrics.test.ts:34,52"
+   ]
+  },
+  {
+   "requirement": "Metrics: show a counting definition once and preserve access to the complete definition (keep dial vs attempt distinction)",
+   "source": "Design · Metrics and Settings; Review · Handoffs and metrics row",
+   "status": "partial",
+   "evidence": "The definition is restated four times: 'Calls with a saved outcome' (PilotMetrics.tsx:60), '— dialer or copy actions, not attempts. An attempt counts once its outcome is saved.' (:79-80), 'Numbers appear after you save an outcome in Calls.' (:87), 'Dialer or copy; not attempts' (:146). The complete rules (imported history excluded; referral+callback counts once; ratios are shares of completed attempts) exist only in src/lib/calls/metrics.ts:1-5 and guide ch8.",
+   "change": "One line under the figures: 'An attempt is a call with a saved outcome. Dials (Call or Copy number) are counted apart and are not attempts.' plus a disclosure 'How these are counted' (or a help link guideHref('metrics-and-setup', '/metrics')) holding the full rules from metrics.ts. Remove the other three restatements; empty range keeps 'No completed attempts in this range.' + Open Calls.",
+   "files": [
+    "src/components/calls/PilotMetrics.tsx",
+    "src/components/calls/metrics.module.css",
+    "src/components/workflow/guide.ts (ch8 step 2 wording, CONTROLS.metrics.dials name)"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Pinned text order in tests.",
+   "testsAffected": [
+    "tests/ui-campaigns-metrics.test.ts:34 (order incl. 'Dials opened: 55 — dialer or copy actions, not attempts'), :47 ('…Numbers appear after you save an outcome in Calls.'), :52",
+    "tests/ui-browser.test.ts:373",
+    "tests/workflow-guide.test.ts:216 ('Dials opened','No completed attempts in this range.','denominator')"
+   ]
+  },
+  {
+   "requirement": "Settings: keep descriptions within the width of their form group",
+   "source": "Design · Metrics and Settings",
+   "status": "partial",
+   "evidence": "Provider rows span the whole 1318 px content width with the state pill ~850 px from its text, and value columns misalign (x=448 vs 459) because each .provider grid has its own `auto` track (settings.module.css:48-56; settings--1366x768--full.png). Territory summary line runs ~1280 px (TerritoryEditor.tsx:61-70, .terrLine has no max-width). Zone editor fieldset (.zone) and its 3-column grid are full width.",
+   "change": "Cap settings sections' forms at ~60rem (providers list, zone editor, CRM form); providers list on .grid-list with --cols: minmax(12rem,16rem) minmax(0,1fr) 9rem so name/value/state align and the state sits beside the text; .terrLine and .sectionLead max-width var(--measure); zone table may stay table-width (cap ~72rem).",
+   "files": [
+    "src/components/settings/settings.module.css",
+    "src/components/settings/ProvidersPanel.tsx",
+    "src/components/settings/TerritoryEditor.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Keep data-provider attributes and visible model note.",
+   "testsAffected": [
+    "tests/ui-research-layout.test.ts:673-681 (provider innerText)",
+    "tests/ui-settings-zones.test.ts:81"
+   ]
+  },
+  {
+   "requirement": "Settings: place section headings clearly above the controls they govern",
+   "source": "Design · Metrics and Settings",
+   "status": "done",
+   "evidence": "h2 Providers/Territory/CRM import at x=24 (deltaX 0) with a top divider (SettingsScreen.tsx:20-37, settings.module.css:26-34; measurements headings). Section nav is pill-styled (see pills item).",
+   "change": "none beyond replacing the pill-shaped section nav with plain links.",
+   "files": [
+    "src/components/settings/SettingsScreen.tsx",
+    "src/components/settings/settings.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/workflow-guide.test.ts (settings controls: id=\"providers-h\", id=\"territory-h\", id=\"crm-h\" — keep)"
+   ]
+  },
+  {
+   "requirement": "Keep Calls, Research and Campaigns easy to reach (navigation unchanged)",
+   "source": "Review · Workflow and navigation row; Usability item 6 ('keep … navigation')",
+   "status": "done",
+   "evidence": "AppHeader.tsx PRIMARY_NAV Calls/Research/Campaigns/Workflow at every width; utilities as text ≥1100, 'More' below; 390 px shows all four tabs + More with no overflow (workflow--390x844.png; overflowX false everywhere).",
+   "change": "none; new Research shortcuts must not displace the nav.",
+   "files": [
+    "src/components/shell/AppHeader.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "none",
+   "testsAffected": [
+    "tests/ui-settings-shell.test.ts:28-68",
+    "tests/ui-browser.test.ts (skip link first)",
+    "scripts/e2e-ui.mjs (More → Settings)"
+   ]
+  },
+  {
+   "requirement": "TEST IMPACT · Research reference rows: 'View N matches' / 'Review N matches' / 'Open search' / one provenance line",
+   "source": "Design · Research composition; Review §4; Usability item 5 (owned by the Research area)",
+   "status": "partial",
+   "evidence": "batchRows.ts:296-311 builds actionLabel 'View ${e} matches' / 'Review ${r} matches' / 'Open search' and counts '2 eligible · 2 need review'; provenance 'Live research · Nov 19, 2026' repeated 6× (measurements research.provenanceStringsOnPage 6).",
+   "change": "Owned by Research area; listed here for test impact.",
+   "files": [
+    "src/components/research/batchRows.ts",
+    "src/components/research/BatchTable.tsx"
+   ],
+   "apiOrDataNeeds": "none (eligibleCount/reviewCount exist)",
+   "risk": "Wide test churn across research, workflow and acceptance scripts.",
+   "testsAffected": [
+    "tests/ui-research-rows.test.ts:130,243-280",
+    "tests/ui-research-lists.test.ts:162-171",
+    "tests/ui-research-layout.test.ts:628-640",
+    "tests/workflow-state.test.ts:112-146,226-230 (computed from batchRows)",
+    "tests/workflow-copy.test.ts:164-166",
+    "tests/workflow-page-render.test.ts:55,136-148 and tests/workflow-browser.test.ts:44,217 (fixture labels — update for truthfulness)",
+    "tests/workflow-guide.test.ts:127-133,156-160 + per-control research.viewMatches/reviewMatches/openSearch",
+    "tests/workflow-facts.test.ts:96,108,127",
+    "scripts/acceptance/research-to-call.mjs:90 (name /^View \\d+ match(es)?\\b.*Mary/)",
+    "scripts/acceptance/sop.mjs:311",
+    "scripts/e2e-ui.mjs:144 (≥3 matches of /\\d+ match(es)?/)",
+    "scripts/acceptance/capture.mjs:194, pilot-capture.mjs (counts)"
+   ]
+  },
+  {
+   "requirement": "TEST IMPACT · Match list: one shared grid, fit sentence with year, 'Evidence & details', glossary collapsed, review grouping, compact selection bar with names behind a disclosure, 'Edit this search'",
+   "source": "Design · Match list; Review §4–6; Usability items 3, 5, 6 (owned by the Match-list area)",
+   "status": "partial",
+   "evidence": "Details button 'Details<span class=\"sr-only\"> for …' (MatchRows); glossary open by default (measurements snack.glossary.open true); bar has '1 selected · Review selection · Add to campaign · Clear selection' + 'Add to campaign adds 1 facility: …' (SavedSearchView.tsx:675-706); zero-result fulfillment offers only 'See what was removed'.",
+   "change": "Owned by Match-list area; listed for test impact.",
+   "files": [
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/research/MatchRows.tsx",
+    "src/components/research/research.module.css"
+   ],
+   "apiOrDataNeeds": "see Match-list area",
+   "risk": "Workflow guide controls must be renamed in the same commit.",
+   "testsAffected": [
+    "tests/ui-research-citations.test.ts:353-383 (text order incl. 'Details', aria-expanded button)",
+    "tests/ui-copy-dedupe.test.ts:308-328,363-379",
+    "tests/ui-research-layout.test.ts:412-442,520-560 (will-add text, Details)",
+    "tests/ui-research-rows-render.test.ts:76-160,199,223,319-379 ('Add to campaign adds 2 facilities…','Clear selection','Open call queue','Evidence (2 sources)')",
+    "tests/ui-research-matches-fixes.test.ts:150-161,236-243",
+    "tests/ui-eligibility.test.ts:71-84",
+    "tests/ui-research-filters.test.ts",
+    "tests/workflow-guide.test.ts:178-184,573-591 + matches.* controls",
+    "scripts/acceptance/capture.mjs (name /^Details\\b/, 'Selection', select-all)",
+    "scripts/acceptance/research-to-call.mjs:90-115 (will-add regex, Review selection, Show them)",
+    "scripts/acceptance/sop.mjs:408-452"
+   ]
+  },
+  {
+   "requirement": "TEST IMPACT · Campaign creation: prefilled editable name, 'Create campaign with N facilities', destination + count shown before commit",
+   "source": "Usability item 4; Review §5 (owned by the Campaign area)",
+   "status": "missing",
+   "evidence": "AddToCampaign.tsx:243 dialog 'Add {N facilities}', :271 field 'New campaign', :282 placeholder 'Campaign name', :288 button 'Create' (measurements snack.dialog: 'Add 1 facility','New campaign','Create' disabled).",
+   "change": "Owned by Campaign area; listed for test impact. Guide ch5 step 3 and CONTROLS.campaign.newCampaign/create must follow.",
+   "files": [
+    "src/components/campaigns/AddToCampaign.tsx"
+   ],
+   "apiOrDataNeeds": "SavedSearchSummary.name available to prefill",
+   "risk": "Acceptance scripts fill by placeholder and click 'Create'.",
+   "testsAffected": [
+    "tests/workflow-guide.test.ts:193-198 ('New campaign','Create') + campaign.* per-control sources",
+    "scripts/acceptance/research-to-call.mjs:150-151",
+    "scripts/acceptance/sop.mjs:447-452",
+    "scripts/e2e-ui.mjs:160-161",
+    "tests/ui-browser.test.ts:310-314 (Campaigns page create form — separate 'New campaign' button, unaffected unless renamed)"
+   ]
+  },
+  {
+   "requirement": "TEST IMPACT · Brief: reference vs local first glance, 'Contact the reference company' secondary section, source-index evidence",
+   "source": "Usability item 2; Review §2; Design · Company Brief and facility + evidence redesign (owned by the Brief area)",
+   "status": "partial",
+   "evidence": "Mary's brief first view has 21–22 lines with the matches action at y=835/862/1227 (measurements brief.matchesActionY); evidence shows 44 excerpts, 3 Markdown links, 1 meta-og line (brief.evidence).",
+   "change": "Owned by Brief area; listed for test impact.",
+   "files": [
+    "src/components/research/BriefView.tsx",
+    "src/components/research/Evidence.tsx",
+    "src/components/research/brief.module.css",
+    "src/components/research/briefContent.ts"
+   ],
+   "apiOrDataNeeds": "see Brief area",
+   "risk": "workflow-guide pins BriefView/Evidence/brief.module.css source text literally.",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts (172-372 btn-primary/data-action, 194, 269 'Evidence (3 sources)')",
+    "tests/ui-research-brief-layout.test.ts:175-186 (summary#sec-say)",
+    "tests/ui-research-brief.test.ts",
+    "tests/ui-research-citations.test.ts:458-532",
+    "tests/ui-copy-dedupe.test.ts (sec-say/sec-formic)",
+    "tests/ui-brief-facility-fixes.test.ts",
+    "tests/workflow-guide.test.ts:242-276 (BriefView 'const matchesPrimary = …' and 'data-action=\"verify-site\"' regexes, Evidence.tsx target=_blank and '(source, opens in new tab)', brief.module.css .jump media rule)",
+    "tests/workflow-facts.test.ts:132-190 (ch2 quotes; exactly 6 quotations)",
+    "scripts/acceptance/capture.mjs (a[href=\"#prep-route\"] 'Jump to route and opener')"
+   ]
+  },
+  {
+   "requirement": "TEST IMPACT · Facility: plant/city/fact first, phone + 'Ask for' shared block, opener callout, route correction in details, fit shown once",
+   "source": "Design · Company Brief and facility; Review §3; Usability item 3 (owned by the Facility area)",
+   "status": "partial",
+   "evidence": "Firebrand capture: phone y=371, relabel note visible y=428, ask/next action y=520, 'Why it’s on your list' y=790, opener hidden ('How are bagged loaves grouped into wholesale orders?').",
+   "change": "Owned by Facility area; listed for test impact.",
+   "files": [
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/facility/FacilityParts.tsx",
+    "src/components/facility/facilityModel.ts",
+    "src/components/facility/facility.module.css"
+   ],
+   "apiOrDataNeeds": "see Facility area",
+   "risk": "Guide ch4 and workflow-facts follow facilityNextAction text.",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts:265,276,289,296-310,407,466",
+    "tests/ui-facility-layout.test.ts",
+    "tests/ui-brief-facility-fixes.test.ts:179-243",
+    "tests/workflow-facts.test.ts:205-218 (facilityNextAction /^Call the company line and ask to be routed to the Alameda site/)",
+    "tests/workflow-guide.test.ts facility.* controls ('Why it’s on your list', id=\"fac-prep-h\", 'Contact route', 'Next action')",
+    "scripts/acceptance/pilot-capture.mjs"
+   ]
+  },
+  {
+   "requirement": "TEST IMPACT · Calls/Campaigns/Handoffs empty states ('Build your first call list', 'Review N … matches', resume due callbacks)",
+   "source": "Usability item 1; Review §1; Design · Calls, Campaigns and Handoffs (owned by the Calls area; shared EmptyState here)",
+   "status": "partial",
+   "evidence": "queueEmptyState returns 'No campaigns yet' / 'Nothing to call in this campaign' with 'Find facilities in Research' (tests/ui-queue-empty.test.ts:19-74); desktop Calls shows two panels (measurements empty.calls.panels 2).",
+   "change": "Owned by Calls area; shared component change in the EmptyState item.",
+   "files": [
+    "src/components/calls/queue.ts",
+    "src/components/calls/QueuePanel.tsx",
+    "src/components/calls/CallWorkbench.tsx"
+   ],
+   "apiOrDataNeeds": "see Calls area (current-scope eligible saved research for the shortcut)",
+   "risk": "Many exact-object assertions.",
+   "testsAffected": [
+    "tests/ui-queue-empty.test.ts:19-74,140-156",
+    "tests/ui-daily-dates.test.ts:319-384",
+    "tests/ui-browser.test.ts:305-330",
+    "tests/ui-campaigns-add.test.ts:89-91",
+    "tests/ui-handoff-summary.test.ts:56",
+    "scripts/e2e-ui.mjs:120-131",
+    "scripts/acceptance/pilot-capture.mjs:758"
+   ]
+  },
+  {
+   "requirement": "TEST IMPACT · Opener/question content path (no presupposed bagging/manual case packing; routing opener)",
+   "source": "Usability item 3; Review §3 (owned by the content/call-prep area)",
+   "status": "missing",
+   "evidence": "src/lib/saved/corpus.json:242 question 'How are bagged loaves grouped into wholesale orders?'; talktrack switchboard opener 'Who oversees packaging at the {city} plant?'.",
+   "change": "Owned by content area; listed for test impact (guide ch4 + SAMPLE_OPENER follow).",
+   "files": [
+    "src/lib/talktrack.ts",
+    "src/lib/saved/corpus.json",
+    "src/lib/research/brief.ts",
+    "src/lib/research/matching.ts"
+   ],
+   "apiOrDataNeeds": "see content area",
+   "risk": "Fixture openers in UI tests are hand-written and may need the same rule.",
+   "testsAffected": [
+    "tests/discovery-saved.test.ts:147",
+    "tests/calls-queue.test.ts:168-205",
+    "tests/workflow-copy.test.ts:115 (SAMPLE_OPENER)",
+    "tests/ui-research-matches-fixtures.ts:77 + tests/ui-research-rows-render.test.ts:160 + tests/ui-research-layout.test.ts (opener ends 'mostly by hand?”')",
+    "tests/ui-eligibility.test.ts:84",
+    "tests/ui-fixtures.ts:33, tests/ui-brief-render-fixtures.ts:60,168-172, tests/ui-queue-empty.test.ts:220",
+    "tests/ui-research-brief-callprep.test.ts:186-214, ui-research-brief-layout.test.ts:186, ui-research-brief.test.ts:121",
+    "tests/company-brief.test.ts, review-briefs.test.ts, acceptance-data-*.test.ts (talk tracks)",
+    "scripts/e2e-ui.mjs:223-225 (/this is Nick with Formic/ — keep the greeting)"
+   ]
+  }
+ ],
+ "conflicts": [
+  "Scope: the Design prompt limits the pass to presentation, copy, layout and disclosure, using existing records/actions/rules; the Usability prompt asks for behavior (Calls shortcut computed from current-scope eligible research, prefilled campaign names, 'Edit this search' restoring query/reference/territory, a content-path fix for presupposing questions, review grouping). Resolution: treat the Usability prompt as the behavior spec and the Design prompt as the presentation constraint; every new behavior reuses existing rules (eligibility counts, revalidation, AddMembersResponse.held, guideHref) and adds only optional read-model fields; never loosen eligibility.",
+  "Page title size: Design asks 28–32 px; prior lead decision 6 (docs/audit/IMPLEMENTATION_PLAN.md) and U2 §1.2 fixed 24 px, pinned by tests/ui-settings-shell.test.ts:78. Resolution: adopt 28 px via --fs-title, update decision 6's note and the test in the same change.",
+  "Prose measure: Design asks 60–70 characters per line; decision 6/U2 set max-width 70ch, which in Inter is ~85–90 characters (measured on the metrics dials line). Resolution: introduce --measure ≈ 35em (tune on rendered screens) and update .prose plus tests/ui-settings-shell.test.ts:80.",
+  "Metadata floor: Design asks 13–14 px; U2 allowed 12 px inside pills (.xsmall/.pill 12px). Resolution: 13 px for pills/tags.",
+  "Provenance/evidence as pills: U2 §3 and decision 7 rendered provenance/evidence status as icon+label pills ('status is always icon + label'); Design reserves pills for filters and consequential status. Resolution: provenance and published/confirmed status become plain metadata text (icon allowed), pills kept for Fixture, Setup needed, Needs review/held, Do not contact, handoff status, customer, To investigate.",
+  "Research action labels differ by document: Design 'View 2 eligible' + '2 need review'; Review 'Review 2 eligible' + '2 more need review'; Usability item 1 example 'Review 2 snack & bakery matches' (Calls). Resolution: one label builder shared by Research, brief and Calls: Research row 'View N eligible' + 'N need review' (Design, the visual spec for that screen), Calls shortcut names the search ('Review N {search short name} matches'); the Workflow guide imports the same builders.",
+  "Row disclosure label: current 'Details'; Review 'Evidence & details'; Design 'a small text button for evidence'. Resolution: 'Evidence & details' as a text button (satisfies both).",
+  "Selection bar: U2/wave-2 added 'Add to campaign adds N facilities: …' and the guide (CONTROLS.matches.willAdd, ch3/ch5 text, success line) teaches it; Review/Usability item 6 want names, review and clear behind a disclosure on a compact bar. Resolution: remove the will-add sentence, move names/Review/Clear into a '{N} selected' disclosure, and rewrite guide ch3 step 8, ch5 step 2 and ch3 success in the same commit.",
+  "DESIGN.md 'Workflow tab · ready-to-use copy' is pinned verbatim by tests/workflow-copy.test.ts while the Design prompt wants one short instruction per step and the Review wants the revised UI's step names. Resolution: edit DESIGN.md's table and steps.ts together (the test keeps enforcing equality).",
+  "DESIGN.md color guidance (#FF681D with charcoal lettering) is stale versus the shipped tokens (#963C0D with white lettering) that the Design prompt endorses ('deeper burnt orange'). Resolution: update DESIGN.md; leave the logo/favicon colors (tests/brand-logo.test.ts).",
+  "DESIGN.md says Workflow previews are 'made from the actual controls' (Previews reuse .btn-primary); the Design prompt wants instructional visuals distinct from live controls. Resolution: keep real labels and shapes but render them in an illustration style (dashed frame, unfilled buttons, ringed target).",
+  "Hard-coded territory/seed names: Usability item 2 forbids hard-coding Nick, East Bay or seed companies in reusable components; the guide's steps and DESIGN.md say 'East Bay matches' and ch1 lists the three seed companies as an instruction. Resolution: derive the territory word and reference names from the workspace (readWorkflowWorkspace already reads them); keep seed companies only in labeled 'From the saved public records' examples.",
+  "Guide ch4 example ('ask whether loaves are still bagged and cased by hand') contradicts Usability item 3's ban on presupposing questions; workflow-facts.test.ts ties ch3's quote to the live shortReason. Resolution: rewrite ch4 with the non-presupposing question and assert it against the facility read model; update ch3's quote when the reason wording changes.",
+  "Metrics: the Review wants to keep the dial-versus-attempt distinction; the Design wants the counting definition shown once. Resolution: one definition line that states both, plus a 'How these are counted' disclosure; remove the three restatements.",
+  "QA widths: the prior plan's tiers and checks use 855×643 and 1440×900; the Design prompt asks for 1366×768, ~840 and 390×844. No token conflict (840 falls in the 721–1099 tier), but capture.mjs sizes and the first-screen assertions need the new sizes added."
+ ],
+ "sharedNeeds": [
+  "Shared control-label builders exported from one module (e.g. src/lib/client/controlLabels.ts or vocabulary.ts) and used by both the UI and src/components/workflow/guide.ts CONTROLS.source: viewEligible(n), needReview(n), EDIT_SEARCH='Edit this search', EVIDENCE_AND_DETAILS='Evidence & details', SOURCES_NEEDING_NAME='Sources needing a business name', CONTACT_REFERENCE='Contact the reference company', createCampaignWith(n), OPEN_CALL_QUEUE='Open call queue', selectedCount(n), callsEmpty title/shortcut builders. Pointing CONTROLS.source at the constant name keeps the per-control guide tests and sop.mjs stable through copy edits.",
+  "Territory short name for headings and actions (Research column 'East Bay matches', brief 'View East Bay matches', guide steps): one helper built on batchTerritoryName (src/components/research/batchRows.ts:345) or TerritorySettings.name, with a neutral fallback ('local matches').",
+  "Token additions in src/app/globals.css :root (owned here, used by all areas): --fs-title 28px, --fs-section 20px, --fs-body 16px, --fs-meta 14px, --fs-tag 13px; --measure ≈35em; --space-xs 4px, --space-sm 8px, --space-md 12px, --pad-row 16px (20px ≥1100), --space-task 32px (28px ≤720); --uncertain/--uncertain-bg aliases of --warn/--warn-bg.",
+  "Shared components in src/components/ui: EmptyState({title, children, action, icon, headingLevel}) left-aligned to the page heading; Uncertain (amber icon + visible text); ProvenanceBadge rendering plain metadata (pill only for fixture); .btn-danger outline; icons.ts semantic icon map with ICON=16/ICON_LG=18.",
+  "A .grid-list subgrid utility for list headers and rows on shared column tracks (match list, settings providers, research history lists).",
+  "Every area that renames a control, heading id or help-link label must update guide.ts CONTROLS/chapter text, DESIGN.md + steps.ts (Quick start), Previews.tsx and the workflow tests in the same commit; the Workflow guide follows the final labels, not the reverse.",
+  "Content/facility areas must expose the routing instruction, the plain-language question and the one-line fit with its year on the facility read model so guide ch3/ch4 and the Calls panel quote the same strings (workflow-facts asserts against getFacilityDetail/getSavedSearchView).",
+  "Calls area owns queueEmptyState copy and the eligible-research shortcut; this area owns the EmptyState composition it renders into.",
+  "Acceptance: capture.mjs/pilot-capture.mjs need the 1366×768, 840×900 and 390×844 sizes; sop.mjs should check Quick start bold labels on their pages, and its campaign-dialog steps must use the new campaign-name field and 'Create campaign with N facilities' button."
+ ]
+}

@@ -1,5 +1,5 @@
 /**
- * Brief content (R2b): everything Nick needs before dialing, built ONLY from stored records — facility, tags,
+ * Brief content (R2b): everything the rep needs before dialing, built ONLY from stored records — facility, tags,
  * claim-level evidence, contacts, routes, relationships and Formic references. Nothing here invents a name,
  * number, email or relationship: unknowns stay questions with a "?" and a hypothesis status.
  *
@@ -25,7 +25,9 @@ import type {
 } from "../types";
 import { FACILITY_TYPE_LABEL, ROUTE_TYPE_LABEL } from "../types";
 import { bestRoutes, contactStatus, evidenceBySubject, evidenceForSubjects, getFacilityRow, routeViews, type FacilityRow } from "../read";
-import { buildTalkTrack } from "../talktrack";
+import { buildTalkTrack, isPluralNoun } from "../talktrack";
+import { chooseQuestion, firstUsableQuestion, packingChannel, STEP_EQUIV } from "../questions";
+import { facilityTypeConfirmation } from "../review/content";
 import { normalizeOrgName, truncate } from "../util/text";
 import { parseJson } from "../db";
 import { getProviderStatus } from "./providers";
@@ -119,7 +121,7 @@ export function tagStrength(judge: EvidenceJudge, t: Pick<TagRow, "kind" | "valu
 /**
  * Verified operating facts (product / work step / pack format / process / facility type) for facilities and
  * organizations. A tag kept as hypothesis at the site while a source states it company-wide is reported with
- * scope "company" (e.g. World Pantry's network-wide kitting is not "confirmed at Newark"). Only ACCEPTED evidence
+ * scope "company" (e.g. a fulfillment company's network-wide kitting is not "confirmed at" one of its sites). Only ACCEPTED evidence
  * states a fact: weak or rejected evidence (menu links, allergen lists, client examples) is left out unless
  * `includeUnaccepted` is set.
  */
@@ -258,7 +260,7 @@ export interface BuildBriefArgs {
   input: CompanyResearchInput;
   provenance: Provenance;
   orgSet?: OrgSet;
-  /** Site candidates (several matching sites, Nick picks one). */
+  /** Site candidates (several matching sites, the rep picks one). */
   candidateIds?: string[];
   /** Shared evidence judge (the review pass passes its own so verdicts agree). */
   judge?: EvidenceJudge;
@@ -333,10 +335,10 @@ function territoryName(db: DB, territoryId: string | null): { name: string; cfg:
         | { config_json: string }
         | undefined);
   const cfg = row ? parseJson<TerritoryConfig | null>(row.config_json, null) : null;
-  return { name: cfg?.name ?? "East Bay waterfront", cfg };
+  return { name: cfg?.name ?? "the territory", cfg };
 }
 
-/** "Inside East Bay waterfront · Alameda Point" / "Outside East Bay waterfront (Reno, NV) — named lookup" / "Territory unverified". */
+/** "Inside {territory} · {zone}" / "Outside {territory} (Reno, NV) — named lookup" / "Territory unverified" (territory name from data; "the territory" when unknown). */
 export function territoryLabelFor(db: DB, f: FacilityRow | null): string {
   if (!f) return "Territory unverified";
   const t = territoryName(db, f.territory_id);
@@ -461,23 +463,32 @@ export function routeSummary(db: DB, r: RouteView): string {
       parts.push(name ?? c.target_role ?? c.title ?? (held ? "name needs review" : ""));
     }
   }
+  parts.push(routeDateClause(db, r));
+  return parts.filter(Boolean).join(" · ");
+}
+
+/**
+ * The date words of a route, as routeSummary and the stored next action (callprep.nextActionLine) write them: the
+ * page's own date ("dated Feb 27, 2024") or "page date unknown, retrieved …" for a documented route (a retrieval date is
+ * never shown as the page's date; fixture routes say "fixture" first), the confirmation for rep- and call-entered
+ * routes, the import or Apollo origin otherwise.
+ */
+export function routeDateClause(db: DB, r: Pick<RouteView, "id" | "provenance" | "sourceDate">): string {
   const documented = r.provenance === "live" || r.provenance === "saved" || r.provenance === "fixture";
   const dates = documented ? routeSourceDates(db, r) : null;
   if (dates) {
     const when = pageOrRetrievedDate(dates.published, dates.retrieved);
-    parts.push(r.provenance === "fixture" ? `fixture · ${when}` : when);
-  } else {
-    // Origin words say what kind of date it is: a rep or call confirmation, an import, or a documented route whose
-    // page date is unknown (a retrieval date is never shown as the page's date).
-    const date = fmtDay(r.sourceDate);
-    const on = date ? ` ${date}` : "";
-    if (r.provenance === "manual") parts.push(confirmedDate("rep", r.sourceDate));
-    else if (r.provenance === "call") parts.push(confirmedDate("call", r.sourceDate));
-    else if (r.provenance === "import") parts.push(`from CRM import${on}`);
-    else if (r.provenance === "apollo") parts.push(PROVENANCE_WORD.apollo);
-    else parts.push(r.provenance === "fixture" ? "fixture · page date unknown" : "page date unknown");
+    return r.provenance === "fixture" ? `fixture · ${when}` : when;
   }
-  return parts.filter(Boolean).join(" · ");
+  // Origin words say what kind of date it is: a rep or call confirmation, an import, or a documented route whose
+  // page date is unknown.
+  const date = fmtDay(r.sourceDate);
+  const on = date ? ` ${date}` : "";
+  if (r.provenance === "manual") return confirmedDate("rep", r.sourceDate);
+  if (r.provenance === "call") return confirmedDate("call", r.sourceDate);
+  if (r.provenance === "import") return `from CRM import${on}`;
+  if (r.provenance === "apollo") return PROVENANCE_WORD.apollo;
+  return r.provenance === "fixture" ? "fixture · page date unknown" : "page date unknown";
 }
 
 interface PeerTagRow {
@@ -658,10 +669,19 @@ export function pickStrongestEvidence(evs: EvidenceView[]): EvidenceView | null 
   return cands[0] ?? null;
 }
 
-/** The stored question for a facility ("question" evidence), newest first. */
-function storedQuestion(evs: EvidenceView[]): string | null {
-  const q = evs.find((e) => e.field === "question" && (e.value || e.claim));
-  return q ? (q.value ?? q.claim) : null;
+/**
+ * The facility's stored research questions ("question" evidence: research notes, not quotations), newest first. The
+ * caller picks the first one that passes the presupposition guard (decision 7: stored rows are never edited).
+ */
+export function storedQuestionsOf(evs: EvidenceView[]): string[] {
+  return evs.filter((e) => e.field === "question" && (e.value || e.claim)).map((e) => (e.value ?? e.claim).trim()).filter(Boolean);
+}
+
+/** The same step or its pack-format partner ("bagging" / "bags"), from the one map in src/lib/questions.ts. */
+function sameStep(a: string, b: string): boolean {
+  const x = a.toLowerCase().trim();
+  const y = b.toLowerCase().trim();
+  return x === y || STEP_EQUIV[x] === y || STEP_EQUIV[y] === x || (!!STEP_EQUIV[x] && STEP_EQUIV[x] === STEP_EQUIV[y]);
 }
 
 const HANDLING_STEP = /(case pack|bagging|kitting|carton|palletiz|wrapping|variety pack|bundl|sealed retail pack|vacuum seal|canning|bottling|filling|packing)/;
@@ -676,6 +696,16 @@ function isPackFormat(t: { kind: TagKind; value: string }): boolean {
 /** Grammatical question about manual handling of one step or pack format. */
 export function handlingQuestion(t: { kind: TagKind; value: string }): string {
   return isPackFormat(t) ? `How do ${t.value} get filled and into cases today — by hand or on a machine?` : `Is ${t.value} done by hand today?`;
+}
+
+/**
+ * One question for a handling step the site does not confirm: whether it happens here, and how. Replaces the separate
+ * "Is X done by hand today?" + "Is X done at this site?" pair, which presupposed the step.
+ */
+export function unconfirmedHandlingQuestion(t: { kind: TagKind; value: string }): string {
+  return isPackFormat(t)
+    ? `Are products packed in ${t.value} at this site — and if so, by hand or on a machine?`
+    : `Is ${t.value} done at this site — and if so, by hand or on a machine?`;
 }
 
 /** Grammatical question about an unconfirmed step or pack format at the site. */
@@ -739,8 +769,9 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
   /* ---------------- site ---------------- */
   const typeEvAll = facEv.filter((e) => e.field === "facility_type" && isVerified(e.status) && (e.value ?? "") === facilityType);
   const typeEv = typeEvAll.filter(accepted);
-  // The stored type rests only on weak / rejected evidence ("foods made from plants"): treat it as unconfirmed.
-  const typeVerified = !!fac && facilityType !== "unconfirmed" && isVerified(fac.facility_type_status) && (!typeEvAll.length || typeEv.length > 0);
+  // The stored type rests only on weak / rejected evidence ("foods made from plants"): treat it as unconfirmed. One rule
+  // for the brief and the facility read model (docs/pilot/IMPLEMENTATION_PLAN.md B13).
+  const typeVerified = !!fac && facilityTypeConfirmation(db, fac.id, judge).typeVerified;
   const productEvIds = verifiedTag("product")
     .flatMap((t) => [t.evidence_id, ...facEvOk.filter((e) => evMatchesValue(e, t.kind, t.value)).map((e) => e.id)])
     .filter((x): x is string => !!x && judge.acceptanceOf(x) === "accepted");
@@ -900,8 +931,16 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
     facEvOk.some((e) => isVerified(e.status) && (re.test(e.field) || (e.field === "work_step" && re.test(e.value ?? "")))) ||
     tags.some((t) => isVerified(t.status) && re.test(t.value));
   const handlingTag = stepTags.find((t) => HANDLING_STEP.test(t.value) && !GENERIC_STEP_VALUES.has(t.value)) ?? null;
-  const handling: { kind: TagKind; value: string } | null = handlingTag ?? (flowProduct && caseTag ? { kind: "work_step", value: "case packing" } : null);
+  const handling: { kind: TagKind; value: string; verified: boolean } | null = handlingTag
+    ? { kind: handlingTag.kind, value: handlingTag.value, verified: isVerified(handlingTag.status) }
+    : flowProduct && caseTag
+      ? { kind: "work_step", value: "case packing", verified: isVerified(caseTag.status) }
+      : null;
   const fulfillment = facilityType === "fulfillment_center" || facilityType === "distribution_center";
+  // What the site confirms (verified status + accepted evidence; the same set as acceptedFacilityTags): the only steps,
+  // formats and products a question may name (decision 6).
+  const confirmedValues = uniqCI(tags.filter((t) => isVerified(t.status)).map((t) => t.value.toLowerCase().trim()));
+  const confirms = (re: RegExp) => confirmedValues.some((v) => re.test(v));
   const openQuestions: string[] = [];
   if (fac && (facilityType === "unconfirmed" || !typeVerified)) {
     openQuestions.push(
@@ -910,21 +949,35 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
         : `What happens at the ${fac.city ?? "listed"} location — production, co-packing or fulfillment?`,
     );
   }
+  // An unconfirmed handling step is asked about once, as a yes/no question (never "Is case packing done by hand
+  // today?" for a step no source confirms at the site).
+  const askedStep = handling && !handling.verified ? handling.value : null;
   if (!confirmedAbout(/manual|by hand|hand[- ]?pack/)) {
     openQuestions.push(
       handling
-        ? handlingQuestion(handling)
+        ? handling.verified
+          ? handlingQuestion(handling)
+          : unconfirmedHandlingQuestion(handling)
         : flowProduct
-          ? `Is the step from packaged ${flowProduct} to shipping cases done by hand?`
+          ? `Is packing for ${flowProduct} done by hand today?`
           : "Is the packing step done by hand today?",
     );
   }
   if (!confirmedAbout(/volume|throughput|cases per|units per/)) {
-    openQuestions.push(fulfillment ? "How many orders or kits go out on a typical day?" : "How many cases go out on a typical production day?");
+    openQuestions.push(
+      fulfillment
+        ? confirms(/kit|variety/)
+          ? "How many orders or kits go out on a typical day?"
+          : "How many orders go out on a typical day?"
+        : confirms(/case|carton/)
+          ? "How many cases go out on a typical production day?"
+          : "How much finished product goes out on a typical production day?",
+    );
   }
   if (!confirmedAbout(/staffing|headcount|shift|crew/)) openQuestions.push("How many people work that step per shift?");
   for (const t of stepTags) {
-    if (isVerified(t.status) || GENERIC_STEP_VALUES.has(t.value)) continue;
+    // The step asked about above is not asked again, nor its pack-format partner (kitting ↔ variety packs).
+    if (isVerified(t.status) || GENERIC_STEP_VALUES.has(t.value) || (askedStep && sameStep(t.value, askedStep))) continue;
     if (openQuestions.length >= 6) break;
     openQuestions.push(siteStepQuestion(t));
   }
@@ -943,7 +996,7 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
         named: !!c.full_name && (check.status === "ok" || check.status === "first_name_only"),
         email: c.email,
         nameStatus: check.status,
-        // A rep-set name ("Use this name") replaces the extracted one in what Nick reads; the stored name is kept.
+        // A rep-set name ("Use this name") replaces the extracted one in what the rep reads; the stored name is kept.
         plainLabel: contactLabel(check.status === "ok" && check.suggestedName ? { ...c, full_name: check.suggestedName } : c),
       };
     })
@@ -990,17 +1043,36 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
   }
 
   /* ---------------- talk track ---------------- */
+  // One question for the site, chosen the same way as Calls, the facility page and match rows (questions.chooseQuestion,
+  // B4): a stored research question newest-first, then the request's hint, then one built from confirmed facts — each
+  // used only when it names nothing the site does not confirm. An unresolved site never gets a generated packing
+  // question (it verifies the site first); a usable stored or hint question becomes its follow-up.
   const providers = getProviderStatus();
-  const question = hints.operatingQuestion ?? storedQuestion(facEv);
+  const storedQuestions = storedQuestionsOf(facEv);
+  const channelTexts = facEvOk.filter((e) => e.field !== "question").map((e) => e.quote);
+  const question = siteVerify
+    ? firstUsableQuestion([...storedQuestions, hints.operatingQuestion], confirmedValues)
+    : chooseQuestion({
+        stored: storedQuestions,
+        hint: hints.operatingQuestion ?? null,
+        confirmed: confirmedValues,
+        product: verifiedTag("product")[0]?.value ?? null,
+        channelTexts,
+      });
   const talk = buildTalkTrack({
     sdrName: providers.sdrName,
     callbackNumber: providers.callbackNumber,
     city: fac?.city ?? null,
     facilityType,
+    facilityName: fac?.name ?? null,
     operatorName: operator?.name ?? null,
-    products: (siteProducts.length ? siteProducts : allProducts).filter((p) => !isCustomerTerm(p)),
-    packFormats: tags.filter((t) => t.kind === "pack_format").map((t) => t.value),
-    workSteps: tags.filter((t) => t.kind === "work_step").map((t) => t.value),
+    products: siteProducts.filter((p) => !isCustomerTerm(p)),
+    packFormats: verifiedTag("pack_format").map((t) => t.value),
+    workSteps: verifiedTag("work_step").map((t) => t.value),
+    confirmed: confirmedValues,
+    // Steps on record that no accepted source confirms at the site keep the packing caveat (same rule as the fit line).
+    unconfirmed: allTags.filter((t) => t.kind !== "product" && !confirmedValues.includes(t.value.toLowerCase().trim())).map((t) => t.value),
+    channel: packingChannel(channelTexts),
     targetRole: targetRoles[0] ?? null,
     operatingQuestion: question,
     site: siteVerify ? { verified: false, ...siteVerify } : undefined,
@@ -1049,7 +1121,7 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
     keyUnknown = `No contact route: no callable business number is on file for ${site}.`;
   } else if (!verifiedSteps.length) {
     keyUnknown = flowProduct
-      ? `Packaging step unconfirmed: no source says how ${flowProduct} get into shipping cases at ${site}.`
+      ? `Packaging step unconfirmed: no source says how ${flowProduct} ${isPluralNoun(flowProduct) ? "are" : "is"} packed for shipping at ${site}.`
       : `Packaging step unconfirmed: no source describes the packing step at ${site}.`;
   } else {
     keyUnknown = `Manual handling, volume and staffing at ${site} are unconfirmed — ask on the call.`;
@@ -1127,6 +1199,7 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
       question: talk.question,
       siteVerified: fac ? siteVerified : false,
       verifyQuestion: siteVerify ? siteVerify.question : null,
+      unconfirmedNote: talk.unconfirmedNote ?? null,
     },
     formic: refs.formic,
     peers,

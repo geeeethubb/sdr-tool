@@ -1,0 +1,875 @@
+{
+ "area": "Calls (empty and populated), Campaigns, the selection-to-campaign transition, Handoffs and the returning-rep flow",
+ "items": [
+  {
+   "requirement": "Replace the pair of empty Calls panels with one empty state that has one primary action",
+   "source": "Usability prompt #1 (\"Replace the pair of empty panels with one action\"); Review §1 Observed/Edit (\"Use one empty state\"); Design · Calls, Campaigns and Handoffs (\"Empty Calls uses two panels\")",
+   "status": "missing",
+   "evidence": "CallWorkbench.tsx:350-413 always renders the two-column grid. QueuePanel.tsx:100 forces {title:\"Nothing to call\"} into the queue column on desktop, and CallWorkbench.tsx:408-411 renders QueueEmptyState in the brief column. test-results/pilot-before/calls--1366x768.png shows a \"Nothing to call\" panel and a separate \"No campaigns yet\" + \"Find facilities in Research\" panel. measurements.json calls 1366x768: emptyStatePanels 2, headings at x=148 (deltaXFromH1 124) and x=803 (deltaXFromH1 779). At 840x900 it is the same. At 390x844 there is one panel (showEmptyAction).",
+   "change": "Add src/components/calls/CallsStart.tsx. When the queue is entirely empty (queue.items.length===0, excludedSummary(queue.excluded)===null, no futureCallbacks, no held due callback), render CallsStart once, spanning the grid (grid-column:1/-1), left-aligned to the h1, and do not render QueuePanel or its \"Nothing to call\". Keep the two-column layout whenever any item, excluded row or callback exists. Render nothing until /api/campaigns has resolved, so the state does not flicker from \"Queue clear\" to the start state while campaignCount is null.",
+   "files": [
+    "src/components/calls/CallWorkbench.tsx",
+    "src/components/calls/QueuePanel.tsx",
+    "src/components/calls/queue.ts",
+    "src/components/calls/calls.module.css",
+    "src/components/calls/CallsStart.tsx (new)"
+   ],
+   "apiOrDataNeeds": "none for the layout (data comes from the next item)",
+   "risk": "Must not disturb the desktop auto-pin of ?f= (CallWorkbench.tsx:126-129) or the phone list/brief view switch.",
+   "testsAffected": [
+    "tests/ui-queue-empty.test.ts (\"desktop: the queue column says Nothing to call\" lines 142-146; phone variant 148-152)",
+    "tests/ui-daily-dates.test.ts:348-356",
+    "scripts/e2e-ui.mjs",
+    "scripts/acceptance/pilot-capture.mjs (empty-state panel/x measurements)"
+   ]
+  },
+  {
+   "requirement": "With eligible current-scope saved research, show a named shortcut (e.g. \"Review 2 snack & bakery matches\") that opens that result set; labels and counts derived from records",
+   "source": "Usability prompt #1; Review §1 Edit (\"Build your first call list\" / \"Review 2 snack & bakery matches\"); Usability verification \"First use\"",
+   "status": "missing",
+   "evidence": "queue.ts (client) :243-245 returns a fixed {title:\"No campaigns yet\", action:{label:\"Find facilities in Research\", href:\"/research\"}}. CallWorkbench loads only /api/queue/block and /api/campaigns (lines 65, 74) and nothing about research. The read-only workspace copy (test-results/pilot-baseline/workspace-copy.sqlite) has 0 campaigns and 0 members. ss_e8f5024b8a1b4ab98d03 \"East Bay snack & bakery plants\" (live, reference Mary's Gone Crackers) has eligible 2 and review 2. search_c4de421867f5ce1c4c8d \"Saved East Bay public records\" (provenance saved, isDemo true, inputKind saved_records) has eligible 5. Protein has 0 eligible and 3 review; fulfillment has 0, 0 and 1 removed. All four searches have territory_id east-bay-waterfront (\"East Bay waterfront\").",
+   "change": "CallsStart heading for a workspace with no campaigns: \"Build your first call list\". Primary Link: `Review ${eligible} eligible · ${list.name}` → searchHref(list.searchId) (batchRows.ts:186). Use the stored search name verbatim, with no stripping and no hard-coded geography. On the observed data this reads \"Review 2 eligible · East Bay snack & bakery plants\". Rank lists in the active territory with eligible>0 as follows: non-demo/live first, then notInCampaign desc, then executedAt desc. Show other lists as secondary links with their provenance and count, and a secondary \"Find other plants\" → /research#find-similar (the existing anchor at ResearchTools.tsx:257). Use the same eligible vocabulary as the Research rows (Research area is renaming \"View N matches\" to \"Review N eligible\").",
+   "files": [
+    "src/components/calls/CallsStart.tsx (new)",
+    "src/components/calls/CallWorkbench.tsx",
+    "src/lib/calls/start.ts (new)",
+    "src/lib/read.ts",
+    "src/lib/api-types.ts",
+    "src/app/api/calls/start/route.ts (new)",
+    "src/lib/client/vocabulary.ts"
+   ],
+   "apiOrDataNeeds": "New GET /api/calls/start → CallsStartView {territory:{id,name}|null; lists:{searchId,name,eligible,notInCampaign,overlap,review,provenance,isDemo,inputKind,referenceOrgName,referenceBriefId,executedAt}[]; heldLists:{searchId,name,review,removed,referenceOrgName}[]; distinctEligible:number; distinctNotInCampaign:number; hasResearch:boolean}. Implement computeCallsStart(db, now) with listSavedSearches (discovery.ts:1629) filtered by getActiveTerritory(db).id (territory.ts:324). Refactor read.ts searchCounts (:623) to expose searchEligibleSets(db, ids): Map<searchId, Set<canonicalFid>> so the counts and the sets share one code path. It must be GET: pilot-capture.mjs aborts every non-GET request except /api/queue/block.",
+   "risk": "Ranking ties and stale counts. The read is cheap (searchCounts already runs per Research load).",
+   "testsAffected": [
+    "new unit test for computeCallsStart on tmpDb",
+    "tests/ui-browser.test.ts route stub table (lines 113-118) needs /api/calls/start",
+    "tests/ui-queue-empty.test.ts",
+    "tests/ui-daily-dates.test.ts:348-356"
+   ]
+  },
+  {
+   "requirement": "Preserve facility identity across searches and never double-count aliases or linked records in the Calls shortcut",
+   "source": "Usability prompt #1 (\"Preserve facility identity across searches and avoid double-counting aliases\"); Review table row 1 (\"Adding the counts together would overstate my pipeline\")",
+   "status": "partial",
+   "evidence": "Counts per search are already distinct canonical facilities (read.ts:618-680 searchCounts; audit decision 4). Nothing computes a cross-search union. On the copy the snack list's 2 eligible (Firebrand fac_d9cf56aaddd141ea958c, TCHO fac_04723d92959b41f9bf05) are a subset of the saved list's 5 (adding Peerless, Almanac, McLaughlin). The distinct total is 5, not 7. The TCHO Berkeley site fac_e689d079857c48fcb25d is linked same_site to fac_04723d92959b41f9bf05.",
+   "change": "computeCallsStart returns distinctEligible = |∪ eligible canonical sets| and, per list, overlap = eligible ids already counted in a higher-ranked list. Copy never sums per-list counts: \"5 eligible facilities across 2 lists\", and on the secondary list \"5 eligible · 2 also in the list above\". notInCampaign subtracts canonical facilities that are active members of any active campaign (campaign_members joined with facility_links).",
+   "files": [
+    "src/lib/calls/start.ts (new)",
+    "src/lib/read.ts",
+    "src/components/calls/CallsStart.tsx (new)"
+   ],
+   "apiOrDataNeeds": "CallsStartView.distinctEligible, lists[].overlap, lists[].notInCampaign",
+   "risk": "Must use the same canonical mapping as campaigns.ts/addMembers so the \"not in a campaign\" count matches what an add would do.",
+   "testsAffected": [
+    "new unit test: two searches sharing a facility plus a linked duplicate count once"
+   ]
+  },
+  {
+   "requirement": "Keep a source's provenance visible when suggesting curated public records",
+   "source": "Usability prompt #1",
+   "status": "missing",
+   "evidence": "The curated list search_c4de421867f5ce1c4c8d has provenance 'saved', is_demo 1 and inputKind saved_records. PROVENANCE_LABEL.saved = \"Saved public record\" (vocabulary.ts:34). labels.ts isDemoSearch separates it on Research. The snack list's two eligible rows are also saved-corpus facilities (facility provenance saved), although the search itself is live. Calls shows no list at all today.",
+   "change": "Each shortcut in CallsStart shows a ProvenanceBadge (components/ui) for its list with the list date: live → \"Live research · Nov 19, 2026\", saved → \"Saved public record · Nov 18, 2026\" (executedAt). Never present a saved/demo list as live research. When every eligible row of a live list is saved-provenance, add \"matched from saved public records\".",
+   "files": [
+    "src/components/calls/CallsStart.tsx (new)",
+    "src/lib/calls/start.ts (new)"
+   ],
+   "apiOrDataNeeds": "lists[].provenance, isDemo, executedAt (already on SavedSearchSummary). Optionally lists[].eligibleProvenance: Provenance[]",
+   "risk": "low",
+   "testsAffected": [
+    "new CallsStart render test"
+   ]
+  },
+  {
+   "requirement": "Let the rep choose other saved lists or find plants from empty Calls (secondary to the primary shortcut)",
+   "source": "Usability prompt #1 (\"Let the rep choose from other saved lists or find plants\"); Review §1 (\"Keep 'Find other plants' secondary, and offer the curated five-facility list as another source\")",
+   "status": "missing",
+   "evidence": "Empty Calls offers only \"Find facilities in Research\" → /research (calls--1366x768.png; queue.ts:240).",
+   "change": "Below the primary action, list up to 3 other lists (name, provenance, \"N eligible\", overlap) as plain links to their search pages, plus \"Find other plants\" → /research#find-similar. Exactly one filled primary button.",
+   "files": [
+    "src/components/calls/CallsStart.tsx (new)"
+   ],
+   "apiOrDataNeeds": "CallsStartView.lists",
+   "risk": "low",
+   "testsAffected": [
+    "new CallsStart render test"
+   ]
+  },
+  {
+   "requirement": "No research in scope → send the rep to a scoped search",
+   "source": "Usability prompt #1 (\"Handle no research…\"); Review §1 (\"If the workspace has no eligible research, send me to a scoped search\")",
+   "status": "partial",
+   "evidence": "A fresh workspace returns \"No campaigns yet\" + \"Find facilities in Research\" → /research (queue.ts:243-245; tests/ui-queue-empty.test.ts:60-65). Nothing names the territory, and the link lands on the Research index, not the search form.",
+   "change": "When CallsStartView.hasResearch is false: heading \"No research in {territory.name} yet\". Primary \"Find plants in {territory.name}\" → /research#find-similar (focus the What to find field on hash). Secondary \"Research a company\" → /research#research-company (needs a stable id on the ResearchTools.tsx:156 section). The territory name comes from getActiveTerritory and is never hard-coded.",
+   "files": [
+    "src/components/calls/CallsStart.tsx (new)",
+    "src/components/research/ResearchTools.tsx (anchor id and focus on hash; Research area)"
+   ],
+   "apiOrDataNeeds": "CallsStartView.territory, hasResearch",
+   "risk": "Hash focus must not steal focus on a normal Research load.",
+   "testsAffected": [
+    "tests/ui-queue-empty.test.ts:60-69",
+    "tests/ui-daily-dates.test.ts:348-356",
+    "scripts/e2e-ui.mjs"
+   ]
+  },
+  {
+   "requirement": "Research exists but nothing is eligible (held-only or zero-result lists) → a review or edit-search next step, never loosened eligibility",
+   "source": "Usability prompt #1 (\"no eligible results\"); Usability #5; Review §6",
+   "status": "missing",
+   "evidence": "With only held or zero lists, Calls still shows \"No campaigns yet\"/\"Find facilities in Research\". On the copy, protein has 0 eligible and 3 review, and fulfillment has 0 eligible and 1 removed (pilot-before/api/searches.json).",
+   "change": "Heading \"No eligible facilities yet\". Primary \"Review {n} held in {list.name}\" → /research/searches/{id}#needs-review (the held list leads; the Research area adds the anchor). For a zero-result list, \"Edit this search\" (the Research area's item-5 route that restores query, reference and territory). Secondary \"Find other plants\". Copy uses heldLists counts and never offers to add held records.",
+   "files": [
+    "src/components/calls/CallsStart.tsx (new)",
+    "src/lib/calls/start.ts (new)"
+   ],
+   "apiOrDataNeeds": "CallsStartView.heldLists; Research must provide the #needs-review anchor and an Edit-this-search URL shape",
+   "risk": "Depends on the Research area's Edit-this-search route.",
+   "testsAffected": [
+    "new CallsStart render test"
+   ]
+  },
+  {
+   "requirement": "Empty campaign → an appropriate next step from the campaign's or workspace's eligible research",
+   "source": "Usability prompt #1 (\"empty campaign\"); Usability \"First use\"",
+   "status": "partial",
+   "evidence": "queue.ts:232-234 returns {title:\"This campaign has no facilities\", action \"Add from Research\" → /research}. CampaignMembers.tsx:83-95 and the CampaignDetail.tsx:31-40 MembersToolbar also link the bare /research.",
+   "change": "When CallsStartView has a list with notInCampaign>0, the action becomes `Add from ${list.name}` → searchHref(id), with secondary \"Find other plants\". Otherwise fall back to \"Find plants\" → /research#find-similar. Load /api/calls/start in CallWorkbench only when the empty state is shown.",
+   "files": [
+    "src/components/calls/queue.ts",
+    "src/components/calls/CallWorkbench.tsx",
+    "src/components/campaigns/CampaignMembers.tsx",
+    "src/components/campaigns/CampaignDetail.tsx",
+    "src/components/campaigns/messages.ts (ADD_FROM_RESEARCH)"
+   ],
+   "apiOrDataNeeds": "CallsStartView (reuse)",
+   "risk": "The guide control addFromResearch (guide.ts:285) names \"Add from Research\". Either change it to a regex /^Add from / or keep that label and add a subline naming the list.",
+   "testsAffected": [
+    "tests/ui-queue-empty.test.ts:29-33",
+    "tests/ui-daily-dates.test.ts:435-447",
+    "tests/workflow-guide.test.ts"
+   ]
+  },
+  {
+   "requirement": "Finished queue → let the rep choose another campaign",
+   "source": "Usability prompt #1 (\"finished queue\"); Review §1 (\"A finished queue should let me choose another campaign\")",
+   "status": "partial",
+   "evidence": "queue.ts (client) :246-253 gives the title \"Queue clear for this block\". Its detail is the next callback or the skipped count, and its action is null (when a callback or skip exists) or research. Nothing offers another campaign. On a campaign page CallWorkbench does not load /api/campaigns (line 65 passes null when campaignId is set).",
+   "change": "Scoped and finished: action \"Call another campaign\" listing up to 3 other active campaigns with callableCount>0 as links \"{name} · {n} callable\" → /campaigns/{id}. Unscoped and finished: \"Choose a campaign\" → /campaigns. Keep the next-callback and skipped detail lines, with research as a secondary link. Load /api/campaigns on campaign pages too.",
+   "files": [
+    "src/components/calls/queue.ts",
+    "src/components/calls/QueuePanel.tsx",
+    "src/components/calls/CallWorkbench.tsx"
+   ],
+   "apiOrDataNeeds": "CampaignSummary.callableCount (exists)",
+   "risk": "callableCount ignores today's done/skipped state. Word it as \"callable\", not \"to call\".",
+   "testsAffected": [
+    "tests/ui-queue-empty.test.ts:34-41",
+    "tests/ui-daily-dates.test.ts:328-346"
+   ]
+  },
+  {
+   "requirement": "Empty filter → clear the filter",
+   "source": "Usability prompt #1 (\"empty filter\"); Review §1 (\"A filter with zero results should let me clear the filter\")",
+   "status": "done",
+   "evidence": "queue.ts:229-231 returns the chip's empty text with {label:\"Show all\", showAll:true}. QueuePanel.tsx:94-100 shows it in the list at every width. tests/ui-queue-empty.test.ts:20-27 and 154-159 cover it.",
+   "change": "none; keep it inside the unified empty-state composition",
+   "files": [
+    "src/components/calls/queue.ts",
+    "src/components/calls/QueuePanel.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "low",
+   "testsAffected": []
+  },
+  {
+   "requirement": "Callbacks due → an existing rep can resume them directly (the queue opens on those commitments)",
+   "source": "Usability prompt #1 (\"An existing rep with due calls should be able to resume those directly\"); Review §1 (\"An existing campaign with callbacks due should open on those commitments\")",
+   "status": "partial",
+   "evidence": "The server orders due callbacks first and they cross campaign scope (lib/calls/queue.ts:152-185, sortCandidates due bucket first). Desktop auto-selects queue.current (CallWorkbench.tsx:120,126-129), and 08-callback-due.png opens on the Callback due banner. On phone resolveSelection(..., !isMobile) leaves the list up and needs a tap. The Campaigns list (CampaignList.tsx:87-140) shows no due count. A due callback without a number becomes \"1 due callback needs a number\" (queue.ts:222-228), which is handled.",
+   "change": "Phone list, chip all, first pending item bucket due_callback: render a primary button above the list, \"Start with callback due {fmtCallbackWhen} · {contact name || facility}\", which calls select(item). Campaigns table: add a \"Callbacks due\" column or pill from the new dueCallbackCount. Optional: a due count on the Calls nav tab.",
+   "files": [
+    "src/components/calls/QueuePanel.tsx",
+    "src/components/calls/CallWorkbench.tsx",
+    "src/components/campaigns/CampaignList.tsx",
+    "src/lib/campaigns/campaigns.ts",
+    "src/lib/api-types.ts"
+   ],
+   "apiOrDataNeeds": "CampaignSummary.dueCallbackCount: open follow_ups with due_at<=now for active members (canonical-mapped), computed in listCampaigns",
+   "risk": "Keep exactly one filled primary on the phone list.",
+   "testsAffected": [
+    "tests/ui-queue.test.ts",
+    "tests/campaigns-members.test.ts (summary shape)"
+   ]
+  },
+  {
+   "requirement": "Opening a result never adds or dials anyone",
+   "source": "Usability prompt #1; Review §1 (\"Never add a plant just because I opened a list\")",
+   "status": "done",
+   "evidence": "The shortcuts are plain Links. Match rows have no row-level click (audit UI-1). AddToCampaign POSTs only from a destination click or submit (AddToCampaign.tsx:166-200). Dials are logged only by Call or Copy number (FacilityBriefPanel.tsx:104-126). The only write when Calls opens is POST /api/queue/block, which creates a call_blocks row (measurements.json meta.allowedWrites).",
+   "change": "No behavior change. Add a regression on a temp DB: open /calls → primary shortcut → search → facility → Back, then assert campaign_members, dial_events and call_activities counts are unchanged.",
+   "files": [
+    "scripts/acceptance/research-to-call.mjs or a new scripts/acceptance/first-use.mjs"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "low",
+   "testsAffected": [
+    "new acceptance check"
+   ]
+  },
+  {
+   "requirement": "Hide low-value header controls on empty Calls (four zero-count filters and the campaign select)",
+   "source": "Review table (\"Calls had four zero-count filters\"); Design (\"Remove low-value header material\")",
+   "status": "missing",
+   "evidence": "calls--1366x768.png and calls--390x844.png show the \"All campaigns\" select and \"All 0 | Callbacks due 0 | Referrals 0 | New 0\" above the empty state (CallWorkbench.tsx:305-335).",
+   "change": "Render the scope select and chips only when campaigns.data.length>0, or when the queue has items, excluded rows or future callbacks. Otherwise show just the h1 and CallsStart. Update the guide `when` wording for Q.scope and the chips.",
+   "files": [
+    "src/components/calls/CallWorkbench.tsx",
+    "src/components/workflow/guide.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "A guide check may expect the scope combobox on a fresh /calls.",
+   "testsAffected": [
+    "tests/workflow-guide.test.ts",
+    "scripts/acceptance/sop.mjs (fresh inventory of /calls)"
+   ]
+  },
+  {
+   "requirement": "One consistent empty-state composition for Calls, Campaigns and Handoffs: heading, at most one sentence, the next action, aligned to the page heading",
+   "source": "Design · Calls, Campaigns and Handoffs (\"Unify the empty states…\"); Design audit table (\"place similar messages on different alignments\")",
+   "status": "partial",
+   "evidence": "measurements.json 1366x768 heading x vs h1 x=24: Calls 148 and 803 (two panels, centered), Campaigns 274 (centered in .emptyBlock max-width 640px, campaigns.module.css:48-50), Handoffs 622 (centered full width). globals.css:1022-1031 sets .empty to text-align:center, padding 24px 12px. EmptyState (ui/index.tsx:154-161) is a <p> with <br/> lines.",
+   "change": "Add an EmptyState page variant (e.g. layout=\"page\"): a semantic heading (19-21px semibold), one ≤70ch sentence, then an action row. Text-align start at the h1's left edge with 28-36px top spacing. Use it for CallsStart, CampaignsEmpty, HandoffsEmpty and the empty Members view. Use an icon only where it identifies the state (the phone icon on Handoffs' Open Calls). Keep \"Create an empty campaign\" as a disclosure under Campaigns.",
+   "files": [
+    "src/components/ui/index.tsx",
+    "src/app/globals.css",
+    "src/components/campaigns/CampaignList.tsx",
+    "src/components/campaigns/campaigns.module.css",
+    "src/components/handoff/HandoffList.tsx",
+    "src/components/campaigns/CampaignMembers.tsx",
+    "src/components/calls/CallsStart.tsx (new)"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Other EmptyState users (SavedSearchView, BriefView, FacilityDetail, HandoffEditor, CampaignDetail 404) keep the old variant unless migrated deliberately.",
+   "testsAffected": [
+    "tests/ui-handoff-summary.test.ts:54-58 (exact text with <br>)",
+    "tests/ui-campaigns-add.test.ts:87-93",
+    "tests/ui-browser.test.ts:304-330",
+    "scripts/acceptance/pilot-capture.mjs (deltaXFromH1)"
+   ]
+  },
+  {
+   "requirement": "Empty Campaigns uses the same data-derived first move instead of a generic route to Research",
+   "source": "Review §1 (\"Campaigns … sent me to the same place\"); Usability #1",
+   "status": "partial",
+   "evidence": "CampaignList.tsx:151-173: \"No campaigns yet\" + \"Select facilities on a match list in Research, then choose Add to campaign.\" + \"Find facilities in Research\" → /research (campaigns--1366x768.png).",
+   "change": "Have CampaignsEmpty render the shared CallsStart body (same primary shortcut, lists and Find other plants) with the \"Create an empty campaign\" disclosure underneath. The sentence becomes \"Select facilities on a list, then choose Add to campaign.\"",
+   "files": [
+    "src/components/campaigns/CampaignList.tsx",
+    "src/components/calls/CallsStart.tsx (new, shared)"
+   ],
+   "apiOrDataNeeds": "GET /api/calls/start",
+   "risk": "low",
+   "testsAffected": [
+    "tests/ui-campaigns-add.test.ts:87-93",
+    "tests/ui-browser.test.ts:304-318",
+    "scripts/e2e-ui.mjs:124-131"
+   ]
+  },
+  {
+   "requirement": "Suggest an editable campaign name from the source search",
+   "source": "Usability prompt #4; Review §5 (\"Pre-fill an editable name from the search\")",
+   "status": "missing",
+   "evidence": "AddToCampaign.tsx:83 starts name as \"\". The input has placeholder \"Campaign name\" (270-285). snack-dialog--1366x768.png and measurements dialog show a blank field and a disabled \"Create\".",
+   "change": "New prop suggestedName?: string|null. On openPop, setName(cleanCampaignName(suggestedName)) truncated to CAMPAIGN_NAME_MAX and select the text on focus so typing replaces it. Sources: SavedSearchView passes data.name (\"East Bay snack & bakery plants\", verbatim). FacilityDetail passes the primary match search name (facilityModel whyLine.searchName, or the ?from=search search), else the facility name. BriefView passes primarySearch?.name, else the facility name. If an active campaign already has that exact name, list it first, marked \"Same name\", so the rep can add there.",
+   "files": [
+    "src/components/campaigns/AddToCampaign.tsx",
+    "src/components/campaigns/messages.ts",
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/research/BriefView.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Verbatim names can be long. Truncate at 80 (see the length item).",
+   "testsAffected": [
+    "scripts/acceptance/research-to-call.mjs:150 (fill still works)",
+    "scripts/acceptance/sop.mjs:448",
+    "scripts/e2e-ui.mjs:161"
+   ]
+  },
+  {
+   "requirement": "Explicit commit copy, e.g. \"Create campaign with 1 facility\"; existing destinations named with their real add count",
+   "source": "Usability prompt #4; Review §5 (\"Label the commit 'Create campaign with 1 facility'\")",
+   "status": "missing",
+   "evidence": "The submit button reads \"Create\" (AddToCampaign.tsx:286-289) under the label \"New campaign\" (270-272). The dialog title reads \"Add 1 facility\" (242-244). Existing choices show `plural(memberCount,\"site\")` (257), so the unit word differs from \"facility\".",
+   "change": "Submit reads `Create campaign with ${plural(n,\"facility\",\"facilities\")}`, where n is the planned add count from the next item. It is disabled with the reason in words when n=0 (\"Nothing to add: 1 held for review\"). Each existing campaign button reads `Add ${n} to ${name}` with a subline `${m} already in this campaign`. Title: \"Add {facility name} to a campaign\" for one facility, \"Add N facilities to a campaign\" for several. Use \"facilities\" everywhere.",
+   "files": [
+    "src/components/campaigns/AddToCampaign.tsx",
+    "src/components/campaigns/messages.ts",
+    "src/components/workflow/guide.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "The guide registry checks label sources: C.dialog name /^Add \\d+ facilit/, C.newCampaign source \"New campaign\\n\", C.create source \"Create\\n\" (guide.ts:275-277).",
+   "testsAffected": [
+    "tests/workflow-guide.test.ts",
+    "tests/ui-campaigns-add.test.ts:79-84",
+    "scripts/acceptance/research-to-call.mjs:151,165",
+    "scripts/acceptance/sop.mjs:448",
+    "scripts/e2e-ui.mjs:161"
+   ]
+  },
+  {
+   "requirement": "Before committing, show the destination and how many facilities will actually be added (held, DNC, out-of-territory and existing members excluded or flagged; linked duplicates counted once); support mixed destinations",
+   "source": "Usability prompt #4 (\"Show the destination and number of eligible facilities to add… communicate the effect before committing\"); Review §5 (\"show how many facilities will actually be added\")",
+   "status": "missing",
+   "evidence": "Counts appear only after the POST (AddResultNote/addResultLine, messages.ts:31-34). The bar's will-add line (SavedSearchView.tsx:697-700) states the selected count whatever the destination. Server rules: needs_review and linked are held (campaigns.ts:361-368); linked maps to canonical (312-326); members count as alreadyPresent (356-358); DNC, outside-territory and Formic-customer facilities are added with no check. computeQueue then excludes DNC (lib/calls/queue.ts:247-250) and customers, and does not exclude out-of-territory at all.",
+   "change": "Add a pure helper planAdd(facilities, campaignId|null) in messages.ts → {add, alreadyPresent, held, notCallable:{dnc, customer, needsNumber}, outside}. It is computed from facts the callers already hold: SearchResultView.facility + campaignIds in the bulk flow; FacilityDetail.facility (dnc, reviewStatus, territory, crmStatus, callable) + campaigns; the brief's facility card. AddToCampaign takes a prop preview: PlanFacility[] and shows per-destination counts plus one line per excluded group (\"1 held for review — not added\", \"1 do not contact — will not be called\", \"1 outside territory — will be queued\"). The server stays authoritative: AddResultNote still reports actual counts.",
+   "files": [
+    "src/components/campaigns/messages.ts",
+    "src/components/campaigns/AddToCampaign.tsx",
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/research/BriefView.tsx"
+   ],
+   "apiOrDataNeeds": "None required: client-derived from existing payloads. Membership names for rows come from the dialog's /api/campaigns list. A server dry run is optional (it would have to be GET for pilot-capture).",
+   "risk": "The preview can drift from server truth if data is stale. The result note remains the record.",
+   "testsAffected": [
+    "tests/ui-campaigns-add.test.ts (new planAdd unit tests)",
+    "tests/ui-campaigns.test.ts"
+   ]
+  },
+  {
+   "requirement": "Duplicate membership: an already-added facility goes to its queue entry without a second membership",
+   "source": "Usability prompt #4 (\"Handle duplicate membership\"); Review §5 (\"An already-added facility should take me back to the relevant queue entry\"); Usability \"First use\" (\"Repeat the add. One facility membership remains\")",
+   "status": "partial",
+   "evidence": "The server is idempotent: ON CONFLICT plus the alreadyPresent count (campaigns.ts:346-380; tests/campaigns-members.test.ts:97). r2c's second add reports \"All N already in …\" (research-to-call.mjs:164-169). Every link goes to the campaign rather than the facility's entry: AddResultNote → /campaigns/{id} (AddToCampaign.tsx:53-55); \"In <campaign>\" links on FacilityDetail.tsx:367-376 and BriefView.tsx:604-616 → /campaigns/{id}; MatchRows.tsx:242-247 shows plain text \"In a campaign\" with no link and no name.",
+   "change": "In the dialog, a destination where every selected facility is already a member renders as a link, \"Already in {name} · Open in queue\" → /campaigns/{id}?f={facilityId}, instead of an add button. CallWorkbench already reads ?f=, and NotInQueuePanel explains held, needs-a-number or future-callback cases. Facility and brief \"In {name}\" links get ?f={fac.id}. Match rows show \"In {campaign name}\" as a link with ?f=.",
+   "files": [
+    "src/components/campaigns/AddToCampaign.tsx",
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/research/BriefView.tsx",
+    "src/components/research/MatchRows.tsx",
+    "src/lib/research/discovery.ts"
+   ],
+   "apiOrDataNeeds": "SearchResultView.campaigns?: {id,name}[] (or resolve ids against /api/campaigns client-side)",
+   "risk": "low",
+   "testsAffected": [
+    "scripts/acceptance/research-to-call.mjs:164-169",
+    "tests/ui-research-rows*.test.ts (membership line)"
+   ]
+  },
+  {
+   "requirement": "Double submission creates nothing twice",
+   "source": "Usability prompt #4 (\"Handle … double submission\")",
+   "status": "partial",
+   "evidence": "Buttons are disabled through `busy` state (AddToCampaign.tsx:255,286), but createAndAdd (183-200) has no re-entrancy guard for an Enter + click race before re-render. createCampaign has no idempotency, and duplicate names are allowed by design (tests/campaigns-members.test.ts:88). Member adds are idempotent.",
+   "change": "Add a useRef inFlight lock in add() and createAndAdd(). Generate a requestKey (crypto.randomUUID) per dialog open and send it with create. The server returns the existing campaign for a repeated key (see the next item).",
+   "files": [
+    "src/components/campaigns/AddToCampaign.tsx",
+    "src/lib/campaigns/campaigns.ts",
+    "src/lib/db/migrations.ts"
+   ],
+   "apiOrDataNeeds": "CreateCampaignRequest.requestKey?: string. Migration 4 (additive): ALTER TABLE campaigns ADD COLUMN create_key TEXT; CREATE UNIQUE INDEX idx_campaigns_create_key ON campaigns(create_key) WHERE create_key IS NOT NULL",
+   "risk": "The migration must be additive and run against the real workspace at bootstrap. Never test it against ./data.",
+   "testsAffected": [
+    "tests/campaigns-members.test.ts (new: same key returns the same campaign)",
+    "tests/campaigns-routes.test.ts"
+   ]
+  },
+  {
+   "requirement": "A failed save leaves no ghost campaign and no misleading count; retry works",
+   "source": "Usability prompt #4 (\"failure without ghost campaigns or misleading counts\"); Usability \"Interrupted work\" (\"retry a failed save\")",
+   "status": "missing",
+   "evidence": "createAndAdd makes two requests: POST /api/campaigns, then POST members (AddToCampaign.tsx:183-200). If the add fails and the dialog is closed, the campaign persists empty, and openPop resets `created` (line 129), so the next try creates a second campaign. If every facility is held, the server returns added 0 and leaves an empty campaign (\"None added to …\", messages.ts:23).",
+   "change": "Make create atomic: POST /api/campaigns {name, facilityIds, fromSearchId, requestKey}. createCampaignWithMembers(db) runs in one db.transaction: insert the campaign, run the addMembers core (better-sqlite3 nests it as a savepoint), and if facilityIds were given and added===0 && alreadyPresent===0, throw conflict 409 \"Nothing to add: {held reasons}\" so it rolls back. It responds 201 with AddMembersResponse. Keep the name-only path for Campaigns → Create an empty campaign. The client sends one request for a new campaign and drops the `created` reuse; on error it shows ErrorNotice with Retry (same requestKey).",
+   "files": [
+    "src/lib/campaigns/campaigns.ts",
+    "src/app/api/campaigns/route.ts",
+    "src/lib/api-types.ts",
+    "src/components/campaigns/AddToCampaign.tsx"
+   ],
+   "apiOrDataNeeds": "POST /api/campaigns accepts optional facilityIds/fromSearchId/requestKey and returns AddMembersResponse when facilityIds are present (CampaignView otherwise)",
+   "risk": "Two response shapes on one route. A separate POST /api/campaigns/with-members is an alternative.",
+   "testsAffected": [
+    "tests/campaigns-routes.test.ts:79-127",
+    "tests/campaigns-members.test.ts (new rollback test)",
+    "scripts/e2e-api.mjs (campaign create)"
+   ]
+  },
+  {
+   "requirement": "Reuse \"Open call queue\" after success, opening the actual queue with that facility and an actionable next step",
+   "source": "Usability prompt #4; Review §5 (\"Reuse the existing queue link after success\"); Usability \"First use\" (\"The actual queue opens with that facility and an actionable next step\")",
+   "status": "partial",
+   "evidence": "AddResultNote shows \"Open call queue\" → /campaigns/{id} (AddToCampaign.tsx:53-55), and the result stays until dismissed (03-added-to-campaign.png). The queue opens on queue.current, so in a campaign with older pending members the new facility is not the one shown.",
+   "change": "href becomes `/campaigns/${id}?f=${firstAddedOrPresentFacilityId}`: map the first selected id through res.mapped to its canonical id. Keep the label \"Open call queue\".",
+   "files": [
+    "src/components/campaigns/AddToCampaign.tsx",
+    "src/components/campaigns/messages.ts"
+   ],
+   "apiOrDataNeeds": "none (AddMembersResponse.mapped and campaign.members exist)",
+   "risk": "low",
+   "testsAffected": [
+    "scripts/acceptance/research-to-call.mjs:161-162 and 171 (exact href / waitForURL /campaigns/{id}$)",
+    "scripts/e2e-ui.mjs:169-170",
+    "tests/ui-campaigns-add.test.ts:59-70"
+   ]
+  },
+  {
+   "requirement": "Preserve filters and selection on cancel or return",
+   "source": "Usability prompt #4; Review §5 (\"Keep the rep's results, filters and selection on cancel or return\"); Usability \"Interrupted work\" (\"Cancel the picker, return from a record\")",
+   "status": "done",
+   "evidence": "SavedSearchView.tsx:777-790 persists filters, selection and last-opened in sessionStorage per search. onAdded keeps the selection (823-829). Escape closes and returns focus to the trigger (AddToCampaign.tsx:202-208); an outside click closes without changing the selection. research-to-call.mjs:139-143 asserts Back keeps filter and selection. measurements.json snack dialog closedByEscape true.",
+   "change": "No behavior change. Make sure the new prefill, preview and atomic create do not clear the selection on cancel or failure.",
+   "files": [
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/campaigns/AddToCampaign.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "low",
+   "testsAffected": []
+  },
+  {
+   "requirement": "Keep the bulk flow and the single-facility picker consistent",
+   "source": "Usability prompt #4 (\"Keep the existing bulk flow and the single-facility picker consistent\")",
+   "status": "partial",
+   "evidence": "Bulk: only eligible rows can be selected (SavedSearchView `selectable` = groupResults().eligible; contactBlock blocks dnc, outside and unverified, searchFilters.ts:64-70), and it passes fromSearchId. Single (FacilityDetail.tsx:366, BriefView.tsx:601): blockedReason covers only held and linked (facilityModel.ts:395-407). DNC, Formic customer and out-of-territory stay addable (secondary variant), with no fromSearchId and no suggested name. The result placement differs: inline for single, separate for bulk.",
+   "change": "One shared helper addEligibility(facility) → {blocked: reason|null, warn: string|null}, used both to filter bulk selection and to set the single picker's blockedReason or warning. Held and linked: blocked (existing text). DNC: blocked, \"Do not contact: suppressed in every campaign\" (lead to confirm). Outside territory: allowed with a dialog warning (next item). Customer: allowed, with \"Formic customer: routed to the account owner, not queued\". The single picker passes fromSearchId when ?from=search:<id> (facilityModel.parseFrom) and passes suggestedName. Both use the same AddResultNote.",
+   "files": [
+    "src/components/campaigns/messages.ts",
+    "src/components/facility/facilityModel.ts",
+    "src/components/facility/FacilityDetail.tsx",
+    "src/components/research/BriefView.tsx",
+    "src/components/research/searchFilters.ts"
+   ],
+   "apiOrDataNeeds": "none (server addMembers unchanged unless the DNC hold is decided server-side)",
+   "risk": "Blocking DNC in the single picker changes current behavior (see conflicts).",
+   "testsAffected": [
+    "tests/ui-facility-detail.test.ts",
+    "tests/ui-brief-facility-fixes.test.ts",
+    "scripts/acceptance/research-to-call.mjs:186-216"
+   ]
+  },
+  {
+   "requirement": "Out-of-territory reference: identify the facility and city in the picker and state the effect before committing",
+   "source": "Usability prompt #2 (\"If the current product intentionally permits adding the reference site, identify that facility and city in the picker\"); Usability #4 (\"out-of-territory references according to current product rules\"); Review §2",
+   "status": "missing",
+   "evidence": "BriefView.tsx:413 sets addPrimary=false when outside, but AddToCampaign stays enabled (601). The dialog title is the generic \"Add 1 facility\" (AddToCampaign.tsx:242-244). computeQueue has no territory exclusion (lib/calls/queue.ts:240-470), so an added Reno site would be called like a local prospect.",
+   "change": "The dialog renders a preview row with name, city/state and TERRITORY_LABEL. When territoryStatus is outside or unverified: \"{facility} · {city, state} · Outside territory (reference company). Adding it puts this site in {campaign}'s call queue.\" The commit reads \"Add reference site to {campaign}\" / \"Create campaign with 1 reference site\". Everything comes from data, with no hard-coded names.",
+   "files": [
+    "src/components/campaigns/AddToCampaign.tsx",
+    "src/components/research/BriefView.tsx",
+    "src/lib/client/vocabulary.ts"
+   ],
+   "apiOrDataNeeds": "none (brief facility card carries territoryStatus/city/state)",
+   "risk": "Coordinate with the Brief area, which owns where this button sits.",
+   "testsAffected": [
+    "tests/ui-research-brief-callprep.test.ts",
+    "scripts/acceptance/sop.mjs:457-463"
+   ]
+  },
+  {
+   "requirement": "Campaign name length is consistent between client and server (no failure after submit)",
+   "source": "Usability prompt #4 (\"failure without … misleading counts\"), implied",
+   "status": "conflict",
+   "evidence": "The server allows CAMPAIGN_NAME_MAX = 80 (campaigns.ts:29), but the client cleanCampaignName slices to 120 and maxLength={120} (messages.ts:68-71, AddToCampaign.tsx:284, CampaignList.tsx:66). Names of 81-120 characters fail only after submit with \"Keep the name to 80 characters\".",
+   "change": "Export CAMPAIGN_NAME_MAX from a client-safe module (src/lib/types.ts or campaigns/messages.ts) and use it for maxLength, the slice and suggested-name truncation.",
+   "files": [
+    "src/lib/campaigns/campaigns.ts",
+    "src/components/campaigns/messages.ts",
+    "src/components/campaigns/AddToCampaign.tsx",
+    "src/components/campaigns/CampaignList.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "low",
+   "testsAffected": [
+    "tests/ui-campaigns.test.ts:40-45 (cleans campaign names)"
+   ]
+  },
+  {
+   "requirement": "Keyboard-only pass through selection, campaign creation and cancellation",
+   "source": "Usability \"Verify through the UI\" (\"Include a keyboard-only pass…\"); Usability #6 (visible focus, named controls)",
+   "status": "partial",
+   "evidence": "The dialog has role=dialog and aria-labelledby. It focuses the first choice or input (AddToCampaign.tsx:152-164), Escape returns focus to the trigger (202-208), and arrow keys move between choices (209-215). It is non-modal: Tab past the last control moves to Clear selection while the dialog stays open, because nothing closes it on focusout and there is no focus trap.",
+   "change": "Close on focusout outside pop+trigger, or trap focus while open. Enter in the name field submits the explicit commit button. Add a ui-browser keyboard test: Space selects a row, Enter opens the picker, Tab reaches \"Create campaign with 1 facility\", Enter submits, the result note is announced (StatusNote role=status). Then reopen, press Escape, and check focus is on the trigger and the selection is kept.",
+   "files": [
+    "src/components/campaigns/AddToCampaign.tsx",
+    "tests/ui-browser.test.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Focusout closing must ignore focus moving into the dialog's own ErrorNotice Retry.",
+   "testsAffected": [
+    "tests/ui-browser.test.ts (new keyboard case)"
+   ]
+  },
+  {
+   "requirement": "Selection bar does not repeat selected names; names, review and clear sit behind a disclosure; count and campaign action stay on one compact bar",
+   "source": "Review §5 Observed (\"a sentence repeating the selected facility\"); Review design table \"Results on a phone\"; Usability #6",
+   "status": "partial",
+   "evidence": "measurements.json snack selectionBar: height 87, lines \"1 selected Review selection | Add to campaign | Clear selection\" + \"Add to campaign adds 1 facility: Firebrand Artisan Breads — Alameda Point bakery.\", repeatsSelectedName true (SavedSearchView.tsx:661-718; snack-dialog--390x844.png).",
+   "change": "Remove the will-add sentence: destination-specific counts now live in the dialog. On narrow screens put names, Review and Clear inside a \"{n} selected\" disclosure next to Add to campaign (owned by the Research area, item 6). Drop the guide control M.willAdd (guide.ts:271) or point it at the dialog preview line.",
+   "files": [
+    "src/components/research/SavedSearchView.tsx",
+    "src/components/research/research.module.css",
+    "src/components/workflow/guide.ts",
+    "src/components/workflow/Previews.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "r2c asserts the will-add text, including the hidden-row note.",
+   "testsAffected": [
+    "scripts/acceptance/research-to-call.mjs:109",
+    "tests/workflow-guide.test.ts",
+    "tests/workflow-copy.test.ts",
+    "scripts/acceptance/pilot-capture.mjs"
+   ]
+  },
+  {
+   "requirement": "Campaign Members' way back to research names the source search",
+   "source": "Usability prompt #1 (empty campaign → appropriate existing action); Usability #6 (contextual return links)",
+   "status": "partial",
+   "evidence": "The CampaignDetail.tsx:31-40 MembersToolbar and the empty state at CampaignMembers.tsx:83-95 link the bare /research. Each member already carries addedFromSearch {id,name} (campaigns.ts:238, shown as \"From …\" at CampaignMembers.tsx:173).",
+   "change": "When members have addedFromSearch, link \"Add more from {most common search name}\" → searchHref. Otherwise use the CallsStart top list, falling back to /research#find-similar.",
+   "files": [
+    "src/components/campaigns/CampaignDetail.tsx",
+    "src/components/campaigns/CampaignMembers.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Guide control addFromResearch (guide.ts:285).",
+   "testsAffected": [
+    "tests/ui-daily-dates.test.ts:435-447",
+    "tests/workflow-guide.test.ts"
+   ]
+  },
+  {
+   "requirement": "Populated Calls: group number, route type and role (\"Company line · Ask for the production or packing manager\" beside the phone)",
+   "source": "Design · Calls, Campaigns and Handoffs (\"group number, route and role\"); Design match-list Firebrand reference; Review design table \"Facility detail on desktop\"; Usability #3 (keep consistent with Calls)",
+   "status": "partial",
+   "evidence": "FacilityBriefPanel.tsx:217-233 puts the \"Ask for\" row above the dial block, which has a top border divider (calls.module.css:433-440). RouteMeta (408-430) puts the route pill, label, basis/dates, source link and routing help on lines under the number. 05-call-queue.png reads: ASK FOR Production / packing manager, then a divider, then (510) 868-0142 Call / Copy number, then \"Company line · Company number (site footer) · Published · Page date unknown · Retrieved Nov 18, 2026 · firebrandbread.com\", then \"A general company number; the site is not stated. Ask to be routed to the site.\"",
+   "change": "Dial block order: (1) number + Call/Copy number; (2) directly beneath, one line: route-type pill + \"Ask for {who.primary}{ · who.secondary}\", merged with the routing instruction for company_line/corporate_office, e.g. \"Company line · Ask for the Alameda site, then the production / packing manager\"; (3) one muted meta line: basis · dates · source link, with the age caveat kept visible; (4) fallback route. Move route.label (\"Company number (site footer)\") and any route correction into Sources. Keep the \"Contact\" label for a direct_line with a named contact.",
+   "files": [
+    "src/components/calls/FacilityBriefPanel.tsx",
+    "src/components/calls/calls.module.css",
+    "src/components/calls/queue.ts (contactLine)"
+   ],
+   "apiOrDataNeeds": "QueueItem already has route.routeType, contact, city. The routing-instruction wording should come from the shared call-prep builder the Facility area uses (see sharedNeeds).",
+   "risk": "The guide control Q.askFor checks the source string '\"Ask for\"'.",
+   "testsAffected": [
+    "tests/ui-queue.test.ts",
+    "tests/ui-copy-repeats-dates.test.ts",
+    "tests/workflow-guide.test.ts",
+    "scripts/acceptance/research-to-call.mjs (panel reads)"
+   ]
+  },
+  {
+   "requirement": "Populated Calls: separate the opener from the outcome controls with whitespace",
+   "source": "Design · Calls, Campaigns and Handoffs",
+   "status": "partial",
+   "evidence": "calls.module.css:592-598 gives .actions only padding-top: 2px. 05-call-queue.png shows the opener, then LAST, then \"Log outcome / Skip\" at the ordinary 12px field gap.",
+   "change": ".actions { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--divider) } (28-36px section gap per the design). Keep the opener at 18-20px with 1.5 leading and nothing interactive directly under it except the Opener/Follow-ups/Voicemail tabs.",
+   "files": [
+    "src/components/calls/calls.module.css",
+    "src/components/calls/FacilityBriefPanel.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "On a 390x844 phone the Log outcome button moves down. Re-check that it stays reachable.",
+   "testsAffected": [
+    "scripts/acceptance/pilot-capture.mjs (populated)",
+    "tests/ui-browser.test.ts (layout positions, if any)"
+   ]
+  },
+  {
+   "requirement": "Agreed callback shows person, referrer, promised time and time zone together (due banner and upcoming list)",
+   "source": "Review design table \"Calls, referrals and callbacks\"; Usability \"Returning rep\" (person, referrer, time zone, prior note)",
+   "status": "partial",
+   "evidence": "FacilityBriefPanel.tsx:202-215. The title is \"Callback due · 10:00 AM PT · after 10\". The person appears only inside the server sentence item.reason (\"Callback for Dana Example (plant manager) Thursday after 10 — referred by the receptionist on Nov 19.\", lib/calls/queue.ts:878-891), followed by a separate \"Referred by Receptionist\" line (211) that repeats the referrer (08-callback-due.png). The Upcoming callbacks list (QueuePanel.tsx:378-401) shows when, facility and contactLabel · action, with no referrer or prior note (07-upcoming-callback.png), although FollowUpView has referrer and priorNotes.",
+   "change": "Banner line 1: \"Callback due · {fmtCallbackWhen} · {window} · {overdue}\" (zone is already in the string). Line 2: \"{contact name} · {role} — referred by {referrer} on {date}\", built from item.contact, due.referrer / item.referral (structured, not item.reason). Line 3: the prior-note quote. Line 4: earlier tries. Remove the duplicate \"Referred by\" line, or make line 2 start with \"Referred by\" to keep the guide control. Upcoming list rows add \"referred by {fu.referrer}\" and a one-line priorNotes excerpt.",
+   "files": [
+    "src/components/calls/FacilityBriefPanel.tsx",
+    "src/components/calls/QueuePanel.tsx",
+    "src/components/workflow/guide.ts"
+   ],
+   "apiOrDataNeeds": "none (QueueItem.contact, referral, dueFollowUp.referrer/priorNotes; FollowUpView.referrer/priorNotes exist)",
+   "risk": "Guide control Q.referredBy source \"Referred by {referrer}\" (guide.ts:70).",
+   "testsAffected": [
+    "tests/ui-queue.test.ts",
+    "tests/ui-daily-dates.test.ts",
+    "tests/workflow-guide.test.ts",
+    "scripts/acceptance/sop.mjs (Callback due note)",
+    "scripts/acceptance/research-to-call.mjs:317"
+   ]
+  },
+  {
+   "requirement": "Distinguish a future callback from an actionable call",
+   "source": "Review design table \"Calls, referrals and callbacks\"",
+   "status": "partial",
+   "evidence": "In the queue this is done. computeQueue moves facilities whose open follow-ups are all future into excluded.futureCallbacks (lib/calls/queue.ts:256-259). They are listed under the collapsed \"Upcoming callbacks (N)\" with a CalendarClock icon and no Call button (QueuePanel.tsx:378-401). Opening one by ?f= shows \"Next callback …\" (queue.ts client :276-280). The Members view prints \"Callback {when}\" for due and future alike (CampaignMembers.tsx:160-165), although FollowUpView.isDue exists.",
+   "change": "Members: show `isDue ? \"Callback due …\" : \"Upcoming callback …\"`. Label the queue group \"Upcoming callbacks · not due yet\".",
+   "files": [
+    "src/components/campaigns/CampaignMembers.tsx",
+    "src/components/calls/QueuePanel.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Guide control Q.upcoming name regex /^Upcoming callbacks/ still matches.",
+   "testsAffected": [
+    "tests/ui-campaigns-add.test.ts:94+",
+    "tests/campaigns-members.test.ts:255"
+   ]
+  },
+  {
+   "requirement": "For the rep's return, surface the prior note before a generic opener",
+   "source": "Review design table \"Calls, referrals and callbacks\"; Usability \"Returning rep\" (prior note)",
+   "status": "partial",
+   "evidence": "For due callbacks the banner shows due.priorNotes above the opener (FacilityBriefPanel.tsx:212), but the LAST row (303-319) repeats the same note after the opener: 08-callback-due.png shows \"Receptionist: Dana owns the bagging-to-case step…\" twice. For warm referrals and retries, LAST is the only place the note appears, and it renders after SAY (270-320).",
+   "change": "Render LAST above SAY whenever item.lastTouch?.notes or a referral reason exists. Suppress LAST's note when it equals due.priorNotes. Keep \"No calls yet\" below SAY for first calls.",
+   "files": [
+    "src/components/calls/FacilityBriefPanel.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "The guide step names \"Say with the opener, and your last note\" (guide.ts call-and-log step 2). Update the order wording.",
+   "testsAffected": [
+    "tests/ui-queue.test.ts",
+    "tests/workflow-guide.test.ts"
+   ]
+  },
+  {
+   "requirement": "Calls carries the same three cues as the facility call prep (why this site with year, who to ask with route, what to say); Calls and facility stay consistent",
+   "source": "Usability prompt #3 (\"carry them into Calls … keep them consistent with Calls\"); Review §3 table",
+   "status": "partial",
+   "evidence": "For prospects, item.reason comes from prospectReason (lib/calls/queue.ts:908-932): \"Production bakery in Alameda with a published company line (ask to be routed to the site); matches the Saved East Bay public records and Mary's Gone Crackers searches.\" It has no supported fact or year and no unknown (05-call-queue.png). The opener comes from talkTrackFor/personalOpener (queue.ts:788-860).",
+   "change": "Add QueueItem fields from the shared call-prep builder (owned by the Facility/Brief area): whySite {text, year}|null (e.g. \"Baking and mixing documented here in 2022\"), unknown (e.g. \"Packing method unconfirmed\") and routeInstruction. For prospects, render whySite + unknown under the header in place of the generic reason. Due and referral buckets keep their structured lines.",
+   "files": [
+    "src/lib/calls/queue.ts",
+    "src/lib/api-types.ts",
+    "src/components/calls/FacilityBriefPanel.tsx"
+   ],
+   "apiOrDataNeeds": "QueueItem.whySite, unknown, routeInstruction (shared builder from brief.ts / facility call prep)",
+   "risk": "Must use the same no-presupposition question path as item 3 (talktrack.ts).",
+   "testsAffected": [
+    "tests/calls-queue.test.ts",
+    "tests/ui-queue.test.ts"
+   ]
+  },
+  {
+   "requirement": "Keep the Save & next flow; retrying a failed save never double-saves",
+   "source": "Review design table (\"Keep the guide's Save & next flow\"); Usability \"Interrupted work\" (\"retry a failed save\")",
+   "status": "done",
+   "evidence": "OutcomeForm \"Save & next\". On failure it shows \"Not saved: … Retry\", which resends the same idempotency key (save.ts:2,168-175; guide O.notSaved/O.retry). scripts/acceptance/sop.mjs:593-597 simulates a 503 outage.",
+   "change": "none",
+   "files": [
+    "src/components/calls/OutcomeForm.tsx",
+    "src/lib/calls/save.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "low",
+   "testsAffected": []
+  },
+  {
+   "requirement": "The final row and controls are reachable on a phone in Calls",
+   "source": "Usability \"Interrupted work\" (\"The final row and controls are reachable on a phone\"); Usability #6 (bottom inset)",
+   "status": "done",
+   "evidence": "The sticky Save & next bar uses env(safe-area-inset-bottom) (calls.module.css:796-804,874), and toasts are offset above it (886-897). 06-referral-callback-form.png shows the footer clear of the fields.",
+   "change": "Re-verify at 390x844 after the banner and spacing changes. No change expected.",
+   "files": [
+    "src/components/calls/calls.module.css"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "low",
+   "testsAffected": []
+  },
+  {
+   "requirement": "Switching campaign filters keeps selection and feedback intelligible",
+   "source": "Usability \"Interrupted work\" (\"switch campaign filters\")",
+   "status": "done",
+   "evidence": "The scope select replaces ?campaign and clears f (CallWorkbench.tsx:315). Chips are local state. A missing campaign gives a 404 notice with an \"All campaigns\" recovery (338-347). The toast survives.",
+   "change": "none",
+   "files": [
+    "src/components/calls/CallWorkbench.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "low",
+   "testsAffected": []
+  },
+  {
+   "requirement": "Populated handoff draft carries the facility and contact",
+   "source": "Review design table \"Handoffs and metrics\"; Usability \"Returning rep\"",
+   "status": "done",
+   "evidence": "buildHandoffFields fills account, site, address, city/state/ZIP, website and contact name/title/phone/email from stored records (lib/calls/handoffs.ts:116-129). 09-handoff.png shows the Firebrand site and Dana Example · Plant manager · (510) 868-0142; test-results/acceptance/r2c/handoff.csv matches.",
+   "change": "Optional: when the dialed number was a company line, show \"(company line)\" after the phone in the summary.",
+   "files": [
+    "src/lib/calls/handoffs.ts",
+    "src/components/handoff/fields.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "low",
+   "testsAffected": []
+  },
+  {
+   "requirement": "Handoff shows an owner, or an explicit unassigned state",
+   "source": "Review design table \"Handoffs and metrics\" (owner); Usability \"Returning rep\" (\"handoff ownership or explicit unassigned state\")",
+   "status": "partial",
+   "evidence": "territoryRep is the meeting's rep, else the account owner (lib/calls/handoffs.ts:132). When blank, it renders \"Not recorded\" (fields.ts:78-79, HandoffEditor.tsx:207, HandoffList.tsx:73). The OutcomeForm \"Territory rep\" input has no hint (OutcomeForm.tsx:416-418). tests/ui-browser.test.ts:342 expects \"Not recorded\" for the owner.",
+   "change": "A blank owner renders \"Unassigned\" in the summary and list, with \"add the territory rep\" on the detail page. Other blank fields stay \"Not recorded\". The OutcomeForm territory rep gets placeholder \"Unassigned\". CSV and copy text keep the field blank so no fake owner reaches Salesforce.",
+   "files": [
+    "src/components/handoff/fields.ts",
+    "src/components/handoff/HandoffEditor.tsx",
+    "src/components/handoff/HandoffList.tsx",
+    "src/components/calls/OutcomeForm.tsx",
+    "src/components/workflow/guide.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Guide H.notRecorded / H.summaryOwner wording.",
+   "testsAffected": [
+    "tests/ui-browser.test.ts:334-349",
+    "tests/ui-handoff-summary.test.ts:38-52",
+    "tests/workflow-guide.test.ts"
+   ]
+  },
+  {
+   "requirement": "Handoff carries the next commitment (what was agreed), not the automation-interest field",
+   "source": "Review design table \"Handoffs and metrics\" (\"next commitment\")",
+   "status": "partial",
+   "evidence": "nextCommitment = the first line of automationInterest, else of notes (fields.ts:89-92). 09-handoff.png shows \"Next commitment: End-of-line case packing\", which is the interest, while the agreed next step \"Dana wants to see a case-packing cell (test).\" is merged into notes (lib/calls/handoffs.ts:114,139).",
+   "change": "Add HandoffFields.nextStep (\"Agreed next step\"), filled from meeting.notes when the draft is built. Next commitment = nextStep, else \"Interest: {automationInterest}\". Keep the Meeting row (time + zone).",
+   "files": [
+    "src/lib/types.ts",
+    "src/lib/calls/handoffs.ts",
+    "src/components/handoff/fields.ts",
+    "src/components/handoff/HandoffEditor.tsx",
+    "src/components/handoff/HandoffList.tsx"
+   ],
+   "apiOrDataNeeds": "HandoffFields.nextStep: additive JSON key (normalizeFields blanks it on old drafts); CSV gains a column",
+   "risk": "The CSV header changes, so Salesforce import mapping must be told.",
+   "testsAffected": [
+    "tests/ui-handoff-summary.test.ts:29-44",
+    "tests/ui-handoff.test.ts:10-16 (every key in HANDOFF_GROUPS)",
+    "tests/calls-handoffs.test.ts:138-147,177-195",
+    "tests/ui-browser.test.ts:339-341"
+   ]
+  },
+  {
+   "requirement": "Handoff carries the unverified workflow (what research suggests but no call has confirmed)",
+   "source": "Review design table \"Handoffs and metrics\" (\"unverified workflow\")",
+   "status": "missing",
+   "evidence": "confirmedLines/shifts/staffing take only rep- or call-confirmed tags and evidence (lib/calls/handoffs.ts:97-111,134-136). No field carries search_results.shared_workflow, unconfirmed_json or the brief's key unknown. r2c handoff.csv has no such column.",
+   "change": "Add HandoffFields.researchToVerify (\"Unverified from research\"), built from the facility's and its canonical's eligible search_results: sharedWorkflow + unconfirmed items + source year, minus anything now rep- or call-confirmed. Prefix it \"Not confirmed on a call:\". Show it as a summary row and as its own editor group, \"Research to verify\". It goes into copy text and CSV.",
+   "files": [
+    "src/lib/types.ts",
+    "src/lib/calls/handoffs.ts",
+    "src/components/handoff/fields.ts",
+    "src/components/handoff/HandoffEditor.tsx"
+   ],
+   "apiOrDataNeeds": "HandoffFields.researchToVerify (additive JSON key)",
+   "risk": "Never present research as confirmed. Keep the scope and year next to each claim.",
+   "testsAffected": [
+    "tests/calls-handoffs.test.ts (new case)",
+    "tests/ui-handoff.test.ts:10-16",
+    "tests/ui-handoff-summary.test.ts"
+   ]
+  },
+  {
+   "requirement": "The territory rep can prepare for the meeting from one draft (earlier call context is included)",
+   "source": "Review design table \"Handoffs and metrics\" (\"The territory rep can prepare for the meeting from one draft\")",
+   "status": "missing",
+   "evidence": "notes = meeting notes + this call's notes + learned (lib/calls/handoffs.ts:114). The Nov 19 referral note \"Receptionist: Dana owns the bagging-to-case step…\" is absent from test-results/acceptance/r2c/handoff.csv.",
+   "change": "HandoffDraftInput gains priorCalls: the completed due follow-up's priorNotes and referral (referrer and date), supplied by save.ts where the meeting call completes the callback. Append it to notes as \"Earlier: Nov 19 · Gatekeeper — …\".",
+   "files": [
+    "src/lib/calls/save.ts",
+    "src/lib/calls/handoffs.ts"
+   ],
+   "apiOrDataNeeds": "none beyond the existing follow_ups/referrals rows",
+   "risk": "Respect the 4,000-character field limit.",
+   "testsAffected": [
+    "tests/calls-handoffs.test.ts:47-135"
+   ]
+  },
+  {
+   "requirement": "Opening a dialer and saving an attempt stay distinct; a dialer open or duplicate save does not inflate completed attempts",
+   "source": "Review design table \"Handoffs and metrics\"; Usability \"Returning rep\" (\"saved-attempt counts\")",
+   "status": "done",
+   "evidence": "dial_events are counted separately (metrics.ts:66-68). Completed attempts = saved outcomes excluding imports (52-60). The panel note reads \"Logged as a dial, not an attempt. Save an outcome to count the attempt.\" (FacilityBriefPanel.tsx:253-257). Saves are idempotent (save.ts:168-175; scripts/e2e-api.mjs:204-207). Campaign attempts count saved outcomes (campaigns.ts:120-136). 10-metrics.png shows Completed attempts 3 and Dials opened 1.",
+   "change": "none; keep the wording through the redesign",
+   "files": [
+    "src/lib/calls/metrics.ts",
+    "src/components/calls/FacilityBriefPanel.tsx"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "low",
+   "testsAffected": []
+  },
+  {
+   "requirement": "Verify \"First use\" end-to-end starting in empty Calls (open eligible matches, inspect evidence, select one, create a campaign, queue opens with that facility, repeat add keeps one membership), desktop and phone, keyboard-only",
+   "source": "Usability \"Verify through the UI\" table, First use",
+   "status": "missing",
+   "evidence": "research-to-call.mjs starts in Research (line 82, View matches link) and creates the campaign by typing a name (150-151). No script starts from /calls. pilot-capture.mjs only screenshots empty Calls.",
+   "change": "Add scripts/acceptance/first-use.mjs (or extend r2c) on a temp copy of test-results/pilot-baseline/workspace-copy.sqlite through scripts/lib/server.mjs startServer: /calls → primary shortcut (assert the search URL and unchanged member/dial/activity counts) → open Details/evidence → select Firebrand → Add to campaign → assert prefilled name and \"Create campaign with 1 facility\" → submit → Open call queue → assert /campaigns/{id}?f=… shows Firebrand with Call and Log outcome → repeat the add → \"Already in … · Open in queue\" and member count 1. Run at 1366x768 and 390x844, plus a keyboard-only variant.",
+   "files": [
+    "scripts/acceptance/first-use.mjs (new)",
+    "scripts/acceptance/all.mjs"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Run browser suites one at a time and kill the server.",
+   "testsAffected": [
+    "scripts/acceptance/all.mjs"
+   ]
+  },
+  {
+   "requirement": "Verify \"Returning rep\": referral with Pacific callback, reopen when due, meeting saved; check person, referrer, zone, prior note, owner or unassigned, saved-attempt counts",
+   "source": "Usability \"Verify through the UI\" table, Returning rep; Review readiness table task 4",
+   "status": "partial",
+   "evidence": "research-to-call.mjs:255-360 covers the referral, the Pacific callback, the due reopen (time-travelled page), the meeting, the handoff, the CSV and metrics. The territory rep is always filled (\"Test Territory Rep\"), so the unassigned state is never exercised. The duplicated prior note is not checked.",
+   "change": "Add an unassigned-owner meeting and assert \"Unassigned\". Assert the prior note appears once and above the opener. Assert the banner line 2 holds person + referrer. Assert the campaign Attempts column and metrics Completed attempts equal saved outcomes (not dials). Assert the handoff includes researchToVerify and nextStep.",
+   "files": [
+    "scripts/acceptance/research-to-call.mjs"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "low",
+   "testsAffected": [
+    "scripts/acceptance/research-to-call.mjs"
+   ]
+  },
+  {
+   "requirement": "Update Workflow examples and labels for the Calls, Campaigns and Handoffs changes so the guide matches the running UI",
+   "source": "Usability #6 (\"Update affected Workflow examples and contextual return links\"); Usability \"Operating guide\" row (\"Compare button labels in the guide with the running UI\"); Review design table \"Workflow and navigation\"",
+   "status": "partial",
+   "evidence": "guide.ts build-a-campaign step 3 names C.newCampaign \"New campaign\" and C.create \"Create\" (guide.ts:654, 275-277). Step 2 names M.willAdd (271). The Calls chapter step 1 starts from \"Open Calls\" (691). Handoff summary labels (H.summary*, H.notRecorded at guide.ts:409-413). Previews.tsx CampaignPreview (252-295) shows the will-add line and \"Added 2 …\". tests/workflow-guide.test.ts checks every control's source string exists in code.",
+   "change": "After the UI changes, update the guide controls: the dialog title regex, \"Create campaign with N facilities\", the prefilled name, the per-campaign add counts, \"Already in … · Open in queue\", the empty-Calls start shortcut in the call-and-log chapter step 1, the callback banner wording, \"Unassigned\" and the new handoff rows. Crop CampaignPreview to the checked row + bar + dialog commit.",
+   "files": [
+    "src/components/workflow/guide.ts",
+    "src/components/workflow/Previews.tsx",
+    "src/components/workflow/steps.ts"
+   ],
+   "apiOrDataNeeds": "none",
+   "risk": "Owned by the Workflow area; changes must land in lockstep with the label changes.",
+   "testsAffected": [
+    "tests/workflow-guide.test.ts",
+    "tests/workflow-copy.test.ts",
+    "scripts/acceptance/sop.mjs"
+   ]
+  }
+ ],
+ "conflicts": [
+  "Scope: the Design prompt limits work to presentation, copy, layout and disclosure (\"Use the existing records, actions and business rules\"). The Usability prompt (the primary behavior spec) needs new behavior: a read-only GET /api/calls/start, an atomic and idempotent campaign create (additive migration 4), and new handoff fields. Recommendation: follow the Usability prompt for behavior and the Design prompt for visuals. Keep every eligibility, hold and count rule unchanged, and make new APIs read-only or additive.",
+  "Empty-state action: the Design prompt says to unify around \"the existing next action\", but Usability #1 and Review §1 want a new data-derived shortcut (\"Review 2 … matches\"). Recommendation: the data-derived shortcut is the single primary action inside the unified composition, with \"Find other plants\" secondary.",
+  "Example copy vs data-derived labels: the Review's \"Review 2 snack & bakery matches\" and \"East Bay snack & bakery\" are shortened names, but the prompts forbid hard-coding geography and require labels derived from records. Recommendation: use the stored search name verbatim (\"East Bay snack & bakery plants\") for the shortcut and the prefilled campaign name, with no heuristic stripping of territory words.",
+  "Add-to-campaign rules vs the \"actually added\" count: audit decision 5 holds only needs-review and linked records (campaigns.ts:361). The server still adds DNC, Formic-customer and out-of-territory facilities, and computeQueue then excludes DNC and customers but queues out-of-territory sites. The bulk flow can never select DNC or outside rows; the single picker can. Recommendation: keep the server membership rule, show the effect in the dialog preview, block DNC in the single picker for parity with bulk, and keep out-of-territory references allowed with an explicit warning that names the site and city. The lead should confirm whether DNC should also be held server-side.",
+  "Prior decision \"blank handoff fields read Not recorded, never guessed\" vs the request for an \"explicit unassigned\" owner. Recommendation: show \"Unassigned\" only for the owner; it is explicit, not a guess. Leave the CSV field blank.",
+  "Handoff \"Next commitment\" currently shows automation interest (fields.ts:89-92), and tests pin that (tests/ui-handoff-summary.test.ts:31, tests/ui-browser.test.ts:340 \"End-of-line case packing\"). The Review means the agreed next step. Recommendation: add HandoffFields.nextStep from the meeting notes and update those tests.",
+  "Campaign name limit: the server allows 80 characters (campaigns.ts:29) but the client allows 120 (messages.ts:70, AddToCampaign.tsx:284). Recommendation: one shared constant of 80.",
+  "Double-submit protection vs the deliberate rule that two campaigns may share a name (tests/campaigns-members.test.ts:88). Recommendation: make create idempotent on a per-dialog requestKey, not on name uniqueness.",
+  "pilot-capture.mjs aborts every non-GET request except /api/queue/block. Recommendation: any new empty-state data endpoint must be GET, and the picker preview must be derived client-side (or GET), so the BEFORE/AFTER captures stay view-only.",
+  "Never hard-code Nick: sdrName() defaults to \"Nick\" (src/lib/calls/common.ts:19-21) and follow_ups.owner has DEFAULT 'Nick' (migrations.ts:480). Both feed openers, the handoff's \"SDR owner\" and callback ownership. Recommendation: leave this outside this pass, but report it as a workspace-default to test with a second SDR (SDR_NAME, or a per-rep setting), as the Usability prompt asks.",
+  "Guide label checks: tests/workflow-guide.test.ts requires every registered control's source string to exist in code (\"Create\\n\", \"New campaign\\n\", \"Add to campaign adds \", \"Referred by {referrer}\", '\"Ask for\"', \"Add from Research\"). Recommendation: change guide.ts in the same change as each label, through the Workflow area.",
+  "Acceptance scripts assert the current hrefs and copy exactly: r2c expects \"Open call queue\" → /campaigns/{id} (research-to-call.mjs:162,171), the button \"Create\" (:151) and the will-add text (:109); e2e-ui.mjs expects \"No campaigns yet\" and \"Find facilities in Research\" (:124-125). Recommendation: update them alongside the UI and record the changes in the QA report."
+ ],
+ "sharedNeeds": [
+  "Research area: one eligible-count vocabulary in src/lib/client/vocabulary.ts (e.g. eligibleActionLabel(n) → \"Review N eligible\" and \"N need review\"), used by Research rows, the Matches header and the Calls/Campaigns start shortcut.",
+  "Research area: stable anchors and focus-on-hash for /research#find-similar (exists) and a new /research#research-company; a #needs-review anchor on the saved-search page; and the \"Edit this search\" URL shape for zero-result runs, so Calls can link the no-eligible state to it.",
+  "Research area (Usability #6): a compact mobile selection bar with names, Review and Clear behind a disclosure, and the will-add sentence removed. SavedSearchView must pass AddToCampaign the new props: suggestedName = data.name and preview facts from each selected SearchResultView (facility review/dnc/territory/crm/callable and campaignIds).",
+  "Brief and Facility areas: pass AddToCampaign suggestedName, preview facts (name, city/state, territoryStatus, dnc, crmStatus, reviewStatus, campaigns) and fromSearchId (from ?from=search:<id>). Change \"In <campaign>\" links to /campaigns/{id}?f={facilityId}. For an out-of-territory reference, name the site and city in the picker.",
+  "Facility/Brief call-prep builder (Usability #3): expose whySite {text, year}, the key unknown and the routing instruction (route type + ask-for wording) from one shared server function, so QueueItem (lib/calls/queue.ts) and the facility call prep render identical cues. QueueItem gains whySite, unknown and routeInstruction.",
+  "Visual system: an EmptyState page variant (start-aligned heading, one sentence, action row), section spacing tokens (28-36px), and a divider token for the Calls actions separator. One filled primary per screen.",
+  "API contracts: GET /api/calls/start → CallsStartView (new in api-types.ts); POST /api/campaigns extended with optional facilityIds, fromSearchId and requestKey, returning AddMembersResponse, with additive migration 4 campaigns.create_key UNIQUE; CampaignSummary.dueCallbackCount; SearchResultView.campaigns?: {id,name}[]; HandoffFields.nextStep and researchToVerify (additive JSON keys, new CSV columns); a shared client-safe CAMPAIGN_NAME_MAX.",
+  "read.ts: refactor searchCounts into searchEligibleSets(db, ids) so the per-search counts (Research) and the cross-search distinct union (Calls) share one canonical-mapping path. getActiveTerritory(db) scopes the lists.",
+  "Workflow area: update guide.ts controls (C.dialog, C.newCampaign, C.create, C.added, C.openQueue, M.willAdd, Q.askFor, Q.referredBy, Q.scope/chip `when` text, H.summary*, H.notRecorded, addFromResearch), Previews.tsx CampaignPreview and the steps.ts quick start, so the guide names the Calls start shortcut and the new dialog commit.",
+  "QA: stub /api/calls/start in the tests/ui-browser.test.ts route table and fixtures (tests/ui-daily-workflow-fixtures.ts). Add first-use.mjs and returning-rep assertions. Run browser suites one at a time on temp copies, never ./data."
+ ]
+}

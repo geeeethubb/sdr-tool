@@ -33,6 +33,8 @@ import {
   type WrongNumberKind,
 } from "./outcome";
 import { sessionGet, sessionRemove, sessionSet } from "./browser";
+import { UNASSIGNED } from "@/lib/client/vocabulary";
+import { ICON } from "@/components/ui/icons";
 import s from "./calls.module.css";
 
 /* ------------------------------------------------------------------ */
@@ -114,7 +116,7 @@ export function OutcomeForm({ item, blockId, campaignId, autoFocus, onSaved, onC
     else sessionRemove(draftStorageKey(item.facilityId));
   }, [draft, tz, item.facilityId, idempotencyKey]);
 
-  // After a failed submit, re-check as Nick fixes fields.
+  // After a failed submit, re-check as the rep fixes fields.
   useEffect(() => {
     if (attempted) setErrors(validateDraft(draft));
   }, [draft, attempted]);
@@ -251,7 +253,7 @@ export function OutcomeForm({ item, blockId, campaignId, autoFocus, onSaved, onC
                 aria-controls={draft.referralOn ? id("referral") : undefined}
                 onClick={() => set("referralOn", !draft.referralOn)}
               >
-                <Plus size={14} aria-hidden /> Referral
+                <Plus size={ICON} aria-hidden /> Referral
               </button>
             ) : null}
             {callbackAvailable(draft.outcome) && !callbackRequired(draft.outcome) ? (
@@ -262,7 +264,7 @@ export function OutcomeForm({ item, blockId, campaignId, autoFocus, onSaved, onC
                 aria-controls={draft.callbackOn ? id("callback") : undefined}
                 onClick={() => set("callbackOn", !draft.callbackOn)}
               >
-                <CalendarClock size={14} aria-hidden /> Add callback
+                <CalendarClock size={ICON} aria-hidden /> Add callback
               </button>
             ) : null}
           </div>
@@ -271,7 +273,7 @@ export function OutcomeForm({ item, blockId, campaignId, autoFocus, onSaved, onC
         {draft.outcome === "wrong_number" ? (
           <fieldset className={`${s.fieldset} ${s.section}`} aria-describedby={errors.wrongKind ? id("err-wrongKind") : undefined}>
             <legend className={s.sectionHead}>
-              <PhoneOff size={15} aria-hidden /> What was wrong?
+              <PhoneOff size={ICON} aria-hidden /> What was wrong?
             </legend>
             <div className={s.radios}>
               {WRONG_KINDS.map((w, i) => (
@@ -298,7 +300,7 @@ export function OutcomeForm({ item, blockId, campaignId, autoFocus, onSaved, onC
         {referral ? (
           <section className={s.section} id={id("referral")} aria-labelledby={id("referral-h")}>
             <h4 className={s.sectionHead} id={id("referral-h")}>
-              <UserPlus size={15} aria-hidden /> Referral
+              <UserPlus size={ICON} aria-hidden /> Referral
             </h4>
             <div className={s.grid2}>
               <Field label="Ask for (name)" htmlFor={id("askName")}>
@@ -334,7 +336,7 @@ export function OutcomeForm({ item, blockId, campaignId, autoFocus, onSaved, onC
         {callback ? (
           <section className={s.section} id={id("callback")} aria-labelledby={id("callback-h")}>
             <h4 className={s.sectionHead} id={id("callback-h")}>
-              <CalendarClock size={15} aria-hidden /> Callback
+              <CalendarClock size={ICON} aria-hidden /> Callback
             </h4>
             <div className={s.quick} role="group" aria-label="Quick dates">
               {dates.map((q) => (
@@ -391,7 +393,7 @@ export function OutcomeForm({ item, blockId, campaignId, autoFocus, onSaved, onC
         {draft.outcome === "meeting_booked" ? (
           <section className={s.section} aria-labelledby={id("mtg-h")}>
             <h4 className={s.sectionHead} id={id("mtg-h")}>
-              <CalendarCheck size={15} aria-hidden /> Meeting
+              <CalendarCheck size={ICON} aria-hidden /> Meeting
             </h4>
             <div className={s.grid2}>
               <Field label="Date" htmlFor={id("mtgDate")}>
@@ -414,7 +416,7 @@ export function OutcomeForm({ item, blockId, campaignId, autoFocus, onSaved, onC
                 {err("mtgTimezone")}
               </Field>
               <Field label="Territory rep" htmlFor={id("mtgRep")}>
-                <input id={id("mtgRep")} className="input" value={draft.mtgRep} onChange={(e) => set("mtgRep", e.target.value)} autoComplete="off" />
+                <input id={id("mtgRep")} className="input" value={draft.mtgRep} placeholder={UNASSIGNED} onChange={(e) => set("mtgRep", e.target.value)} autoComplete="off" />
               </Field>
             </div>
             <Field label="Automation interest" htmlFor={id("mtgInterest")}>

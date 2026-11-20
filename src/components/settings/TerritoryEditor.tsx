@@ -29,6 +29,7 @@ import {
   type ZoneForm,
 } from "./territoryForm";
 import s from "./settings.module.css";
+import { ICON } from "@/components/ui/icons";
 
 export { listPreview, zoneSummary } from "./territoryForm";
 
@@ -178,7 +179,7 @@ function ZoneEditor({
           </span>
         )}
         <button type="button" className="btn btn-ghost btn-sm" onClick={onRemove} disabled={!canRemove} aria-label={`Remove zone ${zone.name || ""}`.trim()}>
-          <X size={15} aria-hidden />
+          <X size={ICON} aria-hidden />
           Remove
         </button>
       </div>
@@ -424,12 +425,12 @@ export function TerritoryPanel({ settings }: { settings: TerritorySettings }) {
 
       <div className={s.saveBar}>
         <button type="button" className="btn" onClick={addZone}>
-          <Plus size={15} aria-hidden />
+          <Plus size={ICON} aria-hidden />
           Add zone
         </button>
         {/* Stays in place after saving (focus is not lost); disabled until something changes, with the reason beside it. */}
         <button type="submit" className="btn btn-primary" disabled={saving || !dirty}>
-          {saving ? <LoaderCircle size={15} className="spin" aria-hidden /> : null}
+          {saving ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : null}
           Save territory
         </button>
         {result ? (

@@ -39,6 +39,7 @@ Analysis:
    - Disabled states use `--disabled-*`, not opacity.
    - Focus is a 2 px outline with a 2 px offset; on filled controls use `--focus-on-fill`.
    - Type: 16 px body, 1.5 line height, 14 px metadata, 20 px section titles, 24 px page titles. Prose max-width is 70ch.
+   - Type sizes and measure superseded by docs/pilot/IMPLEMENTATION_PLAN.md decision 10 (28/26 px titles, 35em measure, 13 px tags).
    - Tiers: wide ≥1100, side panel 721–1099 (QA at 855×643), phone ≤720.
 7. **Vocabulary.** Use `src/lib/client/vocabulary.ts` for every label of provenance, evidence scope, route type and basis, review status, match kind, territory, CRM, DNC and dates. Remove the duplicated local maps as you touch each file.
 8. **Lint.** No lint tool exists (U2 §5). `npm run typecheck` is the static check. Don't add a linter.

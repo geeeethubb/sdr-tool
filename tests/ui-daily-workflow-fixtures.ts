@@ -1,5 +1,20 @@
 /** Builders for the daily-workflow UI tests (Calls, Campaigns, Handoffs, Metrics, Settings). Not a test file. */
-import type { CampaignMemberView, CampaignView, FacilityCard, FollowUpView, HandoffView, MetricsView, QueueView, TerritorySettings } from "../src/lib/api-types";
+import type {
+  AddPlan,
+  AddPlanFacility,
+  AddPreview,
+  CallsStartSource,
+  CallsStartView,
+  CampaignMemberView,
+  CampaignSummary,
+  CampaignView,
+  FacilityCard,
+  FollowUpView,
+  HandoffView,
+  MetricsView,
+  QueueView,
+  TerritorySettings,
+} from "../src/lib/api-types";
 import { HANDOFF_FIELD_LABELS, type HandoffFields, type TerritoryConfig } from "../src/lib/types";
 import { queueItem } from "./ui-fixtures";
 
@@ -30,7 +45,7 @@ export function followUp(over: Partial<FollowUpView> = {}): FollowUpView {
     dueTimezone: "America/Los_Angeles",
     dueLocal: "2026-11-19T10:00",
     windowNote: null,
-    owner: "Nick",
+    owner: "Sam Rep (Fixture)",
     action: "Call back Dana",
     status: "open",
     attempts: 0,
@@ -152,3 +167,104 @@ export const TERRITORY: TerritoryConfig = {
 };
 
 export const TERRITORY_SETTINGS: TerritorySettings = { territory: TERRITORY, updatedAt: NOW.toISOString() };
+
+/* ------------------------------------------------------------------ */
+/* Pilot pass: Calls start, campaign summaries and the add preview      */
+/* (invented names; docs/pilot/IMPLEMENTATION_PLAN.md rule 4)            */
+/* ------------------------------------------------------------------ */
+
+export function startSource(over: Partial<CallsStartSource> = {}): CallsStartSource {
+  return {
+    searchId: "srch_bakery",
+    name: "Harbor snack & bakery plants",
+    kind: "discovery",
+    provenance: "live",
+    isDemo: false,
+    status: "succeeded",
+    referenceOrgName: "Northwind Breads (sample)",
+    referenceBriefId: "brief_nw",
+    executedAt: "2026-11-19T18:00:00.000Z",
+    eligibleCount: 2,
+    callableCount: 2,
+    reviewCount: 2,
+    removedCount: 0,
+    notInCampaignCount: 2,
+    overlapCount: 0,
+    facilityIds: ["fac_a", "fac_b"],
+    ...over,
+  };
+}
+
+export function callsStartView(over: Partial<CallsStartView> = {}): CallsStartView {
+  return {
+    territory: { id: "harbor", name: "Harbor district" },
+    dueCallbacks: 0,
+    dueByCampaign: [],
+    campaigns: { active: 0, withMembers: 0, withCallable: 0 },
+    sources: [],
+    distinctEligible: 0,
+    distinctNotInCampaign: 0,
+    state: "no_research",
+    generatedAt: NOW.toISOString(),
+    ...over,
+  };
+}
+
+export function campaignSummary(over: Partial<CampaignSummary> = {}): CampaignSummary {
+  return {
+    id: "c1",
+    name: "Harbor snacks",
+    description: null,
+    status: "active",
+    memberCount: 0,
+    callableCount: 0,
+    attemptCount: 0,
+    lastActivityAt: null,
+    createdAt: NOW.toISOString(),
+    updatedAt: NOW.toISOString(),
+    ...over,
+  };
+}
+
+export function planFacility(over: Partial<AddPlanFacility> = {}): AddPlanFacility {
+  return {
+    facilityId: "fac_a",
+    canonicalId: "fac_a",
+    name: "Northwind Breads (sample) — Pier bakery",
+    city: "Oakland",
+    state: "CA",
+    territoryStatus: "inside",
+    outcome: "add",
+    reason: null,
+    notes: [],
+    ...over,
+  };
+}
+
+export function addPlan(facilities: AddPlanFacility[], over: Partial<AddPlan> = {}): AddPlan {
+  const add = facilities.filter((f) => f.outcome === "add");
+  const noted: AddPlan["noted"] = {};
+  for (const f of add) for (const n of f.notes) noted[n] = (noted[n] ?? 0) + 1;
+  return {
+    campaignId: null,
+    willAdd: add.length,
+    alreadyPresent: facilities.filter((f) => f.outcome === "already_member").length,
+    alreadyPresentFacilityIds: facilities.filter((f) => f.outcome === "already_member").map((f) => f.canonicalId),
+    held: facilities.filter((f) => f.outcome === "held").map((f) => ({ facilityId: f.facilityId, name: f.name, reason: f.reason ?? "" })),
+    mapped: facilities.filter((f) => f.facilityId !== f.canonicalId).map((f) => ({ fromFacilityId: f.facilityId, toFacilityId: f.canonicalId })),
+    facilities,
+    unknown: [],
+    noted,
+    ...over,
+  };
+}
+
+export function addPreview(facilities: AddPlanFacility[], over: Partial<AddPreview> = {}): AddPreview {
+  return {
+    suggestedName: "Harbor snack & bakery plants",
+    fromSearch: { id: "srch_bakery", name: "Harbor snack & bakery plants" },
+    newCampaign: addPlan(facilities),
+    campaigns: [],
+    ...over,
+  };
+}

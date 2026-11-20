@@ -12,6 +12,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
+import { ICON } from "@/components/ui/icons";
 import { GUIDE_CHAPTERS, chapterSteps, type GuideChapter, type GuideSection, type GuideText } from "./guide";
 import { chapterForHash, sameOriginReferrer, type ChapterId } from "./guideNav";
 import s from "./workflow.module.css";
@@ -70,7 +71,7 @@ export function GuideBackLink({ back }: { back: GuideBack | null }) {
     return (
       <p className={s.backLine}>
         <Link href={back.href} className={s.backLink} data-guide-back="from">
-          <ArrowLeft size={15} aria-hidden />
+          <ArrowLeft size={ICON} aria-hidden />
           {back.label}
         </Link>
       </p>
@@ -80,7 +81,7 @@ export function GuideBackLink({ back }: { back: GuideBack | null }) {
   return (
     <p className={s.backLine}>
       <button type="button" className={`btn-link ${s.backLink}`} onClick={() => window.history.back()} data-guide-back="history">
-        <ArrowLeft size={15} aria-hidden />
+        <ArrowLeft size={ICON} aria-hidden />
         Back to the previous page
       </button>
     </p>

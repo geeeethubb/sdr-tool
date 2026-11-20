@@ -41,7 +41,7 @@ export function reachedPerson(o: CallOutcome): boolean {
   return CALL_OUTCOMES.find((x) => x.value === o)?.reachedPerson ?? false;
 }
 
-/** Outcomes where Nick actually talked with the person he asked for (a gatekeeper alone does not count). */
+/** Outcomes where the rep actually talked with the person they asked for (a gatekeeper alone does not count). */
 export const CONVERSATION_OUTCOMES = new Set<CallOutcome>([
   "live_conversation",
   "referral",
@@ -50,7 +50,7 @@ export const CONVERSATION_OUTCOMES = new Set<CallOutcome>([
   "disqualified",
 ]);
 
-/** Outcomes where nobody picked up; a follow-up saved with these is Nick's own reminder, not an agreed one. */
+/** Outcomes where nobody picked up; a follow-up saved with these is the rep's own reminder, not an agreed one. */
 export const NO_PICKUP_OUTCOMES = new Set<CallOutcome>(["no_answer", "voicemail"]);
 
 /* ------------------------------------------------------------------ */
@@ -303,8 +303,11 @@ export function latestBriefs(db: DB, facilityIds: string[]): Map<string, BriefRe
   return out;
 }
 
-/** Stored operating question per facility (evidence field "question"), newest first. */
-export function storedQuestions(db: DB, facilityIds: string[]): Map<string, string> {
+/**
+ * Every stored research question per facility (evidence field "question"), newest first. Callers pass the list to
+ * questions.chooseQuestion, where the first one that presupposes nothing unconfirmed wins (decision 6).
+ */
+export function storedQuestions(db: DB, facilityIds: string[]): Map<string, string[]> {
   const rows = queryIn<{ subject_id: string; value: string | null; claim: string }>(
     db,
     (ph) =>
@@ -312,11 +315,13 @@ export function storedQuestions(db: DB, facilityIds: string[]): Map<string, stri
        ORDER BY observed_at DESC, created_at DESC`,
     facilityIds,
   );
-  const out = new Map<string, string>();
+  const out = new Map<string, string[]>();
   for (const r of rows) {
-    if (out.has(r.subject_id)) continue;
     const q = clean(r.value) ?? clean(r.claim);
-    if (q) out.set(r.subject_id, q);
+    if (!q) continue;
+    const list = out.get(r.subject_id) ?? [];
+    if (!list.includes(q)) list.push(q);
+    out.set(r.subject_id, list);
   }
   return out;
 }
@@ -376,7 +381,7 @@ export function facilityDescriptor(type: FacilityType, tags: Pick<TagRow, "kind"
   return d ?? { short: "plant", long: "Production plant" };
 }
 
-/** What Nick would ask about: "packaging at the Alameda plant". */
+/** What the rep would ask about: "packaging at the Alameda plant". */
 export function areaPhrase(type: FacilityType, city: string | null, tags: Pick<TagRow, "kind" | "value">[]): string {
   const steps = tags.filter((t) => t.kind === "work_step").map((t) => t.value.toLowerCase());
   const area =
