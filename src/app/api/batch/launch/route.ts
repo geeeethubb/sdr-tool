@@ -10,6 +10,8 @@ import type { BatchView } from "@/lib/api-types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel: the batch runner started here is kept alive with after() for up to this many seconds (docs/vercel/DESIGN.md §2).
+export const maxDuration = 800;
 
 export const POST = handle(async (req) => {
   const db = appDb();

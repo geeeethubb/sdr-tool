@@ -7,11 +7,21 @@
  *
  * Execution safety
  * - In-process guard: one Promise per (database, run) in a globalThis map, so concurrent requests share one execution.
- * - DB lease: a running run holds `lease_until = now + 10 min`, renewed every minute while it executes. The owner
+ * - DB lease: a running run holds `lease_until = now + 10 min`, renewed every minute while it executes (a failed
+ *   renewal is tried again on the next tick; only a closed database stops the renewals). The owner
  *   (pid + per-process boot id) is stored in settings `run_lease_owner:<runId>`; a running run whose lease expired, or
  *   whose owner process is gone, is stale and may be re-claimed (resume after a crash/restart).
  * - Leases always use the real clock; the `now` passed in (tests, `x-sdr-now`) only stamps started/finished times and
  *   the research context.
+ * - Claims are atomic in the database: a conditional UPDATE that matches only the row as it was read (status, attempt,
+ *   lease), checked with `changes === 1`, so two processes or instances never execute the same attempt.
+ *
+ * On Vercel (VERCEL set; docs/vercel/DESIGN.md §2, platform.ts): pids are per instance, so a lease is stale only when
+ * `lease_until` passed (3 min, renewed every 30 s) or this instance claimed it and no longer runs it; a run's budget is
+ * at most 700 s (SDR_RUN_TIMEOUT_MS still wins); runs started by a request are kept alive with next/server `after()`;
+ * queued runs nobody started are picked up after 90 s (cron or page poll); and a run interrupted
+ * MAX_INTERRUPTED_ATTEMPTS times in a row ends `failed` instead of being resumed forever. The in-process maps below stay
+ * as per-instance optimisations only.
  *
  * Outputs are never lost: a thrown error marks the run failed but keeps any previously attached brief/search
  * (`COALESCE(new, old)`), so saved research stays visible and retry is offered.
@@ -43,6 +53,8 @@ import { executeDiscovery } from "../research/discovery";
 import type { CompanyResearchResult, DiscoveryResult, ResearchContext, RunSourceRef } from "../research/context";
 import { ProviderError, isSetupError, type ProviderErrorKind, type WebResearchProvider } from "../research/types";
 import { clearSetupError, recordSetupError } from "./setupStatus";
+import { fitsInInvocation, keepAlive, onVercel, type Env } from "./platform";
+import { hostingFromEnv, rejectedKeyMessage } from "../hosting";
 
 /* ------------------------------------------------------------------ */
 /* Constants and row types                                             */
@@ -54,12 +66,31 @@ const FINISHED_STATUSES: readonly RunStatus[] = ["succeeded", "partial", "pendin
 
 export const LEASE_MS = 10 * 60_000;
 export const LEASE_RENEW_MS = 60_000;
+/** On Vercel: short leases, renewed often, so a run whose invocation ended is resumed within minutes. */
+export const VERCEL_LEASE_MS = 3 * 60_000;
+export const VERCEL_LEASE_RENEW_MS = 30_000;
+
+export function leaseMs(env: Env = process.env): number {
+  return onVercel(env) ? VERCEL_LEASE_MS : LEASE_MS;
+}
+
+export function leaseRenewMs(env: Env = process.env): number {
+  return onVercel(env) ? VERCEL_LEASE_RENEW_MS : LEASE_RENEW_MS;
+}
+
 /** Hard limit for one execution (override with SDR_RUN_TIMEOUT_MS). The research context's signal is aborted. */
 export const DEFAULT_RUN_TIMEOUT_MS = 15 * 60_000;
+/**
+ * Default hard limit on Vercel: inside the 800 s function limit (maxDuration) with time left to save the results.
+ * SDR_RUN_TIMEOUT_MS still overrides it there; a value above about 740 s leaves a run no time to save before the
+ * platform ends the invocation.
+ */
+export const VERCEL_RUN_TIMEOUT_MS = 700_000;
 
-export function runTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+export function runTimeoutMs(env: Env = process.env): number {
   const v = Number(env.SDR_RUN_TIMEOUT_MS);
-  return Number.isFinite(v) && v > 0 ? v : DEFAULT_RUN_TIMEOUT_MS;
+  if (Number.isFinite(v) && v > 0) return v;
+  return onVercel(env) ? VERCEL_RUN_TIMEOUT_MS : DEFAULT_RUN_TIMEOUT_MS;
 }
 
 /**
@@ -72,11 +103,29 @@ export function softDeadlineAt(startedAtMs: number, limitMs: number): number {
 }
 /** Ad-hoc runs left `queued` this long without an executor are treated as orphaned (process died before start). */
 const ORPHANED_QUEUED_MS = 30_000;
+/** On Vercel: also covers runs deliberately left queued for a fresh invocation (cron runs every minute). */
+export const VERCEL_ORPHANED_QUEUED_MS = 90_000;
+
+export function orphanedQueuedMs(env: Env = process.env): number {
+  return onVercel(env) ? VERCEL_ORPHANED_QUEUED_MS : ORPHANED_QUEUED_MS;
+}
+
+/**
+ * On Vercel: a run whose last attempts were all interrupted (its invocation ended before the run could finish) is
+ * resumed automatically until this many interrupted attempts in a row, then ends `failed` with GAVE_UP_REASON instead
+ * of looping forever. A manual retry starts a new streak: the given-up attempt is closed with GAVE_UP_ATTEMPT_ERROR, not
+ * INTERRUPTED_ERROR, so interruptedStreak stops counting there.
+ */
+export const MAX_INTERRUPTED_ATTEMPTS = 3;
+export const GAVE_UP_REASON = `Research was interrupted ${MAX_INTERRUPTED_ATTEMPTS} times in a row before it could finish, so it was not restarted again. Retry this run.`;
+const GAVE_UP_ERROR = `Gave up after ${MAX_INTERRUPTED_ATTEMPTS} interrupted attempts in a row`;
 
 /** Status reason when live research cannot run (no ANTHROPIC_API_KEY): Setup needed. */
 export const NO_PROVIDER_REASON = SEARCH_NOT_CONFIGURED_REASON;
 export const RESUMED_REASON = "Resumed after the app restarted";
-const INTERRUPTED_ERROR = "Interrupted: the app stopped during this run.";
+export const INTERRUPTED_ERROR = "Interrupted: the app stopped during this run.";
+/** Error of the attempt a give-up closed. Differs from INTERRUPTED_ERROR on purpose: it ends the interruption streak. */
+export const GAVE_UP_ATTEMPT_ERROR = `${INTERRUPTED_ERROR} ${GAVE_UP_ERROR}, so it was not restarted again.`;
 
 export interface RunRow {
   id: string;
@@ -387,6 +436,9 @@ function pidAlive(pid: number): boolean {
 /**
  * A running run is stale (safe to re-claim) when this process is not executing it and either its lease expired or
  * the process that claimed it is gone (or is this process, which has no task for it).
+ *
+ * On Vercel the owner's pid says nothing (every instance has its own pid space; a pid that is "gone" here may be
+ * running fine on another instance), so only the lease and this instance's own claims decide there.
  */
 export function isLeaseStale(db: DB, r: Pick<RunRow, "id" | "status" | "lease_until">, realNow: number = Date.now()): boolean {
   if (r.status !== "running") return false;
@@ -396,6 +448,7 @@ export function isLeaseStale(db: DB, r: Pick<RunRow, "id" | "status" | "lease_un
   const owner = getSetting<LeaseOwner | null>(db, ownerKey(r.id), null);
   if (!owner) return false; // unknown owner holding a valid lease: respect it
   if (owner.bootId === processBootId()) return true; // claimed by this process, which no longer runs it
+  if (onVercel()) return false; // another instance holds a valid lease
   return !pidAlive(owner.pid);
 }
 
@@ -408,16 +461,119 @@ export function closeOpenAttempts(db: DB, runId: string, at: string, error = INT
   );
 }
 
-function renewLease(db: DB, runId: string, attemptNo: number, timer: { current: ReturnType<typeof setInterval> | null }): void {
+/**
+ * Extend this attempt's lease. Returns false when the attempt no longer owns the run (another process or instance
+ * re-claimed it after the lease ran out), null when this renewal failed.
+ *
+ * A failed renewal is tried again on the next tick. Only a closed database (tests, shutdown) stops the timer. With
+ * Turso every statement is a network round trip and writers contend (SQLITE_BUSY, a long transaction aborted), so one
+ * transient error must not end the renewals for the rest of the attempt: other instances judge staleness only by
+ * `lease_until`, and the lost-lease check in the same timer would stop too, so the run would be executed twice.
+ */
+function renewLease(db: DB, runId: string, attemptNo: number, timer: { current: ReturnType<typeof setInterval> | null }): boolean | null {
   try {
-    db.prepare(`UPDATE runs SET lease_until = ? WHERE id = ? AND status = 'running' AND attempt_count = ?`).run(
-      new Date(Date.now() + LEASE_MS).toISOString(),
+    const res = db.prepare(`UPDATE runs SET lease_until = ? WHERE id = ? AND status = 'running' AND attempt_count = ?`).run(
+      new Date(Date.now() + leaseMs()).toISOString(),
       runId,
       attemptNo,
     );
-  } catch {
-    if (timer.current) clearInterval(timer.current); // database closed (tests / shutdown)
+    return res.changes > 0;
+  } catch (e) {
+    if (db.open === false) {
+      if (timer.current) clearInterval(timer.current); // database closed (tests / shutdown): nothing left to renew
+      return null;
+    }
+    console.warn(
+      `[run ${runId}] attempt ${attemptNo} could not renew its lease; trying again in ${Math.round(leaseRenewMs() / 1000)} s:`,
+      renewalErrorText(e),
+    );
+    return null;
   }
+}
+
+/** Short text for a failed renewal: the error code and message, without URL paths / query strings or token values. */
+function renewalErrorText(e: unknown): string {
+  const code = e && typeof e === "object" ? (e as { code?: unknown }).code : undefined;
+  const msg = truncate(
+    errMessage(e)
+      .replace(/\b((?:libsql|https?|wss?):\/\/[^\s/?#"'`]+)[^\s"'`]*/gi, "$1")
+      .replace(/\b(Bearer)\s+[^\s"'`,;]+/gi, "$1 [redacted]")
+      .replace(/\b(auth_?token|access_?token|token)(["']?\s*[:=]\s*["']?)[^\s"'`,;&]+/gi, "$1$2[redacted]")
+      .replace(/\s+/g, " ")
+      .trim(),
+    200,
+  );
+  return typeof code === "string" && code && !msg.includes(code) ? `${code}: ${msg}` : msg;
+}
+
+/* ------------------------------------------------------------------ */
+/* Atomic claims and the interruption cap                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Number of interrupted attempts in a row this run would have if its current attempt (a stale `running` one) counts as
+ * interrupted too: 1 + the attempts just before it that ended with INTERRUPTED_ERROR. Any other ending (finished, or
+ * GAVE_UP_ATTEMPT_ERROR from an earlier give-up) ends the streak.
+ */
+export function interruptedStreak(db: DB, r: Pick<RunRow, "id" | "attempt_count">): number {
+  const earlier = db
+    .prepare(`SELECT status, error FROM run_attempts WHERE run_id = ? AND attempt_no < ? ORDER BY attempt_no DESC LIMIT ?`)
+    .all(r.id, Number(r.attempt_count ?? 0), MAX_INTERRUPTED_ATTEMPTS) as { status: RunStatus; error: string | null }[];
+  let n = 1;
+  for (const a of earlier) {
+    if (a.status !== "failed" || a.error !== INTERRUPTED_ERROR) break;
+    n++;
+  }
+  return n;
+}
+
+/** On Vercel only: whether a stale run has been interrupted too often to be resumed again. */
+function shouldGiveUp(db: DB, r: Pick<RunRow, "id" | "attempt_count">): boolean {
+  return onVercel() && interruptedStreak(db, r) >= MAX_INTERRUPTED_ATTEMPTS;
+}
+
+/**
+ * End a stale run `failed` (GAVE_UP_REASON) instead of resuming it. Conditional on the row being exactly as read, so a
+ * run another instance re-claimed or finished meanwhile is left alone. Call inside a transaction. True if changed.
+ */
+function giveUpStale(db: DB, r: Pick<RunRow, "id" | "attempt_count" | "lease_until">, at: string): boolean {
+  const res = db
+    .prepare(
+      `UPDATE runs SET status = 'failed', status_reason = ?, last_error = ?, lease_until = NULL, finished_at = ?, updated_at = ?
+       WHERE id = ? AND status = 'running' AND attempt_count = ? AND lease_until IS ?`,
+    )
+    .run(GAVE_UP_REASON, GAVE_UP_ERROR, at, at, r.id, r.attempt_count, r.lease_until);
+  if (res.changes !== 1) return false;
+  // Not INTERRUPTED_ERROR: this attempt ends the streak, so a manual retry gets a fresh allowance.
+  closeOpenAttempts(db, r.id, at, GAVE_UP_ATTEMPT_ERROR);
+  audit(db, "run", r.id, "gave_up", { interruptedAttempts: MAX_INTERRUPTED_ATTEMPTS });
+  return true;
+}
+
+/**
+ * Atomically claim a run for a new attempt, from a snapshot of its row that the caller judged claimable (queued /
+ * defined, or running with a stale lease). The UPDATE matches only if status, attempt count and lease are still exactly
+ * as in the snapshot, so of two claimers that read the same row only one gets `changes === 1`; the other gets null and
+ * writes nothing. Call inside a transaction (claimRun does).
+ */
+export function claimRunRow(db: DB, row: RunRow, at: string): { row: RunRow; attemptNo: number } | null {
+  const maxNo = (db.prepare(`SELECT COALESCE(MAX(attempt_no), 0) AS n FROM run_attempts WHERE run_id = ?`).get(row.id) as { n: number }).n;
+  const attemptNo = Math.max(Number(row.attempt_count ?? 0), Number(maxNo)) + 1;
+  const res = db
+    .prepare(
+      `UPDATE runs SET status = 'running', status_reason = NULL, attempt_count = ?, started_at = ?, finished_at = NULL,
+         lease_until = ?, updated_at = ?
+       WHERE id = ? AND status = ? AND attempt_count = ? AND lease_until IS ?`,
+    )
+    .run(attemptNo, at, new Date(Date.now() + leaseMs()).toISOString(), at, row.id, row.status, row.attempt_count, row.lease_until);
+  if (res.changes !== 1) return null;
+  if (row.status === "running") closeOpenAttempts(db, row.id, at);
+  db.prepare(
+    `INSERT INTO run_attempts (id, run_id, attempt_no, status, provider, queries_json, error, started_at, finished_at)
+     VALUES (?, ?, ?, 'running', NULL, NULL, NULL, ?, NULL)`,
+  ).run(newId("ratt"), row.id, attemptNo, at);
+  setSetting(db, ownerKey(row.id), { pid: process.pid, bootId: processBootId(), at } satisfies LeaseOwner);
+  return { row: getRunRow(db, row.id)!, attemptNo };
 }
 
 /* ------------------------------------------------------------------ */
@@ -471,10 +627,12 @@ export function runInProcess(db: DB, runId: string, opts?: { now?: Date }): Prom
 
 /**
  * Start executing a run in the background (in-process, lease-protected so it never runs twice concurrently).
- * Returns immediately; status is persisted as the run progresses.
+ * Returns immediately; status is persisted as the run progresses. On Vercel the task is registered with next/server
+ * `after()` so the invocation stays alive until it settles (platform.ts keepAlive; a no-op outside a request).
  */
 export function startRun(db: DB, runId: string): void {
-  void runInProcess(db, runId);
+  const p = runInProcess(db, runId);
+  keepAlive(p);
 }
 
 /** Retry one failed/pending/blocked run without touching successful ones. */
@@ -513,32 +671,58 @@ export function resumeOrphanedRuns(db: DB, realNow: number = Date.now()): string
   for (const r of rows) {
     if (isRunInProcess(db, r.id)) continue;
     if (r.status === "running" && isLeaseStale(db, r, realNow)) {
-      requeueStale(db, r, new Date(realNow).toISOString());
+      // Not re-queued: another process / instance resumed or finished it first, or (Vercel) it was given up.
+      if (!requeueStale(db, r, new Date(realNow).toISOString())) continue;
       startRun(db, r.id);
-      started.push(r.id);
-    } else if (r.status === "queued" && realNow - Date.parse(r.updated_at) > ORPHANED_QUEUED_MS) {
+    } else if (r.status === "queued" && realNow - Date.parse(r.updated_at) > orphanedQueuedMs()) {
       startRun(db, r.id);
-      started.push(r.id);
-    }
+    } else continue;
+    // The claim is synchronous: report only runs this process actually claimed (another instance may have won).
+    if (isRunExecutingHere(db, r.id)) started.push(r.id);
   }
   return started;
 }
 
-/** Put a stale running run back in the queue (closing its interrupted attempt). Returns true if changed. */
-export function requeueStale(db: DB, r: Pick<RunRow, "id">, at: string): boolean {
-  return db
+/**
+ * Put a stale running run back in the queue (closing its interrupted attempt). Returns true if re-queued.
+ *
+ * With a full row snapshot (attempt_count and lease_until present) the update is conditional on the row still being
+ * exactly as read, so a run whose owner renewed its lease meanwhile, or that another instance already re-claimed, is
+ * left alone. On Vercel a run interrupted MAX_INTERRUPTED_ATTEMPTS times in a row is ended `failed` instead (false).
+ */
+export function requeueStale(
+  db: DB,
+  r: Pick<RunRow, "id"> & Partial<Pick<RunRow, "attempt_count" | "lease_until">>,
+  at: string,
+): boolean {
+  let gaveUp = false;
+  const requeued = db
     .transaction(() => {
-      const res = db
-        .prepare(
-          `UPDATE runs SET status = 'queued', status_reason = ?, lease_until = NULL, updated_at = ? WHERE id = ? AND status = 'running'`,
-        )
-        .run(RESUMED_REASON, at, r.id);
+      const snapshot = r.attempt_count !== undefined && r.lease_until !== undefined;
+      if (snapshot && shouldGiveUp(db, { id: r.id, attempt_count: r.attempt_count! })) {
+        gaveUp = giveUpStale(db, { id: r.id, attempt_count: r.attempt_count!, lease_until: r.lease_until! }, at);
+        return false;
+      }
+      const res = snapshot
+        ? db
+            .prepare(
+              `UPDATE runs SET status = 'queued', status_reason = ?, lease_until = NULL, updated_at = ?
+               WHERE id = ? AND status = 'running' AND attempt_count = ? AND lease_until IS ?`,
+            )
+            .run(RESUMED_REASON, at, r.id, r.attempt_count!, r.lease_until!)
+        : db
+            .prepare(
+              `UPDATE runs SET status = 'queued', status_reason = ?, lease_until = NULL, updated_at = ? WHERE id = ? AND status = 'running'`,
+            )
+            .run(RESUMED_REASON, at, r.id);
       if (res.changes === 0) return false;
       closeOpenAttempts(db, r.id, at);
       audit(db, "run", r.id, "resumed", { reason: "stale lease" });
       return true;
     })
     .immediate();
+  if (gaveUp) afterRunSafely(db, r.id);
+  return requeued;
 }
 
 /**
@@ -557,9 +741,14 @@ export function markRunBriefReady(
   const now = (o.now ?? new Date()).toISOString();
   db.transaction(() => {
     const nextStatus = row.status === "needs_selection" ? (o.status ?? "succeeded") : row.status;
-    db.prepare(
-      `UPDATE runs SET status = ?, status_reason = CASE WHEN ? THEN ? ELSE status_reason END, output_brief_id = ?, updated_at = ? WHERE id = ?`,
-    ).run(nextStatus, row.status === "needs_selection" ? 1 : 0, o.statusReason ?? null, o.briefId, now, runId);
+    // Conditional on the status read above: a run re-queued or claimed meanwhile (another request, the cron) is left alone.
+    const res = db
+      .prepare(
+        `UPDATE runs SET status = ?, status_reason = CASE WHEN ? THEN ? ELSE status_reason END, output_brief_id = ?, updated_at = ?
+         WHERE id = ? AND status = ?`,
+      )
+      .run(nextStatus, row.status === "needs_selection" ? 1 : 0, o.statusReason ?? null, o.briefId, now, runId, row.status);
+    if (res.changes === 0) return;
     recordSufficiency(db, runId, o.briefId, o.sufficientForDiscovery, nextStatus, now);
     audit(db, "run", runId, "brief_ready", { briefId: o.briefId, status: nextStatus });
   }).immediate();
@@ -646,28 +835,24 @@ interface Outcome {
 
 /** Claim a run for execution: queued/defined, or running with a stale lease. Returns null when not claimable. */
 function claimRun(db: DB, runId: string, now: Date): { row: RunRow; attemptNo: number } | null {
-  return db
+  let gaveUp = false;
+  const claimed = db
     .transaction(() => {
       const row = getRunRow(db, runId);
       if (!row) return null;
-      const claimable = row.status === "queued" || row.status === "defined" || (row.status === "running" && isLeaseStale(db, row));
+      const stale = row.status === "running" && isLeaseStale(db, row);
+      const claimable = row.status === "queued" || row.status === "defined" || stale;
       if (!claimable) return null;
       const at = now.toISOString();
-      if (row.status === "running") closeOpenAttempts(db, runId, at);
-      const maxNo = (db.prepare(`SELECT COALESCE(MAX(attempt_no), 0) AS n FROM run_attempts WHERE run_id = ?`).get(runId) as { n: number }).n;
-      const attemptNo = Math.max(Number(row.attempt_count ?? 0), Number(maxNo)) + 1;
-      db.prepare(
-        `UPDATE runs SET status = 'running', status_reason = NULL, attempt_count = ?, started_at = ?, finished_at = NULL,
-           lease_until = ?, updated_at = ? WHERE id = ?`,
-      ).run(attemptNo, at, new Date(Date.now() + LEASE_MS).toISOString(), at, runId);
-      db.prepare(
-        `INSERT INTO run_attempts (id, run_id, attempt_no, status, provider, queries_json, error, started_at, finished_at)
-         VALUES (?, ?, ?, 'running', NULL, NULL, NULL, ?, NULL)`,
-      ).run(newId("ratt"), runId, attemptNo, at);
-      setSetting(db, ownerKey(runId), { pid: process.pid, bootId: processBootId(), at } satisfies LeaseOwner);
-      return { row: getRunRow(db, runId)!, attemptNo };
+      if (stale && shouldGiveUp(db, row)) {
+        gaveUp = giveUpStale(db, row, at);
+        return null;
+      }
+      return claimRunRow(db, row, at);
     })
     .immediate();
+  if (gaveUp) afterRunSafely(db, runId);
+  return claimed;
 }
 
 /** Execute a run to completion (awaitable; used by startRun, the batch runner and tests). */
@@ -682,14 +867,23 @@ export async function executeRun(db: DB, runId: string, opts?: { now?: Date }): 
   const { row, attemptNo } = claimed;
   const key = taskKey(db, runId);
   executing().add(key);
+  const claimedAtMs = Date.now();
+  const controller = new AbortController();
 
   const timer: { current: ReturnType<typeof setInterval> | null } = { current: null };
-  timer.current = setInterval(() => renewLease(db, runId, attemptNo, timer), LEASE_RENEW_MS);
+  timer.current = setInterval(() => {
+    const owned = renewLease(db, runId, attemptNo, timer);
+    // On Vercel another instance re-claims a run whose lease ran out (e.g. this instance was paused): stop researching
+    // for an attempt whose results would be discarded as superseded.
+    if (owned === false && onVercel() && !controller.signal.aborted) {
+      console.warn(`[run ${runId}] attempt ${attemptNo} lost its lease to another instance; stopping it`);
+      controller.abort();
+    }
+  }, leaseRenewMs());
   timer.current.unref?.();
 
   let providerName = "none";
   let outcome: Outcome;
-  const controller = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | null = null;
   try {
     const research = getResearchProvider();
@@ -761,11 +955,10 @@ export async function executeRun(db: DB, runId: string, opts?: { now?: Date }): 
     executing().delete(key);
   }
 
-  try {
-    afterRun(db, runId);
-  } catch (e) {
-    console.error(`[run ${runId}] post-run bookkeeping failed`, e);
-  }
+  // On Vercel this invocation has been busy at least since the claim: dependents re-queued now start here only if a
+  // whole run still fits before maxDuration; otherwise they stay queued for the next resume (cron or page poll), which
+  // starts them in a fresh invocation.
+  afterRunSafely(db, runId, { startDependents: !onVercel() || fitsInInvocation(claimedAtMs, runTimeoutMs()) });
   const v = getRunView(db, runId);
   if (!v) throw new RunStateError("not_found", `Run ${runId} not found`);
   return v;
@@ -916,7 +1109,9 @@ function asProviderError(e: unknown): ProviderError | null {
 /** Plain wording per error kind, used only when a provider error carries no message of its own. */
 const KIND_MESSAGE: Record<ProviderErrorKind, string> = {
   not_configured: NO_PROVIDER_REASON,
-  auth: "Anthropic rejected ANTHROPIC_API_KEY — check the key in .env.local",
+  get auth() {
+    return rejectedKeyMessage(hostingFromEnv(process.env)); // ".env.local" locally, the Vercel project's settings on Vercel
+  },
   permission: "This Anthropic API key can't run Claude web search — check the key's workspace, ANTHROPIC_MODEL and the organization's web search setting",
   rate_limit: "Claude rate limit reached — retry in a minute",
   network: "Couldn't reach the Anthropic API — check the connection, then retry",
@@ -956,36 +1151,38 @@ function finishRun(db: DB, runId: string, attemptNo: number, providerName: strin
     const res = db
       .prepare(
         `UPDATE runs SET
-           status = @status,
-           status_reason = @reason,
-           mode = COALESCE(@mode, mode),
-           provider = @provider,
-           queries_json = COALESCE(@queries, queries_json),
-           criteria_json = COALESCE(@criteria, criteria_json),
-           output_brief_id = COALESCE(@brief, output_brief_id),
-           saved_search_id = COALESCE(@search, saved_search_id),
-           reference_brief_id = COALESCE(@ref, reference_brief_id),
-           last_error = @error,
-           finished_at = @at,
+           status = ?,
+           status_reason = ?,
+           mode = COALESCE(?, mode),
+           provider = ?,
+           queries_json = COALESCE(?, queries_json),
+           criteria_json = COALESCE(?, criteria_json),
+           output_brief_id = COALESCE(?, output_brief_id),
+           saved_search_id = COALESCE(?, saved_search_id),
+           reference_brief_id = COALESCE(?, reference_brief_id),
+           last_error = ?,
+           finished_at = ?,
            lease_until = NULL,
-           updated_at = @at
-         WHERE id = @id AND status = 'running' AND attempt_count = @attemptNo`,
+           updated_at = ?
+         WHERE id = ? AND status = 'running' AND attempt_count = ?`,
       )
-      .run({
-        id: runId,
-        attemptNo,
-        status: o.status,
-        reason: o.statusReason,
-        mode: o.mode ?? null,
-        provider: providerName,
-        queries: o.queries ? JSON.stringify(o.queries) : null,
-        criteria: o.criteria ? JSON.stringify(o.criteria) : null,
-        brief: o.outputBriefId ?? null,
-        search: o.savedSearchId ?? null,
-        ref: o.referenceBriefId ?? null,
-        error: o.error,
-        at,
-      });
+      // Positional only (docs/vercel/DESIGN.md §1): one value per ?, in statement order.
+      .run(
+        o.status, // status
+        o.statusReason, // status_reason
+        o.mode ?? null, // mode
+        providerName, // provider
+        o.queries ? JSON.stringify(o.queries) : null, // queries_json
+        o.criteria ? JSON.stringify(o.criteria) : null, // criteria_json
+        o.outputBriefId ?? null, // output_brief_id
+        o.savedSearchId ?? null, // saved_search_id
+        o.referenceBriefId ?? null, // reference_brief_id
+        o.error ?? null, // last_error
+        at, // finished_at
+        at, // updated_at
+        runId, // WHERE id
+        attemptNo, // AND attempt_count
+      );
     const current = res.changes > 0;
     db.prepare(
       `UPDATE run_attempts SET status = ?, provider = ?, queries_json = ?, error = ?, finished_at = ? WHERE run_id = ? AND attempt_no = ?`,
@@ -1015,12 +1212,23 @@ function finishRun(db: DB, runId: string, attemptNo: number, providerName: strin
   }).immediate();
 }
 
-/** After a run finishes: re-queue blocked dependents of a company run, then refresh the batch status. */
-function afterRun(db: DB, runId: string): void {
+/**
+ * After a run finishes: re-queue blocked dependents of a company run, then refresh the batch status.
+ * `startDependents: false` (Vercel, late in an invocation) re-queues them without starting them here.
+ */
+function afterRun(db: DB, runId: string, o: { startDependents?: boolean } = {}): void {
   const r = getRunRow(db, runId);
   if (!r) return;
-  if (r.kind === "company_research") requeueDependents(db, r);
+  if (r.kind === "company_research") requeueDependents(db, r, o.startDependents ?? true);
   if (r.batch_id) refreshBatchStatus(db, r.batch_id);
+}
+
+function afterRunSafely(db: DB, runId: string, o: { startDependents?: boolean } = {}): void {
+  try {
+    afterRun(db, runId, o);
+  } catch (e) {
+    console.error(`[run ${runId}] post-run bookkeeping failed`, e);
+  }
 }
 
 /**
@@ -1028,7 +1236,7 @@ function afterRun(db: DB, runId: string): void {
  * searched saved records because no provider was configured, now that this run used a live provider.
  * Succeeded dependents are never re-run.
  */
-function requeueDependents(db: DB, dep: RunRow): string[] {
+function requeueDependents(db: DB, dep: RunRow, startNow = true): string[] {
   if (!dep.output_brief_id || dep.status === "defined" || dep.status === "needs_selection" || isActiveStatus(dep.status)) return [];
   if (!FINISHED_STATUSES.includes(dep.status)) return [];
   if (effectiveSufficiency(db, dep) === false) return [];
@@ -1055,7 +1263,7 @@ function requeueDependents(db: DB, dep: RunRow): string[] {
       }
     }
   }).immediate();
-  for (const id of requeued) startRun(db, id);
+  if (startNow) for (const id of requeued) startRun(db, id);
   return requeued;
 }
 

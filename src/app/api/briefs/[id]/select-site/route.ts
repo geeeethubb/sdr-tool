@@ -7,6 +7,8 @@ import { BriefSelectionError, selectBriefSite } from "@/lib/research/company";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel: discovery runs re-queued by a site choice start here and are kept alive with after() (docs/vercel/DESIGN.md §2).
+export const maxDuration = 800;
 
 const schema: z.ZodType<SelectSiteRequest> = z.object({ facilityId: z.string().trim().min(1, "Choose a site") });
 

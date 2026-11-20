@@ -74,23 +74,23 @@ export function upsertSource(db: DB, s: SourceInput): string {
   }
   db.prepare(
     `INSERT INTO sources (id, url, title, domain, provider, provenance, published_at, retrieved_at, snippet, created_at)
-     VALUES (@id, @url, @title, @domain, @provider, @provenance, @publishedAt, @retrievedAt, @snippet, @createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(url) DO UPDATE SET
        title = COALESCE(sources.title, excluded.title),
        snippet = COALESCE(sources.snippet, excluded.snippet),
        published_at = COALESCE(sources.published_at, excluded.published_at)`,
-  ).run({
-    id,
-    url: s.url,
-    title: s.title ? truncate(squish(s.title), 300) : null,
-    domain,
-    provider: s.provider,
-    provenance: s.provenance,
-    publishedAt: s.publishedAt ?? null,
-    retrievedAt: s.retrievedAt,
-    snippet: s.snippet ? truncate(squish(s.snippet), 1000) : null,
-    createdAt: nowIso(),
-  });
+  ).run(
+    id, // id
+    s.url, // url
+    s.title ? truncate(squish(s.title), 300) : null, // title
+    domain, // domain
+    s.provider, // provider
+    s.provenance, // provenance
+    s.publishedAt ?? null, // published_at
+    s.retrievedAt, // retrieved_at
+    s.snippet ? truncate(squish(s.snippet), 1000) : null, // snippet
+    nowIso(), // created_at
+  );
   return (db.prepare(`SELECT id FROM sources WHERE url = ?`).get(s.url) as { id: string }).id;
 }
 
@@ -454,42 +454,42 @@ export function upsertFacility(db: DB, f: FacilityInput): string {
     }
     db.prepare(
       `UPDATE facilities SET
-         operator_org_id = COALESCE(operator_org_id, @operatorOrgId),
-         brand_org_id = COALESCE(brand_org_id, @brandOrgId),
-         parent_org_id = COALESCE(parent_org_id, @parentOrgId),
-         address_line = COALESCE(address_line, @addressLine),
-         city = COALESCE(city, @city),
-         state = COALESCE(state, @state),
-         zip = COALESCE(zip, @zip),
-         lat = COALESCE(lat, @lat),
-         lng = COALESCE(lng, @lng),
-         website = COALESCE(website, @website),
-         facility_type = @type,
-         facility_type_status = @typeStatus,
-         provenance = @provenance,
-         is_demo = @isDemo,
-         first_researched_at = COALESCE(first_researched_at, @researchedAt),
-         updated_at = @now
-       WHERE id = @id`,
-    ).run({
-      id: existingId,
-      operatorOrgId: f.operatorOrgId ?? null,
-      brandOrgId: f.brandOrgId ?? null,
-      parentOrgId: f.parentOrgId ?? null,
-      addressLine: f.addressLine ?? null,
-      city: f.city ?? null,
-      state: f.state ?? null,
-      zip: f.zip ?? null,
-      lat: f.lat ?? null,
-      lng: f.lng ?? null,
-      website: f.website ?? null,
-      type,
-      typeStatus,
-      provenance: strongerProvenance(cur.provenance as Provenance, f.provenance),
-      isDemo: Number(cur.is_demo) === 1 && (f.isDemo ?? false) ? 1 : 0,
-      researchedAt: f.researchedAt ?? null,
-      now,
-    });
+         operator_org_id = COALESCE(operator_org_id, ?),
+         brand_org_id = COALESCE(brand_org_id, ?),
+         parent_org_id = COALESCE(parent_org_id, ?),
+         address_line = COALESCE(address_line, ?),
+         city = COALESCE(city, ?),
+         state = COALESCE(state, ?),
+         zip = COALESCE(zip, ?),
+         lat = COALESCE(lat, ?),
+         lng = COALESCE(lng, ?),
+         website = COALESCE(website, ?),
+         facility_type = ?,
+         facility_type_status = ?,
+         provenance = ?,
+         is_demo = ?,
+         first_researched_at = COALESCE(first_researched_at, ?),
+         updated_at = ?
+       WHERE id = ?`,
+    ).run(
+      f.operatorOrgId ?? null, // operator_org_id
+      f.brandOrgId ?? null, // brand_org_id
+      f.parentOrgId ?? null, // parent_org_id
+      f.addressLine ?? null, // address_line
+      f.city ?? null, // city
+      f.state ?? null, // state
+      f.zip ?? null, // zip
+      f.lat ?? null, // lat
+      f.lng ?? null, // lng
+      f.website ?? null, // website
+      type, // facility_type
+      typeStatus, // facility_type_status
+      strongerProvenance(cur.provenance as Provenance, f.provenance), // provenance
+      Number(cur.is_demo) === 1 && (f.isDemo ?? false) ? 1 : 0, // is_demo
+      f.researchedAt ?? null, // first_researched_at
+      now, // updated_at
+      existingId, // WHERE id
+    );
     return existingId;
   }
   const { addressKey, orgCityKey } = facilityKeys(f);
@@ -505,30 +505,31 @@ export function upsertFacility(db: DB, f: FacilityInput): string {
   db.prepare(
     `INSERT INTO facilities (id, dedupe_key, name, operator_org_id, brand_org_id, parent_org_id, address_line, city, state, zip, lat, lng,
        facility_type, facility_type_status, timezone, website, provenance, is_demo, first_researched_at, created_at, updated_at)
-     VALUES (@id, @key, @name, @operatorOrgId, @brandOrgId, @parentOrgId, @addressLine, @city, @state, @zip, @lat, @lng,
-       @type, @typeStatus, @timezone, @website, @provenance, @isDemo, @researchedAt, @now, @now)`,
-  ).run({
-    id,
-    key,
-    name: squish(f.name),
-    operatorOrgId: f.operatorOrgId ?? null,
-    brandOrgId: f.brandOrgId ?? null,
-    parentOrgId: f.parentOrgId ?? null,
-    addressLine: f.addressLine ?? null,
-    city: f.city ?? null,
-    state: f.state ?? null,
-    zip: f.zip ?? null,
-    lat: f.lat ?? null,
-    lng: f.lng ?? null,
-    type: f.facilityType ?? TYPE_UNSET,
-    typeStatus: f.facilityTypeStatus ?? "hypothesis",
-    timezone: f.timezone ?? "America/Los_Angeles",
-    website: f.website ?? null,
-    provenance: f.provenance,
-    isDemo: f.isDemo ? 1 : 0,
-    researchedAt: f.researchedAt ?? null,
-    now,
-  });
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+       ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id, // id
+    key, // dedupe_key
+    squish(f.name), // name
+    f.operatorOrgId ?? null, // operator_org_id
+    f.brandOrgId ?? null, // brand_org_id
+    f.parentOrgId ?? null, // parent_org_id
+    f.addressLine ?? null, // address_line
+    f.city ?? null, // city
+    f.state ?? null, // state
+    f.zip ?? null, // zip
+    f.lat ?? null, // lat
+    f.lng ?? null, // lng
+    f.facilityType ?? TYPE_UNSET, // facility_type
+    f.facilityTypeStatus ?? "hypothesis", // facility_type_status
+    f.timezone ?? "America/Los_Angeles", // timezone
+    f.website ?? null, // website
+    f.provenance, // provenance
+    f.isDemo ? 1 : 0, // is_demo
+    f.researchedAt ?? null, // first_researched_at
+    now, // created_at
+    now, // updated_at
+  );
   // Never a silent merge: record the possible duplicate (the revalidation pass keeps, re-points or drops it and puts
   // the newer, uncurated record under Needs review).
   const link = db.prepare(
@@ -657,60 +658,61 @@ export function upsertContact(db: DB, c: ContactInput): string {
   if (existing) {
     db.prepare(
       `UPDATE contacts SET
-         title = COALESCE(title, @title),
-         target_role = COALESCE(target_role, @targetRole),
-         role_category = CASE WHEN role_category = 'other' THEN @roleCategory ELSE role_category END,
-         email = COALESCE(email, @email),
-         email_status = COALESCE(email_status, @emailStatus),
-         apollo_person_id = COALESCE(apollo_person_id, @apolloPersonId),
-         evidence_id = COALESCE(evidence_id, @evidenceId),
-         referred_by_contact_id = COALESCE(referred_by_contact_id, @referredByContactId),
-         referred_by_text = COALESCE(referred_by_text, @referredByText),
-         referral_activity_id = COALESCE(referral_activity_id, @referralActivityId),
-         updated_at = @now
-       WHERE id = @id`,
-    ).run({
-      id: existing.id,
-      title: c.title ?? null,
-      targetRole: c.targetRole ?? null,
-      roleCategory: c.roleCategory ?? "other",
-      email: c.email ?? null,
-      emailStatus: c.emailStatus ?? null,
-      apolloPersonId: c.apolloPersonId ?? null,
-      evidenceId: c.evidenceId ?? null,
-      referredByContactId: c.referredByContactId ?? null,
-      referredByText: c.referredByText ?? null,
-      referralActivityId: c.referralActivityId ?? null,
-      now,
-    });
+         title = COALESCE(title, ?),
+         target_role = COALESCE(target_role, ?),
+         role_category = CASE WHEN role_category = 'other' THEN ? ELSE role_category END,
+         email = COALESCE(email, ?),
+         email_status = COALESCE(email_status, ?),
+         apollo_person_id = COALESCE(apollo_person_id, ?),
+         evidence_id = COALESCE(evidence_id, ?),
+         referred_by_contact_id = COALESCE(referred_by_contact_id, ?),
+         referred_by_text = COALESCE(referred_by_text, ?),
+         referral_activity_id = COALESCE(referral_activity_id, ?),
+         updated_at = ?
+       WHERE id = ?`,
+    ).run(
+      c.title ?? null, // title
+      c.targetRole ?? null, // target_role
+      c.roleCategory ?? "other", // role_category
+      c.email ?? null, // email
+      c.emailStatus ?? null, // email_status
+      c.apolloPersonId ?? null, // apollo_person_id
+      c.evidenceId ?? null, // evidence_id
+      c.referredByContactId ?? null, // referred_by_contact_id
+      c.referredByText ?? null, // referred_by_text
+      c.referralActivityId ?? null, // referral_activity_id
+      now, // updated_at
+      existing.id, // WHERE id
+    );
     return existing.id;
   }
   const id = newId("ct");
   db.prepare(
     `INSERT INTO contacts (id, dedupe_key, facility_id, org_id, full_name, title, target_role, role_category, status, provenance, evidence_id,
        referred_by_contact_id, referred_by_text, referral_activity_id, email, email_status, apollo_person_id, notes, created_at, updated_at)
-     VALUES (@id, @key, @facilityId, @orgId, @fullName, @title, @targetRole, @roleCategory, 'active', @provenance, @evidenceId,
-       @referredByContactId, @referredByText, @referralActivityId, @email, @emailStatus, @apolloPersonId, @notes, @now, @now)`,
-  ).run({
-    id,
-    key,
-    facilityId: c.facilityId,
-    orgId: c.orgId ?? null,
-    fullName: c.fullName ? squish(c.fullName) : null,
-    title: c.title ? squish(c.title) : null,
-    targetRole: c.targetRole ? squish(c.targetRole) : null,
-    roleCategory: c.roleCategory ?? "other",
-    provenance: c.provenance,
-    evidenceId: c.evidenceId ?? null,
-    referredByContactId: c.referredByContactId ?? null,
-    referredByText: c.referredByText ?? null,
-    referralActivityId: c.referralActivityId ?? null,
-    email: c.email ?? null,
-    emailStatus: c.emailStatus ?? null,
-    apolloPersonId: c.apolloPersonId ?? null,
-    notes: c.notes ?? null,
-    now,
-  });
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?,
+       ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id, // id
+    key, // dedupe_key
+    c.facilityId, // facility_id
+    c.orgId ?? null, // org_id
+    c.fullName ? squish(c.fullName) : null, // full_name
+    c.title ? squish(c.title) : null, // title
+    c.targetRole ? squish(c.targetRole) : null, // target_role
+    c.roleCategory ?? "other", // role_category
+    c.provenance, // provenance ('active' status is literal)
+    c.evidenceId ?? null, // evidence_id
+    c.referredByContactId ?? null, // referred_by_contact_id
+    c.referredByText ?? null, // referred_by_text
+    c.referralActivityId ?? null, // referral_activity_id
+    c.email ?? null, // email
+    c.emailStatus ?? null, // email_status
+    c.apolloPersonId ?? null, // apollo_person_id
+    c.notes ?? null, // notes
+    now, // created_at
+    now, // updated_at
+  );
   return id;
 }
 

@@ -6,6 +6,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // No-op unless SDR_DB_DRIVER=libsql on Windows (npm run test:libsql): see the file.
+    setupFiles: ["tests/setup/libsql-eperm.ts"],
     pool: "forks",
     testTimeout: 30000,
     hookTimeout: 30000,

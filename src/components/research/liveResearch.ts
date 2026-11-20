@@ -2,18 +2,20 @@
  * Live research status for the UI (pure, unit-tested): Claude web search configured, Setup needed (missing key,
  * rejected key, web search turned off, unknown model), fixture data, or turned off. Settings shows the full row;
  * Research, briefs and saved searches show one actionable line that links to Settings.
+ *
+ * The wording follows where the app runs (`ProviderStatus.hosting`, src/lib/hosting.ts): locally "… .env.local, then
+ * restart the app"; on Vercel "… Vercel → Project → Settings → Environment Variables, then redeploy".
  */
 import type { ProviderStatus } from "@/lib/api-types";
 import { fmtShortDate } from "@/lib/client/format";
+import { addEnvAction, fixThenRetryNote, geocoderAction, hostingOf, modelOverrideNote, removeSearchOffAction } from "@/lib/hosting";
 
 export const ANTHROPIC_KEY_ENV = "ANTHROPIC_API_KEY";
 export const ANTHROPIC_MODEL_ENV = "ANTHROPIC_MODEL";
 export const APOLLO_KEY_ENV = "APOLLO_API_KEY";
 
-/** "Add ANTHROPIC_API_KEY to .env.local, then restart the app" */
-export function addEnvAction(envVar: string): string {
-  return `Add ${envVar} to .env.local, then restart the app`;
-}
+/** "Add ANTHROPIC_API_KEY to .env.local, then restart the app" (Vercel: "… in Vercel → Project → Settings → Environment Variables, then redeploy"). */
+export { addEnvAction };
 
 export type LiveResearchKind = "ready" | "fixture" | "missing_key" | "off" | "setup_error" | "unknown";
 
@@ -36,6 +38,7 @@ function claudeLabel(model: string | null | undefined): string {
 
 export function liveResearchState(p: ProviderStatus | null | undefined): LiveResearchState {
   if (!p) return { kind: "unknown", setupNeeded: false, label: "Claude web search", model: null, action: null, error: null };
+  const hosting = hostingOf(p);
   const s = p.search;
   const model = s.model ?? null;
   if (s.provider === "fixture") {
@@ -47,9 +50,9 @@ export function liveResearchState(p: ProviderStatus | null | undefined): LiveRes
   }
   if (s.configured) return { kind: "ready", setupNeeded: false, label: claudeLabel(model), model, action: null, error: null };
   if (!s.missing && s.provider === "none" && /SEARCH_PROVIDER/.test(s.label)) {
-    return { kind: "off", setupNeeded: true, label: s.label, model, action: "Remove SEARCH_PROVIDER=none from .env.local, then restart the app", error: null };
+    return { kind: "off", setupNeeded: true, label: s.label, model, action: removeSearchOffAction(hosting), error: null };
   }
-  return { kind: "missing_key", setupNeeded: true, label: claudeLabel(model), model, action: addEnvAction(s.missing || ANTHROPIC_KEY_ENV), error: err };
+  return { kind: "missing_key", setupNeeded: true, label: claudeLabel(model), model, action: addEnvAction(s.missing || ANTHROPIC_KEY_ENV, hosting), error: err };
 }
 
 /**
@@ -91,7 +94,8 @@ const sentence = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim(
 
 export function providerRows(p: ProviderStatus): ProviderRow[] {
   const st = liveResearchState(p);
-  const modelNote = st.model ? [`Model in use: ${st.model}. ${ANTHROPIC_MODEL_ENV} in .env.local overrides it.`] : [];
+  const hosting = hostingOf(p);
+  const modelNote = st.model ? [modelOverrideNote(st.model, hosting)] : [];
   let research: ProviderRow;
   switch (st.kind) {
     case "fixture":
@@ -106,7 +110,7 @@ export function providerRows(p: ProviderStatus): ProviderRow[] {
         stateLabel: "Setup needed",
         action: null,
         error: setupErrorText(st.error),
-        notes: ["Fix this, restart the app, then retry from Research.", ...modelNote],
+        notes: [fixThenRetryNote(hosting), ...modelNote],
       };
       break;
     case "missing_key":
@@ -135,7 +139,7 @@ export function providerRows(p: ProviderStatus): ProviderRow[] {
         value: `Apollo — add ${apolloMissing}`,
         state: "optional",
         stateLabel: "Optional",
-        action: sentence(addEnvAction(apolloMissing)),
+        action: sentence(addEnvAction(apolloMissing, hosting)),
         error: null,
         notes: ["Research and calling work without it."],
       };
@@ -148,7 +152,7 @@ export function providerRows(p: ProviderStatus): ProviderRow[] {
         value: "Off",
         state: "optional",
         stateLabel: "Optional",
-        action: "Set GEOCODER=census in .env.local, then restart the app.",
+        action: geocoderAction(hosting),
         error: null,
         notes: ["Territory checks use the street address and ZIP meanwhile."],
       };

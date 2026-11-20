@@ -6,6 +6,8 @@
 import { NextResponse } from "next/server";
 import { ZodError, type ZodType } from "zod";
 import type { ApiError } from "./api-types";
+import { authMode, isAuthExemptApiPath, SETUP_REQUIRED_MESSAGE, UNAUTHORIZED_MESSAGE } from "./auth/env";
+import { hasValidSession } from "./auth/session";
 
 export class HttpError extends Error {
   constructor(
@@ -36,13 +38,31 @@ type Ctx = { params: Promise<any> };
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-/** Extra hostnames allowed in the Host header (comma-separated), for someone who deliberately exposes the pilot. */
-function allowedHostnames(): Set<string> {
+/** Vercel's system variables naming this deployment's hosts (hostnames without a scheme, per Vercel's docs). */
+const VERCEL_HOST_VARS = ["VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"] as const;
+
+/** Hostname from a Vercel host variable; tolerates a stray scheme, port or path. "" when unusable. */
+function hostnameOf(value: string | undefined): string {
+  const v = (value ?? "").trim().toLowerCase();
+  if (!v) return "";
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(v) ? v : `http://${v}`).hostname;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Hostnames allowed in the Host header: localhost, the extra names in SDR_ALLOWED_HOSTS (comma-separated, for
+ * someone who deliberately exposes the pilot or adds a custom domain) and, on Vercel, the deployment's own hosts.
+ */
+export function allowedHostnames(): Set<string> {
   const extra = (process.env.SDR_ALLOWED_HOSTS ?? "")
     .split(",")
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);
-  return new Set([...LOCAL_HOSTNAMES, ...extra]);
+  const vercel = VERCEL_HOST_VARS.map((k) => hostnameOf(process.env[k])).filter(Boolean);
+  return new Set([...LOCAL_HOSTNAMES, ...extra, ...vercel]);
 }
 
 /**
@@ -59,7 +79,7 @@ export function guardRequest(req: Request): Response | null {
     } catch {
       hostname = "";
     }
-    if (!allowedHostnames().has(hostname)) return errorJson(403, "This workbench only answers on localhost.", "forbidden");
+    if (!allowedHostnames().has(hostname)) return errorJson(403, "This workbench only answers on its configured hosts.", "forbidden");
   }
   if (req.method !== "GET" && req.method !== "HEAD") {
     const site = req.headers.get("sec-fetch-site");
@@ -79,11 +99,34 @@ export function guardRequest(req: Request): Response | null {
   return null;
 }
 
-/** Wrap a route handler: rejects non-local/cross-site requests, maps HttpError/ZodError to JSON, hides internal errors. */
+/**
+ * Sign-in re-check for an API request (defence in depth behind src/proxy.ts; DESIGN.md §3). Null when the request may
+ * proceed: no password configured locally, a path under /api/auth/ or /api/cron/ (those routes check for themselves),
+ * or a valid `sdr_session` cookie. Otherwise 401 `unauthorized`, or 503 `setup_required` on Vercel without a password.
+ */
+export function authFailure(req: Request): Response | null {
+  const mode = authMode();
+  if (mode === "open") return null;
+  let pathname = "";
+  try {
+    pathname = new URL(req.url).pathname;
+  } catch {
+    pathname = "";
+  }
+  if (isAuthExemptApiPath(pathname)) return null;
+  if (mode === "setup_required") return errorJson(503, SETUP_REQUIRED_MESSAGE, "setup_required");
+  if (hasValidSession(req.headers.get("cookie"))) return null;
+  return errorJson(401, UNAUTHORIZED_MESSAGE, "unauthorized");
+}
+
+/**
+ * Wrap a route handler: rejects non-local/cross-site requests and (when a password is configured) requests without a
+ * valid session, maps HttpError/ZodError to JSON, hides internal errors.
+ */
 export function handle<C extends Ctx = Ctx>(fn: (req: Request, ctx: C) => Promise<Response> | Response) {
   return async (req: Request, ctx: C): Promise<Response> => {
     try {
-      const blocked = guardRequest(req);
+      const blocked = guardRequest(req) ?? authFailure(req);
       if (blocked) return blocked;
       return await fn(req, ctx);
     } catch (e) {
@@ -108,10 +151,11 @@ export async function readJson<T>(req: Request, schema: ZodType<T>): Promise<T> 
 
 /**
  * Current time for a request. Tests may set `x-sdr-now: <ISO>` when SDR_ALLOW_CLOCK_OVERRIDE=1
- * (e.g. to fast-forward to a callback's due time). Never enabled in normal use.
+ * (e.g. to fast-forward to a callback's due time). Never enabled in normal use, and ignored on Vercel (VERCEL set):
+ * a deployed app must never let a request header move its clock.
  */
 export function requestNow(req: Request): Date {
-  if (process.env.SDR_ALLOW_CLOCK_OVERRIDE === "1") {
+  if (process.env.SDR_ALLOW_CLOCK_OVERRIDE === "1" && !process.env.VERCEL) {
     const h = req.headers.get("x-sdr-now");
     if (h) {
       const d = new Date(h);

@@ -1,0 +1,46 @@
+/* "Sign out" (shown only when sign-in is on). A button styled like its neighbours: the wide-screen utility links
+   (global .util-link, which it also carries) and the items of the "More" menu (.header-more-menu a). */
+
+.signOut {
+  background: none;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 0 0 3px;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+.signOut:disabled {
+  color: var(--disabled-text);
+  cursor: progress;
+}
+
+.menuSignOut {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 10px;
+  border: 0;
+  border-top: 1px solid var(--divider);
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: none;
+  font-family: inherit;
+  font-size: 0.9375rem;
+  font-weight: 550;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+.menuSignOut:hover {
+  background: var(--surface-2);
+}
+.menuSignOut:focus-visible {
+  outline-offset: -2px;
+}
+.menuSignOut:disabled {
+  color: var(--disabled-text);
+  cursor: progress;
+}

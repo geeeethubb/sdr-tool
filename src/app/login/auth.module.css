@@ -1,0 +1,107 @@
+/* Sign-in and setup pages: one white card on the warm page, Formic tokens only (no hard-coded colors, no opacity). */
+
+.page {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 100dvh;
+  padding: clamp(32px, 12vh, 120px) 16px var(--space-task);
+}
+
+.card {
+  width: 100%;
+  max-width: 26rem;
+  padding: 28px;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+}
+.wide {
+  max-width: 40rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0 0 20px;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.title {
+  margin: 0 0 var(--space-xs);
+}
+
+.lede {
+  margin: 0 0 20px;
+  color: var(--text-2);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.error {
+  margin: 0;
+}
+
+.note {
+  margin: 16px 0 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+
+/* Setup: the environment variables to add (names only). */
+.vars {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--divider);
+}
+.vars li {
+  padding: var(--space-md) 0;
+  border-bottom: 1px solid var(--divider);
+}
+.varName {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  font-weight: 600;
+}
+.varName code {
+  font-family: var(--mono);
+  font-size: var(--fs-meta);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.varText {
+  margin: var(--space-xs) 0 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.section {
+  margin: 20px 0 var(--space-sm);
+  font-size: var(--fs-body);
+  font-weight: 650;
+}
+.steps {
+  margin: 0 0 var(--space-md);
+  padding-left: 1.25rem;
+}
+.steps li + li {
+  margin-top: var(--space-xs);
+}
+
+@media (max-width: 720px) {
+  .card {
+    padding: 20px;
+  }
+}

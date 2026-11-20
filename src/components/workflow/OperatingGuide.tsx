@@ -13,7 +13,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { ICON } from "@/components/ui/icons";
-import { GUIDE_CHAPTERS, chapterSteps, type GuideChapter, type GuideSection, type GuideText } from "./guide";
+import type { Hosting } from "@/lib/hosting";
+import { chapterSteps, guideChaptersFor, type GuideChapter, type GuideSection, type GuideText } from "./guide";
 import { chapterForHash, sameOriginReferrer, type ChapterId } from "./guideNav";
 import s from "./workflow.module.css";
 
@@ -206,10 +207,12 @@ export interface OperatingGuideProps {
   /** Fresh workspace (the batch has not been launched): chapter 1 starts with Run first research batch. */
   fresh: boolean;
   back: GuideBack | null;
+  /** Where the workbench runs (from the server; absent = local). On Vercel one data-location sentence differs. */
+  hosting?: Hosting;
   chapters?: readonly GuideChapter[];
 }
 
-export function OperatingGuide({ fresh, back, chapters = GUIDE_CHAPTERS }: OperatingGuideProps) {
+export function OperatingGuide({ fresh, back, hosting = "local", chapters = guideChaptersFor(hosting) }: OperatingGuideProps) {
   const [target, setTarget] = useGuideTarget();
 
   useEffect(() => {

@@ -71,6 +71,7 @@ import {
 } from "@/lib/client/vocabulary";
 import { QUEUE_CHIPS, type QueueChip } from "@/components/calls/queue";
 import { METRICS_RANGES, type MetricsRange } from "@/components/calls/metricsFormat";
+import type { Hosting } from "@/lib/hosting";
 import type { AppRoute, ChapterId } from "./guideNav";
 
 /* ------------------------------------------------------------------ */
@@ -976,6 +977,41 @@ export function quickStartControl(label: string): GuideControl | null {
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
+
+/**
+ * Where imported CRM rows go, as the admin-setup step says it. Locally: the sentence the guide always had. On Vercel
+ * the rows are stored in the deployment's database (Turso, or the instance's temporary file), not on anyone's computer,
+ * as Settings → CRM import also says (src/lib/hosting.ts importLeadText).
+ */
+export const CRM_ROWS_TEXT: Readonly<Record<Hosting, string>> = {
+  local: "The rows stay on this computer and never go into search queries.",
+  vercel: "The rows go into this deployment’s database and never go into search queries.",
+};
+
+/**
+ * The guide for where the workbench runs (the server passes the hosting down; the browser cannot read VERCEL).
+ * Locally it is GUIDE_CHAPTERS itself, unchanged. On Vercel the sentence that places imported rows on "this computer"
+ * reads as CRM_ROWS_TEXT.vercel; every other run of text and every control stays as it is.
+ */
+export function guideChaptersFor(hosting: Hosting): readonly GuideChapter[] {
+  if (hosting !== "vercel") return GUIDE_CHAPTERS;
+  return (vercelChapters ??= swapCrmRowsText());
+}
+
+let vercelChapters: readonly GuideChapter[] | null = null;
+
+function swapCrmRowsText(): readonly GuideChapter[] {
+  const swap = (parts: GuideText[]): GuideText[] => parts.map((p) => (typeof p === "string" ? p.replace(CRM_ROWS_TEXT.local, CRM_ROWS_TEXT.vercel) : p));
+  const steps = (list: GuideStep[]): GuideStep[] => list.map((x) => ({ ...x, parts: swap(x.parts) }));
+  return GUIDE_CHAPTERS.map((ch) => ({
+    ...ch,
+    whenToUse: swap(ch.whenToUse),
+    steps: steps(ch.steps),
+    examples: ch.examples.map((e) => ({ ...e, parts: swap(e.parts) })),
+    success: swap(ch.success),
+    ...(ch.sections ? { sections: ch.sections.map((sec) => ({ ...sec, whenToUse: swap(sec.whenToUse), steps: steps(sec.steps), success: swap(sec.success) })) } : {}),
+  }));
+}
 
 /** The steps to show for this workspace (fresh: batch not launched). */
 export function chapterSteps(ch: Pick<GuideChapter, "steps">, fresh: boolean): GuideStep[] {

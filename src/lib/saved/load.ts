@@ -510,7 +510,7 @@ function loadInTransaction(db: DB, corpus: SavedCorpus, hash: string): LoadSaved
   /* ---------------- Formic references ---------------- */
   const refUpsert = db.prepare(
     `INSERT INTO formic_references (id, dedupe_key, kind, title, org_id, url, task, limits, basis, internal_only, source_id, created_at)
-     VALUES (@id, @dedupeKey, @kind, @title, @orgId, @url, @task, @limits, @basis, @internalOnly, @sourceId, @now)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(dedupe_key) DO UPDATE SET
        kind = excluded.kind, title = excluded.title, org_id = excluded.org_id, url = excluded.url, task = excluded.task,
        limits = excluded.limits, basis = excluded.basis, internal_only = excluded.internal_only, source_id = excluded.source_id`,
@@ -522,20 +522,20 @@ function loadInTransaction(db: DB, corpus: SavedCorpus, hash: string): LoadSaved
   for (const r of corpus.formicReferences) {
     const where = `formic reference ${r.key}`;
     const dedupeKey = `saved:${r.key}`;
-    refUpsert.run({
-      id: stableId("fref", dedupeKey),
-      dedupeKey,
-      kind: r.kind,
-      title: r.title,
-      orgId: orgOrNull(r.orgKey, where),
-      url: r.url ?? null,
-      task: r.task ?? null,
-      limits: r.limits ?? null,
-      basis: r.basis,
-      internalOnly: r.internalOnly ? 1 : 0,
-      sourceId: srcOrNull(r.sourceKey, where)?.id ?? null,
-      now,
-    });
+    refUpsert.run(
+      stableId("fref", dedupeKey), // id
+      dedupeKey, // dedupe_key
+      r.kind, // kind
+      r.title, // title
+      orgOrNull(r.orgKey, where), // org_id
+      r.url ?? null, // url
+      r.task ?? null, // task
+      r.limits ?? null, // limits
+      r.basis, // basis
+      r.internalOnly ? 1 : 0, // internal_only
+      srcOrNull(r.sourceKey, where)?.id ?? null, // source_id
+      now, // created_at
+    );
     const refId = (db.prepare(`SELECT id FROM formic_references WHERE dedupe_key = ?`).get(dedupeKey) as { id: string }).id;
     for (const target of r.appliesTo) targetUpsert.run(refId, org(target, where), r.relevance ?? null);
     index.references[r.key] = refId;
@@ -584,30 +584,31 @@ function upsertSavedRecordsSearch(
   db.prepare(
     `INSERT INTO saved_searches (id, run_id, name, query_text, input_kind, reference_brief_id, reference_org_id, criteria_json,
        territory_id, territory_snapshot_json, status, provenance, is_demo, result_count, searched_summary, executed_at, created_at, updated_at)
-     VALUES (@id, NULL, @name, @query, 'saved_records', NULL, NULL, @criteria, @territoryId, @territorySnapshot, 'succeeded', 'saved', 1,
-       @count, @summary, @executedAt, @now, @now)
+     VALUES (?, NULL, ?, ?, 'saved_records', NULL, NULL, ?, ?, ?, 'succeeded', 'saved', 1,
+       ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name, query_text = excluded.query_text, input_kind = excluded.input_kind, criteria_json = excluded.criteria_json,
        territory_id = excluded.territory_id, territory_snapshot_json = excluded.territory_snapshot_json, status = excluded.status,
        provenance = excluded.provenance, is_demo = excluded.is_demo, result_count = excluded.result_count,
        searched_summary = excluded.searched_summary, executed_at = excluded.executed_at, updated_at = excluded.updated_at`,
-  ).run({
-    id: searchId,
-    name: SAVED_RECORDS_SEARCH_NAME,
-    query: `Public records listed in the README: ${names.join(", ")}`,
-    criteria: JSON.stringify(criteria),
-    territoryId: o.territory && o.territoryRowExists ? o.territory.id : null,
-    territorySnapshot: o.territory ? JSON.stringify(o.territory) : null,
-    count: records.length,
-    summary: SAVED_RECORDS_SUMMARY,
-    executedAt: o.executedAt,
-    now: o.now,
-  });
+  ).run(
+    searchId, // id
+    SAVED_RECORDS_SEARCH_NAME, // name
+    `Public records listed in the README: ${names.join(", ")}`, // query_text
+    JSON.stringify(criteria), // criteria_json
+    o.territory && o.territoryRowExists ? o.territory.id : null, // territory_id
+    o.territory ? JSON.stringify(o.territory) : null, // territory_snapshot_json
+    records.length, // result_count
+    SAVED_RECORDS_SUMMARY, // searched_summary
+    o.executedAt, // executed_at
+    o.now, // created_at
+    o.now, // updated_at
+  );
 
   const resultUpsert = db.prepare(
     `INSERT INTO search_results (id, saved_search_id, facility_id, rank, match_kind, match_reason, shared_workflow, reference_org_id,
        reference_brief_id, evidence_ids_json, unconfirmed_json, next_action, provenance, created_at)
-     VALUES (@id, @searchId, @facilityId, @rank, 'workflow_comparison', @reason, NULL, NULL, NULL, @evidence, @unconfirmed, @nextAction, 'saved', @now)
+     VALUES (?, ?, ?, ?, 'workflow_comparison', ?, NULL, NULL, NULL, ?, ?, ?, 'saved', ?)
      ON CONFLICT(saved_search_id, facility_id) DO UPDATE SET
        rank = excluded.rank, match_kind = excluded.match_kind, match_reason = excluded.match_reason,
        evidence_ids_json = excluded.evidence_ids_json, unconfirmed_json = excluded.unconfirmed_json,
@@ -617,17 +618,17 @@ function upsertSavedRecordsSearch(
     const unconfirmed = f.tags
       .filter((t) => t.kind === "work_step" && t.status === "hypothesis")
       .map((t) => `Manual ${t.value}?`);
-    resultUpsert.run({
-      id: stableId("sr", searchId, facilityId),
-      searchId,
-      facilityId,
-      rank: i + 1,
-      reason: `Saved public record: ${f.strongestEvidence ?? f.facts.find((x) => x.status !== "hypothesis")?.claim ?? f.name}`,
-      evidence: JSON.stringify(factEvidence),
-      unconfirmed: JSON.stringify(unconfirmed),
-      nextAction: nextActionFor(db, f, facilityId),
-      now: o.now,
-    });
+    resultUpsert.run(
+      stableId("sr", searchId, facilityId), // id
+      searchId, // saved_search_id
+      facilityId, // facility_id
+      i + 1, // rank
+      `Saved public record: ${f.strongestEvidence ?? f.facts.find((x) => x.status !== "hypothesis")?.claim ?? f.name}`, // match_reason
+      JSON.stringify(factEvidence), // evidence_ids_json
+      JSON.stringify(unconfirmed), // unconfirmed_json
+      nextActionFor(db, f, facilityId), // next_action
+      o.now, // created_at
+    );
   });
   // A record dropped from the corpus leaves this list (facility and its history are kept).
   const keep = records.map((r) => r.facilityId);

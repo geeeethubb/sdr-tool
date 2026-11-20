@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { WorkflowPage } from "@/components/workflow/WorkflowPage";
 import { backLabel, safeFrom } from "@/components/workflow/guideNav";
+import { hostingFromEnv } from "@/lib/hosting";
 import { readWorkflowWorkspace } from "./workspace";
 
 export const metadata: Metadata = { title: "Workflow · SDR Workbench" };
@@ -18,5 +19,6 @@ export default async function Workflow({ searchParams }: { searchParams: Promise
   const from = safeFrom(raw);
   const ws = readWorkflowWorkspace();
   const back = from ? { href: from, label: backLabel(from, ws.names) } : null;
-  return <WorkflowPage research={ws.research} back={back} sdrName={ws.sdrName} territoryName={ws.territoryName} />;
+  // "vercel" or "local" (a name only, never a value): the guide's CRM import step says where imported rows are stored.
+  return <WorkflowPage research={ws.research} back={back} sdrName={ws.sdrName} territoryName={ws.territoryName} hosting={hostingFromEnv(process.env)} />;
 }

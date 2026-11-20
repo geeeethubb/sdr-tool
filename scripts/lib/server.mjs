@@ -29,7 +29,13 @@ export async function freePort() {
  * set to "" rather than deleted: Next.js fills a variable from .env.local only when it is undefined, and the Anthropic
  * SDK treats "" as unset (default https://api.anthropic.com, no bearer token).
  */
-export const BLANK_BY_DEFAULT = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"];
+export const BLANK_BY_DEFAULT = [
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+  // A test server always uses its own temp SDR_DB_PATH, never a Turso database from the shell or .env.local.
+  "TURSO_DATABASE_URL",
+  "TURSO_AUTH_TOKEN",
+];
 
 /**
  * A provider variable the app never reads: any BRAVE_* variable, and any other vendor's *_API_KEY / *_BASE_URL /
@@ -52,8 +58,9 @@ export function isForeignProviderVar(k) {
  */
 export function serverEnv({ dbPath, env = {} }) {
   const out = { ...process.env };
-  for (const k of BLANK_BY_DEFAULT) out[k] = "";
   for (const k of Object.keys(out)) if (isForeignProviderVar(k)) delete out[k];
+  // After the removal above (TURSO_AUTH_TOKEN also looks like a foreign *_AUTH_TOKEN): blank, so .env.local cannot fill it.
+  for (const k of BLANK_BY_DEFAULT) out[k] = "";
   Object.assign(out, {
     NODE_ENV: "production",
     SDR_DB_PATH: dbPath,
@@ -63,6 +70,9 @@ export function serverEnv({ dbPath, env = {} }) {
     APOLLO_API_KEY: "",
     GEOCODER: "none",
     SDR_ALLOW_CLOCK_OVERRIDE: "1",
+    // The harness's own driver choice passes through (SDR_DB_DRIVER=libsql runs the server on libsql); unset means
+    // better-sqlite3, and "" keeps .env.local from choosing a driver for a test server.
+    SDR_DB_DRIVER: process.env.SDR_DB_DRIVER ?? "",
   });
   for (const [k, v] of Object.entries(env)) {
     if (v === null || v === undefined) delete out[k];

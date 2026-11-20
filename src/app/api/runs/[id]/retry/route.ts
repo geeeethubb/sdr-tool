@@ -9,6 +9,8 @@ import type { RunView } from "@/lib/api-types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel: the retried run is kept alive with after() for up to this many seconds (docs/vercel/DESIGN.md §2).
+export const maxDuration = 800;
 
 export const POST = handle<{ params: Promise<{ id: string }> }>(async (_req, ctx) => {
   const { id } = await ctx.params;

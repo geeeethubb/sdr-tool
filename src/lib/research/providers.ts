@@ -12,6 +12,7 @@
  * Instances are cached per configuration signature on globalThis (shared across Next.js dev hot reloads).
  */
 import type { ProviderStatus } from "../api-types";
+import { hostingFromEnv, malformedKeyLabel } from "../hosting";
 import { sha256 } from "../util/ids";
 import { parsePhone } from "../util/phone";
 import { ClaudeWebResearch, DEFAULT_CLAUDE_MODEL } from "./claude";
@@ -51,8 +52,8 @@ function clean(v: string | undefined): string {
   return (v ?? "").trim();
 }
 
-/** Status label when ANTHROPIC_API_KEY is set but cannot be a key (Setup needed). */
-export const MALFORMED_ANTHROPIC_KEY_LABEL = "ANTHROPIC_API_KEY contains spaces, line breaks or non-ASCII characters — paste the key on one line in .env.local";
+/** Status label when ANTHROPIC_API_KEY is set but cannot be a key (Setup needed). Local wording; see malformedKeyLabel. */
+export const MALFORMED_ANTHROPIC_KEY_LABEL = malformedKeyLabel("local");
 
 /** A key is one run of printable ASCII: a wrapped or quoted-across-lines paste would break the auth header. */
 const KEY_SHAPE = /^[\x21-\x7E]+$/;
@@ -110,6 +111,7 @@ export function getProviderStatus(env: NodeJS.ProcessEnv = process.env): Provide
   const mode = searchMode(env);
   const hasKey = !!anthropicKey(env);
   const model = researchModel(env);
+  const hosting = hostingFromEnv(env);
   let search: ProviderStatus["search"];
   if (mode === "fixture") {
     search = { provider: "fixture", configured: true, label: FIXTURE_LABEL, model: null };
@@ -120,7 +122,7 @@ export function getProviderStatus(env: NodeJS.ProcessEnv = process.env): Provide
     search = { provider: "none", configured: false, label: "Off (SEARCH_PROVIDER=none)", model };
   } else if (anthropicKeyMalformed(env)) {
     // Never sent: the SDK would fail building the auth header (and the runtime's error quotes the header value).
-    search = { provider: "none", configured: false, label: MALFORMED_ANTHROPIC_KEY_LABEL, missing: "ANTHROPIC_API_KEY", model };
+    search = { provider: "none", configured: false, label: malformedKeyLabel(hosting), missing: "ANTHROPIC_API_KEY", model };
   } else {
     search = { provider: "none", configured: false, label: "Not configured", missing: "ANTHROPIC_API_KEY", model };
   }
@@ -134,5 +136,7 @@ export function getProviderStatus(env: NodeJS.ProcessEnv = process.env): Provide
     geocoder: census ? { provider: "census", configured: true } : { provider: "none", configured: false },
     sdrName: clean(env.SDR_NAME) || "Nick",
     callbackNumber: cb ? (parsed ? parsed.display + (parsed.extension ? ` ext. ${parsed.extension}` : "") : cb) : null,
+    // Only on Vercel (setup text says "Environment Variables, then redeploy"); absent locally, so the local response is unchanged.
+    ...(hosting === "vercel" ? { hosting } : {}),
   };
 }

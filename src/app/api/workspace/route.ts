@@ -8,6 +8,8 @@ import type { WorkspaceView } from "@/lib/api-types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel: runs this read resumes are kept alive with after() for up to this many seconds (docs/vercel/DESIGN.md §2).
+export const maxDuration = 800;
 
 export const GET = handle(async (req) => {
   const db = appDb();

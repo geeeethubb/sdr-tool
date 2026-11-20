@@ -18,6 +18,8 @@ import { squish } from "@/lib/util/text";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Vercel: the run started here is kept alive with after() for up to this many seconds (docs/vercel/DESIGN.md §2).
+export const maxDuration = 800;
 
 const schema = z.object({
   query: z

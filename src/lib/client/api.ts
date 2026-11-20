@@ -31,9 +31,21 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
   }
   if (!res.ok) {
     const e = (data ?? {}) as ApiError;
+    if (res.status === 401 && e.code === "unauthorized") redirectToLogin();
     throw new ApiClientError(e.error || `Request failed (${res.status})`, res.status, e.code, e.details);
   }
   return data as T;
+}
+
+/**
+ * The session is missing or expired (sign-in is on): open /login, coming back to the current page afterwards. The
+ * login page sanitises `next` again; this only ever sends the current same-site path and query.
+ */
+export function redirectToLogin(): void {
+  if (typeof window === "undefined") return;
+  const { pathname, search } = window.location;
+  if (pathname === "/login" || pathname.startsWith("/login/")) return;
+  window.location.assign(`/login?next=${encodeURIComponent(pathname + search)}`);
 }
 
 /** Load JSON with optional polling. `reload()` refetches; `mutate()` replaces local data (e.g. after a save). */

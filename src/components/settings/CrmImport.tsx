@@ -1,12 +1,15 @@
 "use client";
 /**
  * CRM import: .xlsx workbook or one CSV (with the tab it represents) -> preview -> resolve ambiguous / unmatched
- * rows -> commit. Files are read by the local server into the local database; nothing leaves this computer.
+ * rows -> commit. Locally, files are read by the local server into the local database; nothing leaves this computer.
+ * On Vercel (`hosting` from GET /api/settings/providers) the server is the deployment, and a file over 4 MB is refused
+ * before upload (Vercel rejects request bodies over 4.5 MB).
  */
 import { useId, useMemo, useState, type FormEvent } from "react";
 import { FileSpreadsheet, LoaderCircle, RotateCcw, Upload } from "lucide-react";
-import type { ImportCommitResult, ImportPreview } from "@/lib/api-types";
-import { api } from "@/lib/client/api";
+import type { ImportCommitResult, ImportPreview, ProviderStatus } from "@/lib/api-types";
+import { api, useApi } from "@/lib/client/api";
+import { hostingOf, importErrorText, importLeadText, importSizeError } from "@/lib/hosting";
 import { plural } from "@/lib/client/format";
 import { ErrorNotice, Pill } from "@/components/ui";
 import {
@@ -143,6 +146,9 @@ const RESULT_LABELS: [keyof ImportCommitResult, string][] = [
 
 export function CrmImport() {
   const uid = useId();
+  // Where the app runs (a name, never a value): the Vercel upload cap and the wording depend on it.
+  const providers = useApi<ProviderStatus>("/api/settings/providers");
+  const hosting = hostingOf(providers.data);
   const [file, setFile] = useState<File | null>(null);
   const [tab, setTab] = useState(CSV_TABS[0].value);
   const [previewing, setPreviewing] = useState(false);
@@ -154,6 +160,7 @@ export function CrmImport() {
   const [inputKey, setInputKey] = useState(0);
 
   const csv = !!file && isCsvName(file.name);
+  const sizeError = file ? importSizeError(file.size, hosting) : null;
   const matches = preview?.matches ?? [];
   const counts = useMemo(() => countByStatus(matches), [matches]);
   const { resolutions, unresolved } = useMemo(() => buildResolutions(matches, choices), [matches, choices]);
@@ -177,6 +184,10 @@ export function CrmImport() {
       setError("Only .xlsx workbooks and .csv files can be imported.");
       return;
     }
+    if (sizeError) {
+      setError(sizeError);
+      return;
+    }
     setPreviewing(true);
     setError(null);
     setResult(null);
@@ -188,7 +199,7 @@ export function CrmImport() {
       setPreview(p);
       setChoices(defaultChoices(p.matches));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(importErrorText(err));
     } finally {
       setPreviewing(false);
     }
@@ -222,8 +233,8 @@ export function CrmImport() {
 
   return (
     <div>
-      <p className="small muted" style={{ marginBottom: 10 }}>
-        Files stay on this computer: rows go into the local database and never into search queries.
+      <p className="small muted" style={{ marginBottom: 10 }} id={hosting === "vercel" ? `${uid}-limit` : undefined}>
+        {importLeadText(hosting)}
       </p>
       <form className={s.importForm} onSubmit={runPreview} noValidate>
         <div className="field">
@@ -234,11 +245,14 @@ export function CrmImport() {
             className={s.fileInput}
             type="file"
             accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+            aria-describedby={hosting === "vercel" ? `${uid}-limit` : undefined}
             onChange={(e) => {
-              setFile(e.target.files?.[0] ?? null);
+              const f = e.target.files?.[0] ?? null;
+              setFile(f);
               setPreview(null);
               setResult(null);
-              setError(null);
+              // On Vercel a file over 4 MB is refused here, before anything is uploaded (null locally).
+              setError(f ? importSizeError(f.size, hosting) : null);
             }}
           />
         </div>
@@ -254,15 +268,16 @@ export function CrmImport() {
             </select>
           </div>
         ) : null}
-        <button type="submit" className="btn" disabled={!file || previewing}>
+        <button type="submit" className="btn" disabled={!file || previewing || !!sizeError}>
           {previewing ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : <Upload size={ICON} aria-hidden />}
           Preview
         </button>
       </form>
 
-      {error ? (
+      {/* sizeError also covers a file chosen before the hosting was known (always null locally). */}
+      {error || sizeError ? (
         <div style={{ marginTop: 10 }}>
-          <ErrorNotice error={error} />
+          <ErrorNotice error={(error ?? sizeError) as string} />
         </div>
       ) : null}
 

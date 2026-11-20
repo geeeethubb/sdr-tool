@@ -15,6 +15,11 @@
  *
  * One batch runner per (database, batch) in this process (globalThis guard); runs themselves are additionally
  * protected by the per-run in-process guard and DB lease in runs.ts.
+ *
+ * On Vercel (docs/vercel/DESIGN.md §2) several instances may each start a runner: correctness comes from the atomic
+ * run claims in runs.ts, not from the per-instance map. A runner there is kept alive with next/server `after()`, never
+ * waits on a run another instance holds, and starts a phase only while a whole run still fits in the invocation; what
+ * is left stays queued for GET /api/cron/runs (every minute) or the next page poll.
  */
 import type { DB } from "../db";
 import type { BatchView } from "../api-types";
@@ -37,9 +42,11 @@ import {
   resumeOrphanedRuns,
   runInProcess,
   runTask,
+  runTimeoutMs,
   type RunRow,
 } from "./runs";
 import { batchView } from "./views";
+import { fitsInInvocation, keepAlive, onVercel } from "./platform";
 
 type G = typeof globalThis & { __sdrBatchRunners?: Map<string, Promise<void>> };
 
@@ -200,6 +207,8 @@ function ensureRunner(db: DB, batchId: string): boolean {
       if (map.get(key) === p) map.delete(key);
     });
   map.set(key, p);
+  // On Vercel: keep the invocation that started the runner alive until it settles (no-op locally / outside a request).
+  keepAlive(p);
   return true;
 }
 
@@ -212,16 +221,36 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 async function runBatch(db: DB, batchId: string): Promise<void> {
   // Yield once so the launching request returns before research starts.
   await sleep(0);
+  // On Vercel one invocation lasts at most maxDuration, and two phases of runs do not fit in it: a phase starts only
+  // while a whole run still fits (the runner's first phase always does). Otherwise its runs stay queued and the next
+  // resume (cron every minute, or a page poll) continues the batch in a fresh invocation.
+  const vercel = onVercel();
+  const startedAtMs = Date.now();
+  let startedPhase = false;
+  const roomForPhase = (runs: RunRow[]): boolean => {
+    if (!vercel || !runs.length) return true;
+    if (startedPhase && !fitsInInvocation(startedAtMs, runTimeoutMs())) return false;
+    startedPhase = true;
+    return true;
+  };
   for (let pass = 0; pass < 20; pass++) {
     requeueBatchStale(db, batchId, new Date());
     // Phase 1: company research (slots 1–3), concurrently. Wait for all of them to settle.
     const companies = batchRunRows(db, batchId).filter((r) => r.kind === "company_research" && isActiveStatus(r.status));
+    if (!roomForPhase(companies)) break;
     await Promise.allSettled(companies.map((r) => driveRun(db, r.id)));
+    // Vercel: a company run held by another instance is not waited for (driveRun returns); its owner's runner, or the
+    // next resume, starts discovery once it settles, so phase order holds.
+    if (vercel && batchRunRows(db, batchId).some((r) => r.kind === "company_research" && isActiveStatus(r.status))) break;
     // Phase 2: discovery (slots 4–6), each seeded by its own slot's brief.
     const discoveries = batchRunRows(db, batchId).filter((r) => r.kind === "discovery" && isActiveStatus(r.status));
+    if (!roomForPhase(discoveries)) break;
     await Promise.allSettled(discoveries.map((r) => driveRun(db, r.id)));
     // Work queued meanwhile (a retry, a re-queued dependent) gets another pass in phase order.
-    if (!batchRunRows(db, batchId).some((r) => isActiveStatus(r.status))) break;
+    const active = batchRunRows(db, batchId).filter((r) => isActiveStatus(r.status));
+    if (!active.length) break;
+    // Vercel: only runs other instances hold are left; they finish (or go stale and get resumed) without this runner.
+    if (vercel && active.every((r) => r.status === "running" && !runTask(db, r.id))) break;
   }
   refreshBatchStatus(db, batchId, new Date());
 }
@@ -245,6 +274,9 @@ async function driveRun(db: DB, runId: string): Promise<void> {
       }
       continue;
     }
+    // Vercel: another instance holds a valid lease. Polling would keep this invocation alive for nothing; the owner
+    // finishes it, or the lease runs out and a later resume re-claims it.
+    if (onVercel() && !isRunExecutingHere(db, runId)) return;
     // Running in another process (valid lease) or via a direct executeRun call here: poll.
     await sleep(isRunExecutingHere(db, runId) ? 100 : 1000);
   }

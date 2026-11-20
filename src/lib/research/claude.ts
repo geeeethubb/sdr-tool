@@ -18,6 +18,7 @@
  *       https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool
  */
 import Anthropic, { type ClientOptions } from "@anthropic-ai/sdk";
+import { hostingFromEnv, rejectedKeyMessage } from "../hosting";
 import {
   ProviderError,
   type FetchedPage,
@@ -197,7 +198,7 @@ export function redactSecrets(text: string, apiKey?: string | null): string {
 export function toProviderError(e: unknown, model: string, apiKey?: string | null): ProviderError {
   if (e instanceof ProviderError) return e;
   if (e instanceof Anthropic.APIUserAbortError) return new ProviderError("Research stopped before Claude finished (time limit reached)", "timeout");
-  if (e instanceof Anthropic.AuthenticationError) return new ProviderError("Anthropic rejected ANTHROPIC_API_KEY — check the key in .env.local", "auth", 401);
+  if (e instanceof Anthropic.AuthenticationError) return new ProviderError(rejectedKeyMessage(hostingFromEnv(process.env)), "auth", 401);
   if (e instanceof Anthropic.PermissionDeniedError)
     return new ProviderError(`This Anthropic API key isn't allowed to use ${model} with web search — check the key's workspace and permissions`, "permission", 403);
   if (e instanceof Anthropic.NotFoundError) return new ProviderError(`Model "${model}" isn't available to this key — check ANTHROPIC_MODEL`, "permission", 404);

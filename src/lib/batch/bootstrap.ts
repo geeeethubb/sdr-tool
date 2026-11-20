@@ -10,12 +10,12 @@
  * 4. The credibility review (src/lib/review/revalidate.ts) over every stored record when the stored rules version is
  *    older than CREDIBILITY_RULES_VERSION, or when the saved corpus was (re)loaded. Repeatable: a second run is a no-op.
  */
-import type { DB } from "../db";
+import { dbDriver, dbStats, type DB } from "../db";
 import { FIRST_BATCH, FIRST_BATCH_NAME } from "./definitions";
 import { DEFAULT_TERRITORY } from "../research/territory";
 import { loadSavedCorpus, SAVED_CORPUS } from "../saved/load";
 import { nowIso, stableId } from "../util/ids";
-import { revalidateIfOutdated } from "../review/revalidate";
+import { needsRevalidation, revalidateIfOutdated } from "../review/revalidate";
 
 export const FIRST_BATCH_KIND = "first_batch";
 export const FIRST_BATCH_ID = stableId("batch", FIRST_BATCH_KIND);
@@ -27,7 +27,10 @@ export function firstBatchRunId(slot: number): string {
 
 /**
  * Idempotent workspace setup: default territory, the first-batch row with its six run slots (status "defined"),
- * the saved public research corpus (labeled saved/demo), and Formic references. Safe to call on every start.
+ * the saved public research corpus (labeled saved/demo), and Formic references. Safe to call on every start, and safe
+ * when two instances (or processes) start on the same database at once: every step that writes claims the write lock
+ * (BEGIN IMMEDIATE) and re-checks its condition under it, so the second instance waits and then finds nothing to do —
+ * no duplicate rows and no UNIQUE errors (docs/vercel/DESIGN.md §1).
  */
 export function ensureWorkspace(db: DB): void {
   db.transaction(() => {
@@ -35,13 +38,41 @@ export function ensureWorkspace(db: DB): void {
     ensureDefaultTerritory(db, now);
     ensureFirstBatch(db, now);
   }).immediate();
-  const loaded = loadSavedCorpus(db, SAVED_CORPUS);
+  // Checks the stored corpus hash, then again under the write lock before loading.
+  const loaded = remoteCost(db, "saved corpus load", () => loadSavedCorpus(db, SAVED_CORPUS), (r) => !r.skipped);
   try {
-    revalidateIfOutdated(db, new Date(), !loaded.skipped);
+    // A corpus this instance just loaded is always reviewed. Otherwise the stored rules version decides, re-read under
+    // the write lock: an instance that started at the same time may have recorded it meanwhile.
+    if (!loaded.skipped || needsRevalidation(db)) {
+      remoteCost(
+        db,
+        "startup credibility review",
+        () => db.transaction(() => revalidateIfOutdated(db, new Date(), !loaded.skipped)).immediate(),
+        (r) => r != null,
+      );
+    }
   } catch (e) {
     // Saved work stays usable; the version is not recorded, so the next start retries the review.
     console.error("[review] Credibility review at startup failed:", e);
   }
+}
+
+/**
+ * Turso remote mode only: log how many statements (each a network round trip) and how long a large bootstrap
+ * transaction took, so a load near Turso's interactive-transaction timeout is visible in the function logs
+ * (docs/vercel/DESIGN.md §1). Local drivers log nothing (unchanged output).
+ */
+function remoteCost<T>(db: DB, what: string, fn: () => T, worked: (r: T) => boolean): T {
+  if (dbDriver() !== "libsql-remote") return fn();
+  const before = dbStats(db);
+  const t0 = Date.now();
+  const r = fn();
+  const after = dbStats(db);
+  if (before && after && worked(r)) {
+    const statements = after.executed - before.executed + (after.exec - before.exec);
+    console.log(`[db] ${what}: ${statements} statements (${after.prepared - before.prepared} prepares) in ${Date.now() - t0} ms`);
+  }
+  return r;
 }
 
 function ensureDefaultTerritory(db: DB, now: string): void {

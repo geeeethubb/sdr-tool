@@ -1,0 +1,30 @@
+/* "Storage is temporary" bar under the app header (StorageNotice.tsx). Quiet amber strip, scrolls with the page. */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  padding: var(--space-sm) 20px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-bottom: 1px solid var(--divider);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+}
+.icon {
+  flex: none;
+  margin-top: 2px;
+}
+.text {
+  margin: 0;
+  min-width: 0;
+}
+.text code {
+  font-family: var(--mono);
+  font-size: 0.95em;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .notice {
+    padding: var(--space-sm) 12px;
+  }
+}

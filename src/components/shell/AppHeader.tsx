@@ -5,12 +5,16 @@
  *   side panel (721-1099) brand · primary tabs (icon + text) · "More" menu (visible word) with the utilities
  *   phone (<=720)        primary tabs (text only) · "More" menu; the brand link hides at <=480 (it duplicates Calls)
  * The current page carries aria-current="page" plus a charcoal underline and heavier weight (never color alone).
+ * When sign-in is on (`signOut`, a boolean the root layout computes on the server) a "Sign out" button follows the
+ * utilities and ends the "More" menu. /login and /setup render no header: there is nowhere to go before signing in.
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
-import { BookOpen, ChartColumn, ChevronDown, FileOutput, ListChecks, Phone, Search, Settings } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { BookOpen, ChartColumn, ChevronDown, FileOutput, ListChecks, LogOut, Phone, Search, Settings } from "lucide-react";
 import { Logo } from "@/components/brand/Logo";
+import { api } from "@/lib/client/api";
+import styles from "./AppHeader.module.css";
 
 export const PRIMARY_NAV = [
   { href: "/calls", label: "Calls", icon: Phone },
@@ -32,16 +36,50 @@ export function isActive(pathname: string, href: string): boolean {
 }
 
 /** Accessible name of the "More" summary: starts with its visible word, names what is inside and the current page. */
-export function moreLabel(pathname: string): string {
+export function moreLabel(pathname: string, signOut = false): string {
   const current = UTILITY_NAV.find((u) => isActive(pathname, u.href));
-  return `More: ${UTILITY_NAV.map((u) => u.label).join(", ")}${current ? ` (current page: ${current.label})` : ""}`;
+  const items = [...UTILITY_NAV.map((u) => u.label), ...(signOut ? ["Sign out"] : [])];
+  return `More: ${items.join(", ")}${current ? ` (current page: ${current.label})` : ""}`;
 }
 
-export function AppHeader({ currentPath }: { currentPath?: string } = {}) {
+/** Pages shown before sign-in (or instead of the app when setup is needed): no navigation header. */
+export function isBarePage(pathname: string): boolean {
+  return /^\/(login|setup)(\/|$)/.test(pathname);
+}
+
+/** POST /api/auth/logout, then open /login. If the server could not be reached, the label says to try again. */
+function SignOutButton({ className }: { className: string }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <button
+      type="button"
+      className={className}
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        setFailed(false);
+        try {
+          await api<{ ok: true }>("/api/auth/logout", { method: "POST" });
+          window.location.assign("/login");
+        } catch {
+          setFailed(true);
+          setBusy(false);
+        }
+      }}
+    >
+      <LogOut size={16} aria-hidden />
+      {busy ? "Signing out…" : failed ? "Sign out (try again)" : "Sign out"}
+    </button>
+  );
+}
+
+export function AppHeader({ currentPath, signOut = false }: { currentPath?: string; signOut?: boolean } = {}) {
   const routerPath = usePathname();
   const pathname = currentPath ?? routerPath ?? "/";
   const moreRef = useRef<HTMLDetailsElement>(null);
   const utilityCurrent = UTILITY_NAV.some((u) => isActive(pathname, u.href));
+  const bare = isBarePage(pathname);
 
   // Close the "More" menu after navigating, on Escape, and on a click outside it.
   useEffect(() => {
@@ -66,6 +104,8 @@ export function AppHeader({ currentPath }: { currentPath?: string } = {}) {
     };
   }, []);
 
+  if (bare) return null;
+
   return (
     <header className="app-header">
       <Link href="/calls" className="brand" aria-label="SDR Workbench home">
@@ -88,9 +128,10 @@ export function AppHeader({ currentPath }: { currentPath?: string } = {}) {
             {u.label}
           </Link>
         ))}
+        {signOut ? <SignOutButton className={`util-link ${styles.signOut}`} /> : null}
       </nav>
       <details className="header-more" ref={moreRef}>
-        <summary className="header-more-btn" aria-label={moreLabel(pathname)} data-current={utilityCurrent || undefined}>
+        <summary className="header-more-btn" aria-label={moreLabel(pathname, signOut)} data-current={utilityCurrent || undefined}>
           More
           <ChevronDown size={16} aria-hidden />
         </summary>
@@ -101,6 +142,7 @@ export function AppHeader({ currentPath }: { currentPath?: string } = {}) {
               {u.label}
             </Link>
           ))}
+          {signOut ? <SignOutButton className={styles.menuSignOut} /> : null}
         </nav>
       </details>
     </header>

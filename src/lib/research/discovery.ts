@@ -102,6 +102,7 @@ import {
   type PersistCtx,
 } from "./persistResearch";
 import { pageIdentity } from "../review/identity";
+import { hostingFromEnv, rejectedKeyMessage } from "../hosting";
 import { revalidateAfterWrite } from "../review/revalidate";
 import { effectiveCriteria, nextActionText, parseFactLine } from "../review/content";
 import { DUPLICATE_REVIEW_CODES, IDENTITY_REVIEW_CODES, NEEDS_NAME_CODES, isIdentityReason, leadReviewReason } from "../client/vocabulary";
@@ -445,7 +446,9 @@ function asProviderError(e: unknown): ProviderError | null {
 
 const KIND_TEXT: Record<ProviderError["kind"], string> = {
   not_configured: "Live research needs ANTHROPIC_API_KEY",
-  auth: "Anthropic rejected ANTHROPIC_API_KEY — check the key in .env.local",
+  get auth() {
+    return rejectedKeyMessage(hostingFromEnv(process.env)); // ".env.local" locally, the Vercel project's settings on Vercel
+  },
   permission: "This Anthropic API key isn't allowed to run web search — check the key's workspace and permissions",
   rate_limit: "Claude rate limit reached — retry in a minute",
   network: "Couldn't reach the Anthropic API — retry",
@@ -690,40 +693,38 @@ function persistSavedSearch(db: DB, a: PersistSearchArgs): string {
     const existing = db.prepare(`SELECT id FROM saved_searches WHERE run_id = ? ORDER BY created_at, id LIMIT 1`).get(a.runId) as { id: string } | undefined;
     const id = existing?.id ?? newId("ss");
     const territoryId = (db.prepare(`SELECT id FROM territories WHERE id = ?`).get(a.territory.id) as { id: string } | undefined)?.id ?? null;
-    const values = {
-      id,
-      runId: a.runId,
-      name: a.name,
-      queryText: a.queryText,
-      inputKind: a.inputKind,
-      referenceBriefId: a.referenceBriefId,
-      referenceOrgId: a.referenceOrgId,
-      criteria: JSON.stringify(a.criteria),
-      territoryId,
-      snapshot: JSON.stringify(a.territory),
-      status: a.status,
-      provenance: a.provenance,
-      isDemo: a.isDemo ? 1 : 0,
-      resultCount: a.results.length,
-      summary: a.searchedSummary,
-      executedAt: a.executedAt,
-      now: a.now,
-    };
+    // Shared by the UPDATE and the INSERT, in this column order (positional only, docs/vercel/DESIGN.md §1).
+    const fields = [
+      a.name, // name
+      a.queryText, // query_text
+      a.inputKind, // input_kind
+      a.referenceBriefId, // reference_brief_id
+      a.referenceOrgId, // reference_org_id
+      JSON.stringify(a.criteria), // criteria_json
+      territoryId, // territory_id
+      JSON.stringify(a.territory), // territory_snapshot_json
+      a.status, // status
+      a.provenance, // provenance
+      a.isDemo ? 1 : 0, // is_demo
+      a.results.length, // result_count
+      a.searchedSummary, // searched_summary
+      a.executedAt, // executed_at
+    ];
     if (existing) {
       db.prepare(
-        `UPDATE saved_searches SET name = @name, query_text = @queryText, input_kind = @inputKind, reference_brief_id = @referenceBriefId,
-           reference_org_id = @referenceOrgId, criteria_json = @criteria, territory_id = @territoryId, territory_snapshot_json = @snapshot,
-           status = @status, provenance = @provenance, is_demo = @isDemo, result_count = @resultCount, searched_summary = @summary,
-           executed_at = @executedAt, updated_at = @now
-         WHERE id = @id`,
-      ).run(values);
+        `UPDATE saved_searches SET name = ?, query_text = ?, input_kind = ?, reference_brief_id = ?,
+           reference_org_id = ?, criteria_json = ?, territory_id = ?, territory_snapshot_json = ?,
+           status = ?, provenance = ?, is_demo = ?, result_count = ?, searched_summary = ?,
+           executed_at = ?, updated_at = ?
+         WHERE id = ?`,
+      ).run(...fields, a.now, id); // ..., updated_at, WHERE id
     } else {
       db.prepare(
         `INSERT INTO saved_searches (id, run_id, name, query_text, input_kind, reference_brief_id, reference_org_id, criteria_json, territory_id,
            territory_snapshot_json, status, provenance, is_demo, result_count, searched_summary, executed_at, created_at, updated_at)
-         VALUES (@id, @runId, @name, @queryText, @inputKind, @referenceBriefId, @referenceOrgId, @criteria, @territoryId, @snapshot, @status,
-           @provenance, @isDemo, @resultCount, @summary, @executedAt, @now, @now)`,
-      ).run(values);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, a.runId, ...fields, a.now, a.now); // id, run_id, ..., created_at, updated_at
     }
     // A retry replaces the rows (new ids); the first-seen classification of a facility in this search is kept.
     const firstSeen = new Map(

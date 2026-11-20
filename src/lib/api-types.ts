@@ -66,6 +66,11 @@ export interface ProviderStatus {
   geocoder: { provider: "census" | "none"; configured: boolean };
   sdrName: string;
   callbackNumber: string | null;
+  /**
+   * Where the app runs, so setup text names the right place (src/lib/hosting.ts): "vercel" on a Vercel deployment;
+   * absent locally (".env.local, then restart the app"). A name only, never an environment value.
+   */
+  hosting?: "vercel" | "local";
 }
 
 /** GET /api/workspace */

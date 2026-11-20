@@ -35,11 +35,13 @@ export const APP_ROUTES = [
   "/facilities/[id]",
   "/handoffs",
   "/handoffs/[id]",
+  "/login",
   "/metrics",
   "/research",
   "/research/briefs/[id]",
   "/research/searches/[id]",
   "/settings",
+  "/setup",
   "/workflow",
 ] as const;
 
@@ -87,7 +89,8 @@ export function safeFrom(raw: unknown): string | null {
   }
   if (u.origin !== BASE) return null;
   const route = matchRoute(u.pathname);
-  if (!route || route === "/workflow") return null;
+  // Not places to return to: the guide itself, and the sign-in / setup pages (DESIGN.md §3).
+  if (!route || route === "/workflow" || route === "/login" || route === "/setup") return null;
   return `${u.pathname}${u.search}${u.hash}`;
 }
 

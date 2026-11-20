@@ -3,6 +3,7 @@
  * the SDR operating guide (eight linkable chapters). Presentational: src/app/workflow/page.tsx reads the workspace,
  * the configured rep and territory names and the validated ?from on the server and passes them in.
  */
+import type { Hosting } from "@/lib/hosting";
 import { OperatingGuide, PageBackLink, type GuideBack } from "./OperatingGuide";
 import { FRESH_STATE, quickStartSteps, type ResearchState } from "./researchState";
 import { WorkflowSteps } from "./WorkflowSteps";
@@ -13,11 +14,14 @@ export function WorkflowPage({
   back = null,
   sdrName = null,
   territoryName = null,
+  hosting = "local",
 }: {
   research?: ResearchState;
   back?: GuideBack | null;
   sdrName?: string | null;
   territoryName?: string | null;
+  /** Where the workbench runs (page.tsx reads VERCEL on the server); the guide's CRM import step depends on it. */
+  hosting?: Hosting;
 }) {
   return (
     <main className="app-main">
@@ -35,7 +39,8 @@ export function WorkflowPage({
         </h2>
         <WorkflowSteps steps={quickStartSteps(research)} headingLevel={3} sdrName={sdrName} territoryName={territoryName} />
       </section>
-      <OperatingGuide fresh={research.phase === "fresh"} back={back} />
+      {/* The hosting is passed only on Vercel, so the local page and its payload stay exactly as before. */}
+      <OperatingGuide fresh={research.phase === "fresh"} back={back} {...(hosting === "vercel" ? { hosting } : {})} />
     </main>
   );
 }
