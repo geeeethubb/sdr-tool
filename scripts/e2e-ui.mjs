@@ -165,13 +165,19 @@ try {
     return r.data?.runs?.every((x) => terminal.has(x.status)) ? r.data : null;
   }, { what: "batch", timeoutMs: 180000 });
   const searchHref = (slot) => `/research/searches/${settled.runs.find((r) => r.slot === slot).savedSearchId}`;
+  // A reference row's match action ("View N eligible — <company> matches"). Scoped to the Reference companies section:
+  // the same href is also a history link inside a closed <details> (ResearchLists.tsx), and that list can render before
+  // the reference rows (ResearchHome.tsx seeds them from /api/workspace in an effect), so an unscoped .first() could
+  // resolve to the hidden history link and wait 30 s for it to become visible. Exactly one match: no .first().
+  const referenceMatchLink = (slot) =>
+    page.getByRole("region", { name: "Reference companies", exact: true }).locator(`a[data-field="match-action"][href="${searchHref(slot)}"]`);
   await page.waitForTimeout(2500); // UI polls every 2s
   const doneText = await page.locator("body").innerText();
   c.ok("rows show real match counts (View N eligible / Review N held / 0 matches)", (doneText.match(/\b(View \d+ eligible|Review \d+ held|0 matches|View \d+ match(es)?)\b/g) ?? []).length >= 3, doneText.slice(0, 600));
   await shot(page, "d02-research-done");
 
   // Open World Pantry's East Bay matches.
-  await page.locator(`a[href="${searchHref(5)}"]`).first().click(); // World Pantry row → East Bay matches
+  await referenceMatchLink(5).click(); // World Pantry row → East Bay matches
   await page.waitForURL(/\/research\/searches\//);
   await page.waitForSelector('input[type="checkbox"][aria-label^="Select "]');
   await shot(page, "d03-world-pantry-matches");
@@ -208,7 +214,7 @@ try {
 
   // Add Mary's lookalike from a different list into the same campaign; re-add one duplicate.
   await page.goto(srv.url + "/research");
-  await page.locator(`a[href="${searchHref(4)}"]`).first().click(); // Mary’s Gone Crackers row → East Bay matches
+  await referenceMatchLink(4).click(); // Mary’s Gone Crackers row → East Bay matches
   await page.waitForSelector('input[type="checkbox"][aria-label^="Select "]');
   await page.getByRole("checkbox", { name: /Select Bayline/ }).check();
   await page.getByRole("button", { name: /Add to campaign/ }).first().click();

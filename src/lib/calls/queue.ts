@@ -546,7 +546,7 @@ export function startOrResumeBlock(db: DB, campaignId: string | null, now: Date)
       ts,
     );
     return id;
-  })();
+  }).immediate();
   return computeQueue(db, { campaignId, now, blockId });
 }
 
@@ -565,7 +565,7 @@ export function skipInBlock(db: DB, blockId: string, facilityId: string, undo: b
        ON CONFLICT(block_id, facility_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`,
     ).run(blockId, facilityId, state, nowIso(now));
     touchBlock(db, blockId, now);
-  })();
+  }).immediate();
   return computeQueue(db, { campaignId: block.campaign_id, now, blockId });
 }
 
@@ -593,7 +593,7 @@ export function reorderBlock(db: DB, blockId: string, facilityIds: string[], now
     );
     next.forEach((fid, i) => stmt.run(blockId, fid, i, ts));
     touchBlock(db, blockId, now);
-  })();
+  }).immediate();
   return computeQueue(db, { campaignId: block.campaign_id, now, blockId });
 }
 

@@ -12,9 +12,11 @@
  * Signing key = HMAC-SHA256 keyed with SDR_SESSION_SECRET (when set) over the password, or, without a secret, an HMAC
  * keyed with SDR_PASSWORD itself. Either way the key depends on the password, so changing SDR_PASSWORD signs everyone
  * out (and so does changing SDR_SESSION_SECRET). With no password configured there is no key and nothing verifies.
+ * A blank or whitespace-only SDR_PASSWORD / SDR_SESSION_SECRET counts as unset; any other value is used exactly as
+ * given (src/lib/auth/env.ts).
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { sdrPassword } from "./env";
+import { sdrPassword, sdrSessionSecret } from "./env";
 
 type Env = Record<string, string | undefined>;
 
@@ -35,9 +37,8 @@ const MAX_FUTURE_SKEW_S = 300;
 export function sessionKey(env?: Env): Buffer | null {
   const password = sdrPassword(env);
   if (password === null) return null;
-  const e = env ?? (process.env as Env);
-  const secret = e.SDR_SESSION_SECRET;
-  if (typeof secret === "string" && secret.length > 0) {
+  const secret = sdrSessionSecret(env);
+  if (secret !== null) {
     return createHmac("sha256", secret).update(`${KEY_CONTEXT}.secret\0`).update(password, "utf8").digest();
   }
   return createHmac("sha256", password).update(`${KEY_CONTEXT}.password`).digest();

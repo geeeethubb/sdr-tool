@@ -2,7 +2,9 @@
  * The libsql compatibility wrapper (src/lib/db/libsqlCompat.ts, docs/vercel/DESIGN.md §1): better-sqlite3 transaction
  * semantics (savepoints when nested), positional-only binding with TypeErrors instead of native panics, better-sqlite3
  * argument-count RangeErrors, no `_metadata` / `duration`, get() on a writer throws, db.name. Always runs on libsql
- * (whatever SDR_DB_DRIVER says); databases are in memory or temp files (never ./data).
+ * (whatever SDR_DB_DRIVER says); databases are in memory or temp files (never ./data). The closed-connection block runs
+ * every entry point on BOTH drivers (better-sqlite3 is the reference): libsql 0.5.29 panics and aborts the process on
+ * some of them once closed, so the wrapper must throw better-sqlite3's TypeError first.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import crypto from "node:crypto";
@@ -16,6 +18,7 @@ import {
   BIND_ERROR,
   LibsqlCompatDatabase,
   NAMED_ERROR,
+  NOT_OPEN_ERROR,
   NOT_READER_ERROR,
   redactUrl,
   sqlIsReader,
@@ -380,5 +383,241 @@ describe("db.name and the app's openDb()", () => {
     resetDbStats(db);
     db.prepare(`SELECT 1 AS x`).get();
     expect(dbStats(db)).toEqual({ prepared: 1, executed: 1, exec: 0 });
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* A closed connection: every entry point, on both drivers             */
+/* ------------------------------------------------------------------ */
+
+type Driver = "better-sqlite3" | "libsql";
+const DRIVERS: Driver[] = ["better-sqlite3", "libsql"];
+const appDbs: DB[] = [];
+
+afterEach(() => {
+  for (const db of appDbs.splice(0)) {
+    try {
+      if (db.open) db.close();
+    } catch {
+      /* already closed */
+    }
+  }
+});
+
+function tempFile(): string {
+  const file = path.join(os.tmpdir(), `sdr-compat-${crypto.randomUUID()}.sqlite`);
+  files.push(file);
+  return file;
+}
+
+/** openDb() with this driver (the app's pragmas and migrations) on a temp file, plus a table t. */
+function openWith(driver: Driver, file: string = tempFile()): DB {
+  const prev = process.env.SDR_DB_DRIVER;
+  if (driver === "libsql") process.env.SDR_DB_DRIVER = "libsql";
+  else delete process.env.SDR_DB_DRIVER;
+  let db: DB;
+  try {
+    db = openDb(file);
+  } finally {
+    if (prev === undefined) delete process.env.SDR_DB_DRIVER;
+    else process.env.SDR_DB_DRIVER = prev;
+  }
+  appDbs.push(db);
+  db.exec(`CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, v TEXT)`);
+  return db;
+}
+
+/** What the file holds, read through a fresh connection (catches a write that a closed connection let through). */
+function rowsOnDisk(driver: Driver, file: string): string[] {
+  const db = openWith(driver, file);
+  try {
+    return (db.prepare(`SELECT v FROM t ORDER BY id`).all() as { v: string }[]).map((r) => r.v);
+  } finally {
+    db.close();
+  }
+}
+
+/** fn throws better-sqlite3's closed-connection error: a TypeError with exactly its message (catchable, no abort). */
+function expectNotOpen(fn: () => unknown): void {
+  let err: unknown = null;
+  try {
+    fn();
+  } catch (e) {
+    err = e;
+  }
+  expect(err).toBeInstanceOf(TypeError);
+  expect((err as Error).message).toBe(NOT_OPEN_ERROR);
+}
+
+describe.each(DRIVERS)("a closed connection (%s): better-sqlite3's catchable TypeError, never native code", (driver) => {
+  it("open and inTransaction are false, without throwing", () => {
+    const db = openWith(driver);
+    db.close();
+    expect(db.open).toBe(false);
+    expect(db.inTransaction).toBe(false);
+  });
+
+  it("prepare() throws", () => {
+    const db = openWith(driver);
+    db.close();
+    expectNotOpen(() => db.prepare(`SELECT 1 AS x`));
+    expectNotOpen(() => db.prepare(`INSERT INTO t (v) VALUES (?)`));
+  });
+
+  it("prepare() reports the closed connection before looking at the SQL (several statements, named, empty, invalid)", () => {
+    // better-sqlite3 checks the connection before preparing; the wrapper's own SQL checks must not run first.
+    const db = openWith(driver);
+    db.close();
+    expectNotOpen(() => db.prepare(`SELECT 1; SELECT 2`));
+    expectNotOpen(() => db.prepare(`SELECT :a AS x`));
+    expectNotOpen(() => db.prepare(`SELECT @a AS x`));
+    expectNotOpen(() => db.prepare(`SELECT $a AS x`));
+    expectNotOpen(() => db.prepare(``));
+    expectNotOpen(() => db.prepare(`NOT VALID SQL`));
+  });
+
+  it("argument checks still come before the open check, as in better-sqlite3", () => {
+    const db = openWith(driver);
+    const ins = db.prepare(`INSERT INTO t (v) VALUES (?)`);
+    db.close();
+    const typeError = (fn: () => unknown, message: string) => {
+      expect(fn).toThrow(TypeError);
+      expect(fn).toThrow(message);
+    };
+    typeError(() => db.prepare(42 as unknown as string), "Expected first argument to be a string");
+    typeError(() => db.exec(42 as unknown as string), "Expected first argument to be a string");
+    typeError(() => db.pragma(42 as unknown as string), "Expected first argument to be a string");
+    typeError(() => db.pragma("user_version", { simple: "yes" as unknown as boolean }), `Expected the "simple" option to be a boolean`);
+    typeError(() => db.transaction(42 as unknown as () => void), "Expected first argument to be a function");
+    // A statement that returns no data: better-sqlite3 reports that before the connection.
+    typeError(() => ins.get("x"), NOT_READER_ERROR);
+    typeError(() => ins.all("x"), NOT_READER_ERROR);
+    typeError(() => ins.iterate("x"), NOT_READER_ERROR);
+    typeError(() => ins.columns(), "The columns() method is only for statements that return data");
+    // pragma() takes null options as {} (better-sqlite3), so the closed connection is what it reports.
+    expectNotOpen(() => db.pragma("user_version", null as unknown as { simple?: boolean }));
+  });
+
+  it("exec() throws and writes nothing", () => {
+    const file = tempFile();
+    const db = openWith(driver, file);
+    db.close();
+    expectNotOpen(() => db.exec(`INSERT INTO t (v) VALUES ('exec')`));
+    expectNotOpen(() => db.exec(`BEGIN IMMEDIATE`));
+    expect(rowsOnDisk(driver, file)).toEqual([]);
+  });
+
+  it("pragma() throws, with and without { simple }", () => {
+    const db = openWith(driver);
+    db.close();
+    expectNotOpen(() => db.pragma("user_version"));
+    expectNotOpen(() => db.pragma("busy_timeout", { simple: true }));
+    expectNotOpen(() => db.pragma("foreign_keys = ON"));
+  });
+
+  it("a transaction call throws in every variant (made before or after close); the function never runs", () => {
+    const db = openWith(driver);
+    let ran = 0;
+    const before = db.transaction(() => ++ran);
+    db.close();
+    expectNotOpen(() => before());
+    expectNotOpen(() => before.deferred());
+    expectNotOpen(() => before.immediate());
+    expectNotOpen(() => before.exclusive());
+    expectNotOpen(() => db.transaction(() => ++ran)());
+    expectNotOpen(() => db.transaction(() => ++ran).immediate());
+    expectNotOpen(() => db.transaction(() => ++ran).exclusive());
+    expect(ran).toBe(0);
+    expect(db.inTransaction).toBe(false);
+  });
+
+  it("closing inside a transaction function: the call throws (or rethrows the function's error) and commits nothing", () => {
+    const file = tempFile();
+    const db = openWith(driver, file);
+    const ins = db.prepare(`INSERT INTO t (v) VALUES (?)`);
+    expectNotOpen(() =>
+      db
+        .transaction(() => {
+          ins.run("closed-before-commit");
+          db.close();
+          return "returned";
+        })
+        .immediate(),
+    );
+    expect(db.open).toBe(false);
+    expect(db.inTransaction).toBe(false);
+    const db2 = openWith(driver, file);
+    const ins2 = db2.prepare(`INSERT INTO t (v) VALUES (?)`);
+    expect(() =>
+      db2.transaction(() => {
+        ins2.run("closed-then-threw");
+        db2.close();
+        throw new Error("the function's own error");
+      })(),
+    ).toThrow("the function's own error");
+    expect(db2.inTransaction).toBe(false);
+    expect(rowsOnDisk(driver, file)).toEqual([]);
+  });
+
+  it("statements prepared before close: run / get / all / iterate / columns / bind throw, and nothing is written", () => {
+    const file = tempFile();
+    const db = openWith(driver, file);
+    const ins = db.prepare(`INSERT INTO t (v) VALUES (?)`);
+    const sel = db.prepare(`SELECT id, v FROM t`);
+    const ret = db.prepare(`INSERT INTO t (v) VALUES (?) RETURNING id`);
+    db.close();
+    expectNotOpen(() => ins.run("after-close")); // libsql 0.5.29 itself would still run (and commit) this
+    expectNotOpen(() => ret.run("after-close"));
+    expectNotOpen(() => ret.get("after-close"));
+    expectNotOpen(() => sel.get());
+    expectNotOpen(() => sel.all());
+    expectNotOpen(() => sel.iterate()); // at the call, as in better-sqlite3 (not at the first next())
+    expectNotOpen(() => sel.columns());
+    expectNotOpen(() => ins.bind("after-close"));
+    expect(rowsOnDisk(driver, file)).toEqual([]);
+  });
+
+  it("close() again, pluck / raw / safeIntegers and defaultSafeIntegers do not throw (as in better-sqlite3)", () => {
+    const db = openWith(driver);
+    const sel = db.prepare(`SELECT id, v FROM t`);
+    expect(db.close()).toBe(db);
+    expect(db.close()).toBe(db);
+    expect(sel.pluck()).toBe(sel);
+    expect(sel.raw()).toBe(sel);
+    expect(sel.raw(false)).toBe(sel);
+    expect(sel.safeIntegers()).toBe(sel);
+    expect(sel.reader).toBe(true);
+    expect(db.defaultSafeIntegers()).toBe(db);
+    expect(db.name).toMatch(/sdr-compat-.*\.sqlite$/);
+    expectNotOpen(() => sel.all()); // still closed
+  });
+});
+
+describe("a closed connection (libsql only: entry points better-sqlite3 does not have or refuses)", () => {
+  it("interrupt() throws the TypeError (libsql 0.5.29 would panic)", () => {
+    const db = openWith("libsql") as unknown as LibsqlCompatDatabase;
+    db.interrupt(); // open: fine
+    db.close();
+    expectNotOpen(() => db.interrupt());
+  });
+
+  it("an iterator opened before close() throws at its next step instead of stepping the native rows", () => {
+    // better-sqlite3 refuses close() while an iterator is open ("busy executing a query"); libsql closes, so the
+    // wrapper must stop the iterator itself.
+    const db = openWith("libsql");
+    db.exec(`INSERT INTO t (v) VALUES ('a'), ('b'), ('c')`);
+    const it = db.prepare(`SELECT v FROM t ORDER BY id`).pluck().iterate();
+    expect(it.next()).toEqual({ value: "a", done: false });
+    db.close();
+    expectNotOpen(() => it.next());
+    expect(it.next()).toEqual({ value: undefined, done: true }); // the generator is finished
+  });
+
+  it("unsupported methods report the closed connection first, like better-sqlite3", () => {
+    const db = openWith("libsql") as unknown as LibsqlCompatDatabase;
+    db.close();
+    expectNotOpen(() => db.serialize());
+    expectNotOpen(() => db.function());
+    expectNotOpen(() => db.unsafeMode());
   });
 });

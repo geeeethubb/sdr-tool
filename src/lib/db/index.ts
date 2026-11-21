@@ -188,9 +188,13 @@ export function resetDbStats(db: DB): void {
   if (db instanceof LibsqlCompatDatabase) db.resetStats();
 }
 
-/** Run fn inside a single SQLite transaction (synchronous; better-sqlite3 semantics). */
+/**
+ * Run fn inside a single SQLite write transaction (synchronous; better-sqlite3 semantics). It begins IMMEDIATE so it
+ * waits up to busy_timeout for another writer (another instance on Turso, another process locally) instead of
+ * failing with SQLITE_BUSY when a read inside it is followed by a write; nested, it is a savepoint.
+ */
 export function tx<T>(db: DB, fn: () => T): T {
-  return db.transaction(fn)();
+  return db.transaction(fn).immediate();
 }
 
 /** Parse a JSON column, tolerating NULL. */

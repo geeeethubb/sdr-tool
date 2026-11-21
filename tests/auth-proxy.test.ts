@@ -3,7 +3,7 @@
  * or not × on Vercel or not × session cookie present or not. Also checks that the proxy matcher (evaluated by Next's
  * own matcher code) skips exactly the paths the gate treats as public. Throwaway test values only.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { gateDecision, isPublicPath, loginLocation } from "@/lib/auth/gate";
@@ -58,6 +58,11 @@ const MODES = [
   { name: "Vercel, no password", env: { VERCEL: "1" }, mode: "setup_required" },
   { name: "local, password", env: { SDR_PASSWORD: PW }, mode: "password" },
   { name: "Vercel, password", env: { VERCEL: "1", SDR_PASSWORD: PW }, mode: "password" },
+  { name: "Vercel (VERCEL_ENV only), no password", env: { VERCEL_ENV: "production" }, mode: "setup_required" },
+  { name: "Vercel, whitespace-only password", env: { VERCEL: "1", SDR_PASSWORD: "   " }, mode: "setup_required" },
+  { name: "local Turso, no password", env: { TURSO_DATABASE_URL: "libsql://placeholder-db.turso.io" }, mode: "setup_required" },
+  { name: "local Turso, password", env: { TURSO_DATABASE_URL: "libsql://placeholder-db.turso.io", SDR_PASSWORD: PW }, mode: "password" },
+  { name: "local, whitespace-only password", env: { SDR_PASSWORD: " " }, mode: "open" },
 ] as const;
 
 describe("gate decision (paths × configured × Vercel × cookie)", () => {
@@ -121,8 +126,13 @@ describe("proxy matcher", () => {
 
 describe("proxy()", () => {
   const saved = { ...process.env };
+  // Every variable the gate reads: each test starts from none of them, so a shell value cannot change the outcome.
+  const GATE_KEYS = ["SDR_PASSWORD", "SDR_SESSION_SECRET", "VERCEL", "VERCEL_ENV", "VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL", "TURSO_DATABASE_URL"];
+  beforeEach(() => {
+    for (const k of GATE_KEYS) delete process.env[k];
+  });
   afterEach(() => {
-    for (const k of ["SDR_PASSWORD", "SDR_SESSION_SECRET", "VERCEL"]) {
+    for (const k of GATE_KEYS) {
       if (saved[k] === undefined) delete process.env[k];
       else process.env[k] = saved[k];
     }
@@ -167,5 +177,21 @@ describe("proxy()", () => {
     const body = await api.json();
     expect(body.code).toBe("setup_required");
     expect(body.error).toContain("SDR_PASSWORD");
+    expect(body.error).toContain("Settings → Environment Variables");
+  });
+
+  it("with a Turso database, no password and no Vercel variable: /setup and 503 naming both places", async () => {
+    // This computer, or a Vercel deployment that does not expose Vercel's system variables: the proxy cannot tell.
+    process.env.TURSO_DATABASE_URL = "libsql://placeholder-db.turso.io";
+    const page = call("http://127.0.0.1:3000/calls");
+    expect(page.status).toBe(307);
+    expect(new URL(page.headers.get("location")!).pathname).toBe("/setup");
+    const api = call("http://127.0.0.1:3000/api/workspace");
+    expect(api.status).toBe(503);
+    const body = await api.json();
+    expect(body.code).toBe("setup_required");
+    expect(body.error).toMatch(/on this computer to \.env\.local, then restart the app/);
+    expect(body.error).toMatch(/on Vercel in Project → Settings → Environment Variables, then redeploy/);
+    expect(body.error).not.toContain("placeholder-db");
   });
 });

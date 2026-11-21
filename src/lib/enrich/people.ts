@@ -399,7 +399,7 @@ export async function enrichPersonForFacility(db: DB, req: EnrichPersonRequest, 
     }
     audit(db, "contact", contactId, "apollo_enrich", { facilityId: f.id, apolloId: person.id, email: !!email, phones: revealed.length });
     return { contactId, revealed };
-  })();
+  }).immediate();
 
   // The credibility review applies to the new contact and routes right away (scoped to this site): the contact's name
   // status (a malformed or non-person name is held, never recommended), route types, and the next actions, counts and

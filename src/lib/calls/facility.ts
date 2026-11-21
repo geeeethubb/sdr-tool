@@ -527,7 +527,7 @@ export function upsertFacilityContact(db: DB, facilityId: string, body: UpsertCo
     }
 
     audit(db, "facility", facilityId, "contact_upsert", { contactId, source, phone: !!req.phone, email: !!req.email });
-  })();
+  }).immediate();
   // A rep-entered contact or route confirms the site (identity rule I0) and changes the best route: re-check it.
   revalidateAfterWrite(db, now, { facilityIds: [facilityId] });
 
@@ -564,7 +564,7 @@ export function updateRouteStatus(db: DB, routeId: string, body: UpdateRouteRequ
       audit(db, "route", r.id, "restore", {});
     }
     return r.facility_id;
-  })();
+  }).immediate();
   const view = routeViews(db, facilityId).find((x) => x.id === routeId);
   if (!view) throw notFound("Route");
   return view;
@@ -595,7 +595,7 @@ export function setOrganizationDnc(db: DB, orgId: string, body: DncRequest | unk
       db.prepare(`UPDATE organizations SET dnc = 0, dnc_reason = NULL, dnc_at = NULL, updated_at = ? WHERE id = ?`).run(ts, orgId);
     }
     audit(db, "organization", orgId, "dnc", { dnc: req.dnc, reason: req.reason });
-  })();
+  }).immediate();
   return { ok: true, orgId, dnc: req.dnc };
 }
 
@@ -641,5 +641,5 @@ export function logDial(db: DB, body: DialRequest | unknown, now: Date): DialRes
       `INSERT INTO dial_events (id, facility_id, contact_id, route_id, phone_id, method, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(id, req.facilityId, contactId ?? null, req.routeId ?? null, phoneId ?? null, req.method, nowIso(now));
     return { id, telUri: uri };
-  })();
+  }).immediate();
 }

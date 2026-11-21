@@ -35,6 +35,17 @@ describe("auth mode from the environment", () => {
     [{ VERCEL: "1", SDR_PASSWORD: "" }, "setup_required"],
     [{ SDR_PASSWORD: PW }, "password"],
     [{ SDR_PASSWORD: PW, VERCEL: "1" }, "password"],
+    // Blank after trimming counts as unset (open locally, fail closed when hosted); anything else is used as given.
+    [{ SDR_PASSWORD: "   " }, "open"],
+    [{ SDR_PASSWORD: " \t\n" }, "open"],
+    [{ SDR_PASSWORD: "   ", VERCEL: "1" }, "setup_required"],
+    [{ SDR_PASSWORD: ` ${PW} ` }, "password"],
+    // Every hosting signal fails closed, not only VERCEL.
+    [{ VERCEL_ENV: "production" }, "setup_required"],
+    [{ VERCEL_URL: "your-project-abc123-your-team.vercel.app" }, "setup_required"],
+    [{ TURSO_DATABASE_URL: "libsql://placeholder-db.turso.io" }, "setup_required"],
+    [{ TURSO_DATABASE_URL: "libsql://placeholder-db.turso.io", SDR_PASSWORD: PW }, "password"],
+    [{ TURSO_DATABASE_URL: "", VERCEL_ENV: "", VERCEL_URL: "" }, "open"],
   ])("%j -> %s", (e, mode) => {
     expect(authMode(e)).toBe(mode);
     expect(passwordConfigured(e)).toBe(mode === "password");
@@ -44,7 +55,11 @@ describe("auth mode from the environment", () => {
     expect(onVercel({ VERCEL: "1" })).toBe(true);
     expect(onVercel({ VERCEL: "" })).toBe(false);
     expect(onVercel({})).toBe(false);
+    expect(onVercel({ VERCEL_ENV: "preview" })).toBe(true);
+    expect(onVercel({ TURSO_DATABASE_URL: "libsql://placeholder-db.turso.io" })).toBe(false); // Turso is not Vercel
     expect(sdrPassword({ SDR_PASSWORD: PW })).toBe(PW);
+    expect(sdrPassword({ SDR_PASSWORD: ` ${PW} ` })).toBe(` ${PW} `);
+    expect(sdrPassword({ SDR_PASSWORD: "  " })).toBeNull();
     expect(sdrPassword({})).toBeNull();
   });
 

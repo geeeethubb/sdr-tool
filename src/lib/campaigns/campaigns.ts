@@ -333,7 +333,7 @@ export function addMembers(db: DB, campaignId: string, req: AddMembersRequest, n
       audit(db, "campaign", campaignId, "add_members", detail);
     }
     return { ...applied, plan };
-  })();
+  }).immediate();
   return {
     added: out.added,
     alreadyPresent: out.alreadyPresent,
@@ -702,7 +702,7 @@ export function createCampaignWithMembers(
     };
   });
   try {
-    return run();
+    return run.immediate();
   } catch (e) {
     // Another connection created the campaign for this key between our check and the insert: return that one.
     if (key && e instanceof Error && /UNIQUE constraint failed: campaigns\.create_key/.test(e.message)) {
@@ -752,6 +752,6 @@ export function updateMembers(db: DB, campaignId: string, req: UpdateMembersRequ
       }
     }
     if (changed) db.prepare(`UPDATE campaigns SET updated_at = ? WHERE id = ?`).run(ts, campaignId);
-  })();
+  }).immediate();
   return getCampaignView(db, campaignId, now)!;
 }

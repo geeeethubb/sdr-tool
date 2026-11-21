@@ -162,7 +162,7 @@ export function recordReviewDecision(db: DB, body: ReviewDecisionInput | unknown
     audit(db, `review_${req.subjectType}`, subject.key, `review_${req.decision}`, { value: req.value ?? null, note: req.note ?? null, at: ts });
     revalidateWorkspace(db, now, subject.scope);
     return { ok: true, facilityId: subject.facilityId };
-  })();
+  }).immediate();
 }
 
 /** Decisions recorded for a facility (its own, its search results and its links), newest first. */

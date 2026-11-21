@@ -78,7 +78,7 @@ database: it would read and change production data, and an unfinished branch wou
 
 | Variable | What to use |
 |---|---|
-| `SDR_PASSWORD` | The password the team will type. Pick a long passphrase (at least 16 characters) and share it privately. |
+| `SDR_PASSWORD` | The password the team will type. Pick a long passphrase (at least 16 characters) and share it privately. A blank or spaces-only value counts as **not set** (the deployment stays on **Setup needed**). The app never trims any other value, so check that no space was pasted at the start or end. |
 | `SDR_SESSION_SECRET` | Optional, recommended: 32 random bytes. It signs the sign-in cookie. Without it the app derives the signing key from `SDR_PASSWORD`. |
 | `CRON_SECRET` | 16 or more random characters. Vercel Cron sends it as `Authorization: Bearer <CRON_SECRET>`; the cron route answers 401 without it. |
 
@@ -139,6 +139,10 @@ Open your production address (for example `https://your-project.vercel.app`). Yo
 `SDR_PASSWORD`. A wrong password shows an error after a short pause. **Sign out** is in the header (inside **More** on
 narrow screens).
 
+Without signing in, only these paths answer: `/login`, `/setup`, `/api/auth/*` (sign-in and sign-out) and
+`/api/cron/*` (which needs `CRON_SECRET` instead), plus the static files those pages load (scripts, styles, logo and
+icon). Every other page sends you to **Sign in**, and every other API answers 401 `"code":"unauthorized"`.
+
 The very first page load after the deployment sets up the database (tables, then the saved public research, then a
 credibility review). With Turso this can take several seconds; later loads are faster.
 
@@ -174,10 +178,24 @@ Do these on the production address after the last redeploy:
 
 On Vercel without `SDR_PASSWORD`, the deployment **fails closed**: every page shows **Setup needed** (at `/setup`),
 listing the variables to set (names only, never values), and every API answers HTTP 503 with
-`"code":"setup_required"`. Nothing can be read or changed until you add `SDR_PASSWORD` and redeploy. Locally, without a
-password, the workbench stays open as before.
+`"code":"setup_required"`. Nothing can be read or changed until you add `SDR_PASSWORD` and redeploy. A blank or
+spaces-only `SDR_PASSWORD` counts as not set.
 
-Do not confuse it with the Research line **Live research: Setup needed — Add ANTHROPIC_API_KEY in Vercel → Project →
+The app treats itself as hosted, and so requires a password, when any of Vercel's own variables is set (`VERCEL`,
+`VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL`, `VERCEL_PROJECT_PRODUCTION_URL`), or when `TURSO_DATABASE_URL` is set,
+even on your own computer: a shared database is never open without a password. With `TURSO_DATABASE_URL` but none of
+Vercel's variables, the app cannot tell your computer from a Vercel deployment that does not expose Vercel's system
+variables, so the page and the 503 name both places: add `SDR_PASSWORD` to `.env.local` and restart the app, or add it
+in the project's Environment Variables and redeploy (on your computer you can instead remove `TURSO_DATABASE_URL` to
+use the computer's own database). Locally with none of these variables and no password, the workbench stays open as
+before.
+
+In `.env.local`, write the password in double quotes (`SDR_PASSWORD="…"`) and leave out `$`, `\` and `"`. Next.js
+reads that file before the app sees the value: without quotes it drops spaces at the ends and cuts the value at a `#`,
+and even in quotes it replaces `$NAME` with another variable's value (empty if there is none). A password changed that
+way is refused with "That password is not right" although you typed exactly what the file says.
+
+Do not confuse this page with the Research line **Live research: Setup needed — Add ANTHROPIC_API_KEY in Vercel → Project →
 Settings → Environment Variables, then redeploy**. That one concerns live research only: the rest of the workbench
 works, and saved research is shown meanwhile. On Vercel, every setup hint in the app names the Environment Variables
 page and a redeploy; on your computer the same hints say `.env.local` and "restart the app".
@@ -251,11 +269,22 @@ So when you add a custom domain:
 Each run has 700 seconds (Vercel ends a function after 800). A run that is cut off anyway is resumed by the cron job; a
 run cut off three times in a row stops with a message and a **Retry** button instead of starting over forever.
 
+The first research batch runs in two phases: the company briefs first, then the discovery searches seeded by them. Two
+phases do not fit in one 800-second function, so on Vercel the discovery searches may start up to a minute after the
+briefs finish: the next cron call starts them in a fresh function (sooner if someone has Research open).
+
+Each cron call answers with counts only, never data or secrets:
+`{"ok":true,"requeued":0,"started":0,"batchRunnerStarted":false,"queued":0,"running":0}`. `requeued` is batch runs put
+back in the queue, `started` is runs outside the first batch (lookups and searches started from Research) that this
+call restarted, `batchRunnerStarted` says whether this call started the first-batch runner, and `queued` / `running`
+count the runs still waiting or running afterwards.
+
 ## Troubleshooting
 
 | You see | Do this |
 |---|---|
-| **Setup needed** page; APIs answer 503 `setup_required` | Add `SDR_PASSWORD` for this environment, then redeploy. (Only `/api/cron/runs` answering 503: see the `CRON_SECRET` row below.) |
+| **Setup needed** page; APIs answer 503 `setup_required` | Add `SDR_PASSWORD` for this environment (a blank or spaces-only value counts as not set), then redeploy. On your own computer with `TURSO_DATABASE_URL` in `.env.local`: add `SDR_PASSWORD` there (in double quotes) and restart the app. (Only `/api/cron/runs` answering 503: see the `CRON_SECRET` row below.) |
+| On your own computer, sign-in always answers "That password is not right" | `.env.local` changed the value before the app saw it: write `SDR_PASSWORD="…"` in double quotes, without `$`, `\` or `"`, then restart the app (see [The "Setup needed" page](#the-setup-needed-page)). |
 | **Storage is temporary** bar although you set Turso | The variables are not set for this environment (Production vs Preview), or you did not redeploy after adding them. |
 | Every page fails right after switching to Turso | Check the function log. A token that does not belong to the URL, has expired, or was pasted with extra characters is rejected by Turso: create a new token (step 2), replace `TURSO_AUTH_TOKEN`, redeploy. |
 | Function log says `Cannot find module '@libsql/linux-x64-gnu'` | The Linux database driver is an optional dependency that `next.config.ts` adds to every function. Make sure the project does not skip optional dependencies (no `--omit=optional` or `--no-optional` in the install command), then redeploy. |

@@ -116,7 +116,7 @@ export function saveBriefForRun(db: DB, a: SaveBriefArgs): string {
     }
     writeBriefReferences(db, id, a.built.links);
     return id;
-  })();
+  }).immediate();
 }
 
 const SUMMARY_SQL = `SELECT b.*, o.name AS org_name, COALESCE(f.display_name, f.name) AS facility_name, f.city AS f_city, f.state AS f_state,

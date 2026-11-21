@@ -165,7 +165,7 @@ export function saveCall(db: DB, body: SaveCallRequest | unknown, now: Date): Sa
   const req = parseWith(saveCallSchema, body);
   let out: Outcome;
   try {
-    out = db.transaction(() => existing(db, req.idempotencyKey) ?? write(db, req, now))();
+    out = db.transaction(() => existing(db, req.idempotencyKey) ?? write(db, req, now)).immediate();
   } catch (e) {
     // A concurrent save with the same key won the race: return the original.
     const again = isUniqueKeyError(e) ? existing(db, req.idempotencyKey) : null;

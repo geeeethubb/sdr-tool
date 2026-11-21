@@ -133,7 +133,7 @@ export function revalidateEvidence(db: DB, scope: PassScope, opts: { displayName
       updScope.run(scopeOverride, r.id);
       n++;
     }
-  })();
+  }).immediate();
   return n;
 }
 
@@ -299,7 +299,7 @@ export function revalidateContactsAndRoutes(db: DB, scope: PassScope): number {
       }
     }
     n += repairConfirmationDates(db, scope);
-  })();
+  }).immediate();
   return n;
 }
 
@@ -805,7 +805,7 @@ export function revalidateSearchResults(db: DB, scope: PassScope): number {
         n++;
       }
     }
-  })();
+  }).immediate();
   return n;
 }
 
@@ -1010,7 +1010,7 @@ export function rebuildBriefs(db: DB, scope: PassScope): number {
       if (b.facility_id && firstTargetRole(parseJson<unknown>(b.content_json, null)) !== firstTargetRole(built.content)) roleChanged.add(b.facility_id);
       n++;
     }
-  })();
+  }).immediate();
   if (roleChanged.size) n += revalidateSearchResults(db, { facilityIds: [...roleChanged], now: scope.now });
   return n;
 }

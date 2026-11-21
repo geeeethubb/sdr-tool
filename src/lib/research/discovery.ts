@@ -764,7 +764,7 @@ function persistSavedSearch(db: DB, a: PersistSearchArgs): string {
       a.now,
     );
     return id;
-  })();
+  }).immediate();
 }
 
 /* ------------------------------------------------------------------ */

@@ -20,9 +20,9 @@ npm install && npm run build && npm start
 
 Open **http://127.0.0.1:3000** (localhost only). `npm run dev` runs the development server on the same port. The app
 has no login on your computer because it is a single-user local pilot (unless you set `SDR_PASSWORD`, which turns on
-the same shared-password sign-in the hosted version uses). It listens only on 127.0.0.1, answers only requests
-addressed to localhost, and refuses cross-site writes. To reach it from another machine on purpose, change `-H` in
-`package.json` and list the host name in `SDR_ALLOWED_HOSTS`.
+the same shared-password sign-in the hosted version uses; with `TURSO_DATABASE_URL` set, a password is required). It
+listens only on 127.0.0.1, answers only requests addressed to localhost, and refuses cross-site writes. To reach it
+from another machine on purpose, change `-H` in `package.json` and list the host name in `SDR_ALLOWED_HOSTS`.
 
 To host it for the team on Vercel with a Turso database, follow **`docs/DEPLOY_VERCEL.md`** (step by step: database,
 token, environment variables, password, cron secret, redeploy, verification checklist).
@@ -78,8 +78,8 @@ Hosting only (`docs/DEPLOY_VERCEL.md`; leave unset on your computer and the app 
 
 | Variable | Effect |
 |---|---|
-| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Store everything in this Turso (libSQL) database instead of a local file. On Vercel without them the data is temporary and every page says **Storage is temporary**. |
-| `SDR_PASSWORD` | Shared sign-in password: every page and API then needs sign-in. Required on Vercel; without it the deployment shows **Setup needed** and stays locked. |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Store everything in this Turso (libSQL) database instead of a local file. On Vercel without them the data is temporary and every page says **Storage is temporary**. A shared database is never open: with `TURSO_DATABASE_URL` set, `SDR_PASSWORD` is required, on your computer too. |
+| `SDR_PASSWORD` | Shared sign-in password: every page and API then needs sign-in. Required on Vercel and with `TURSO_DATABASE_URL`; without it the app shows **Setup needed** and stays locked. A blank or spaces-only value counts as not set. In `.env.local`, write it in double quotes and leave out `$`, `\` and `"`: Next's .env loader changes them before the app sees the value (unquoted, it also drops spaces at the ends and cuts the value at a `#`). |
 | `SDR_SESSION_SECRET` | Optional: signs the sign-in cookie (32+ random bytes). Changing it, or the password, signs everyone out. |
 | `CRON_SECRET` | 16+ random characters. Vercel Cron sends it to `/api/cron/runs`, which resumes interrupted research runs every minute. |
 

@@ -5,7 +5,7 @@
  * Optimistic and cookie-only: no database access. Public paths (static assets, /login, /setup, /api/auth/*,
  * /api/cron/*) always pass; they mirror the proxy matcher, which skips them before this runs.
  */
-import { authMode, isAuthExemptApiPath, SETUP_REQUIRED_MESSAGE, UNAUTHORIZED_MESSAGE } from "./env";
+import { authMode, isAuthExemptApiPath, setupRequiredMessage, UNAUTHORIZED_MESSAGE } from "./env";
 import { hasValidSession, sanitizeNext } from "./session";
 
 type Env = Record<string, string | undefined>;
@@ -43,7 +43,7 @@ export function gateDecision(input: { pathname: string; search?: string; cookieH
   const api = isApiPath(pathname);
   if (mode === "setup_required") {
     return api
-      ? { action: "json", status: 503, body: { error: SETUP_REQUIRED_MESSAGE, code: "setup_required" } }
+      ? { action: "json", status: 503, body: { error: setupRequiredMessage(env), code: "setup_required" } }
       : { action: "redirect", location: "/setup" };
   }
   if (hasValidSession(cookieHeader, env, nowMs)) return { action: "next" };

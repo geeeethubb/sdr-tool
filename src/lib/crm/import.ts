@@ -510,7 +510,7 @@ export async function previewImport(db: DB, file: ImportFileInput, now: Date = n
     db.prepare(`UPDATE imports SET summary_json = ? WHERE id = ?`).run(JSON.stringify(summary), importId);
     audit(db, "import", importId, "preview", { fileName, sheets: stored.map((s) => ({ sheet: s.sheetName, tab: s.tab, rows: s.rowCount, new: s.newRowIds.length })) });
     return { importId, fileName, alreadyImported, tabs: tabsOut, matches };
-  })();
+  }).immediate();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1182,7 +1182,7 @@ export async function commitImport(db: DB, importId: string, req: ImportCommitRe
     db.prepare(`UPDATE imports SET status = 'committed', committed_at = ?, summary_json = ? WHERE id = ?`).run(ts, JSON.stringify(nextSummary), importId);
     audit(db, "import", importId, "commit", res);
     return res;
-  })();
+  }).immediate();
 
   // Territory checks for sites the import created (address/ZIP rules; no network). Best effort.
   if (ctx.createdFacilities.size) {

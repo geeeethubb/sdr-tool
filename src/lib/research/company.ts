@@ -1025,7 +1025,7 @@ export function selectBriefSite(db: DB, briefId: string, facilityId: string): Br
         );
       }
     }
-  })();
+  }).immediate();
   if (row.run_id) {
     // needs_selection -> succeeded, sufficiency for this brief version, and re-queue discovery runs waiting on it.
     markRunBriefReady(db, row.run_id, {

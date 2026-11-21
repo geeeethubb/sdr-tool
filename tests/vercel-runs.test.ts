@@ -896,10 +896,9 @@ describe("lease renewal errors", () => {
     expect((await run.p).status).toBe("succeeded");
   });
 
-  // Skipped on the local libsql driver: after close() the run's own finishRun calls db.transaction(), and the libsql
-  // wrapper's transaction() / inTransaction on a closed connection panic in native code (process abort) where
-  // better-sqlite3 throws a TypeError. See the RUNS (review fixes) request to DRIVER in docs/vercel/HANDOFF.md.
-  it.skipIf(process.env.SDR_DB_DRIVER === "libsql")("a closed database stops the renewal timer instead of retrying every tick", async () => {
+  // Runs on both drivers: after close() the run's own finishRun calls db.transaction(), which throws better-sqlite3's
+  // "The database connection is not open" TypeError on the libsql wrapper too (it never reaches the native code).
+  it("a closed database stops the renewal timer instead of retrying every tick", async () => {
     setVercel(true);
     const warn = quietConsole("warn");
     quietConsole("error"); // the run cannot save its results into a closed database

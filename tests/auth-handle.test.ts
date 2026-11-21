@@ -11,7 +11,17 @@ import { allowedHostnames, authFailure, guardRequest, handle, json } from "@/lib
 import { SESSION_COOKIE, sessionKey, signSession } from "@/lib/auth/session";
 
 const PW = "test-password-not-real";
-const KEYS = ["SDR_PASSWORD", "SDR_SESSION_SECRET", "VERCEL", "VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL", "SDR_ALLOWED_HOSTS"];
+const KEYS = [
+  "SDR_PASSWORD",
+  "SDR_SESSION_SECRET",
+  "VERCEL",
+  "VERCEL_ENV",
+  "VERCEL_URL",
+  "VERCEL_BRANCH_URL",
+  "VERCEL_PROJECT_PRODUCTION_URL",
+  "TURSO_DATABASE_URL",
+  "SDR_ALLOWED_HOSTS",
+];
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 afterEach(() => {
   for (const k of KEYS) {

@@ -12,8 +12,8 @@ export const metadata: Metadata = { title: "Sign in · SDR Workbench" };
 
 /**
  * Shared-password sign-in (DESIGN.md §3). `next` is sanitised to a same-site relative path before it reaches the form.
- * Sign-in off locally (no SDR_PASSWORD): nothing to sign into, go straight on. On Vercel without a password: /setup.
- * Already signed in: go straight on.
+ * Sign-in off locally (no SDR_PASSWORD, no Vercel or Turso variable): nothing to sign into, go straight on. Without a
+ * password on Vercel or with a Turso database: /setup. Already signed in: go straight on.
  */
 export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;

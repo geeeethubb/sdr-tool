@@ -26,6 +26,14 @@
  *    after ROLLBACK, so every later write failed with SQLITE_BUSY_SNAPSHOT and reads were stale until restart. The
  *    wrapper puts such a statement back to rest at once (settle()); run() of a row-returning statement steps it once and
  *    resets it like better-sqlite3.
+ * 8. A closed connection never reaches native code. libsql 0.5.29 panics and aborts the process when inTransaction or
+ *    interrupt() is used after close(), and a statement prepared before close() still runs (and writes). The wrapper
+ *    keeps its own open flag: prepare / exec / pragma / a transaction call / run / get / all / iterate / columns / bind
+ *    throw better-sqlite3's TypeError("The database connection is not open"); inTransaction is false, close() rolls back
+ *    a transaction left open and a second close() is a no-op, as in better-sqlite3. The checks run in better-sqlite3's
+ *    order: argument types (and, for get / all / iterate / columns, "returns data") first, then the open flag, and only
+ *    then the wrapper's own SQL checks (several statements, named parameters), so a closed connection reports the same
+ *    error on both drivers.
  *
  * The `libsql` module is loaded on first use only, so the default better-sqlite3 driver never loads its native binary.
  * Every connection counts its statements (stats()) so read paths can be costed for remote mode (~2 round trips per
@@ -268,6 +276,8 @@ export const NAMED_ERROR =
   "Named parameters are not supported by the libsql driver: use positional ? placeholders and pass the values in order";
 export const BINARY_ERROR = "The libsql driver does not bind binary values (Buffer / Uint8Array): pass a string or a number";
 export const NOT_READER_ERROR = "This statement does not return data. Use run() instead";
+/** better-sqlite3's message (a TypeError) for any use of a closed connection. */
+export const NOT_OPEN_ERROR = "The database connection is not open";
 
 function isPlainObject(v: unknown): boolean {
   if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
@@ -369,6 +379,7 @@ export class LibsqlCompatStatement {
   }
 
   run(...args: unknown[]): BetterSqlite3.RunResult {
+    this.database.assertOpen();
     const values = this.values(args);
     this.database.count("executed");
     // libsql's run() steps a row-returning statement once and leaves it active; better-sqlite3 steps once and resets.
@@ -377,8 +388,11 @@ export class LibsqlCompatStatement {
     return { changes: r.changes, lastInsertRowid: r.lastInsertRowid };
   }
 
+  // get / all / iterate / columns: the returns-data check comes before the open check, as in better-sqlite3
+  // (STATEMENT_START); it reads only the wrapper's own flag, so nothing reaches native code either way.
   get(...args: unknown[]): unknown {
     this.requireReader();
+    this.database.assertOpen();
     const values = this.values(args);
     this.database.count("executed");
     return this.shape(this.guarded(values, () => this.inner.get(values)));
@@ -386,6 +400,7 @@ export class LibsqlCompatStatement {
 
   all(...args: unknown[]): unknown[] {
     this.requireReader();
+    this.database.assertOpen();
     const values = this.values(args);
     this.database.count("executed");
     const rows = this.guarded(values, () => this.inner.all(values));
@@ -397,17 +412,21 @@ export class LibsqlCompatStatement {
   /**
    * Like better-sqlite3, nothing runs until the first next(). libsql's iterator has no return(), so an iterator closed
    * before its last row (break / return / throw in a for...of) would leave the native statement active: settle it.
+   * A connection closed between two rows throws instead of stepping the native iterator.
    */
   iterate(...args: unknown[]): IterableIterator<unknown> {
     this.requireReader();
+    this.database.assertOpen();
     const values = this.values(args);
     this.database.count("executed");
     const self = this;
     function* rows(): IterableIterator<unknown> {
       let finished = false;
       try {
+        self.database.assertOpen();
         const it = self.guarded(values, () => self.inner.iterate(values));
         for (;;) {
+          self.database.assertOpen();
           const next = self.guarded(values, () => it.next());
           if (next.done) break;
           yield self.shape(next.value);
@@ -429,19 +448,23 @@ export class LibsqlCompatStatement {
     return this;
   }
 
+  /** Like better-sqlite3, allowed on a closed connection (nothing reaches the native statement then). */
   raw(toggle?: boolean): this {
     this.rawMode = toggle ?? true;
     if (this.rawMode) this.pluckMode = false;
-    this.inner.raw(this.rawMode);
+    if (this.database.open) this.inner.raw(this.rawMode);
     return this;
   }
 
   columns(): BetterSqlite3.ColumnDefinition[] {
+    if (!this.isReader) throw new TypeError("The columns() method is only for statements that return data");
+    this.database.assertOpen();
     return this.inner.columns();
   }
 
+  /** Like better-sqlite3, allowed on a closed connection (nothing reaches the native statement then). */
   safeIntegers(toggle?: boolean): this {
-    this.inner.safeIntegers(toggle ?? true);
+    if (this.database.open) this.inner.safeIntegers(toggle ?? true);
     return this;
   }
 
@@ -450,6 +473,7 @@ export class LibsqlCompatStatement {
   }
 
   bind(): this {
+    this.database.assertOpen();
     throw new TypeError("bind() is not supported by the libsql driver: pass the values to run/get/all");
   }
 }
@@ -489,6 +513,8 @@ export class LibsqlCompatDatabase {
   private readonly inner: NativeDatabase;
   private depth = 0;
   private savepointSeq = 0;
+  /** Cleared by close(); checked before every native call (libsql panics on some calls once closed). */
+  private isOpen = true;
   private readonly counters: DbStats = { prepared: 0, executed: 0, exec: 0 };
 
   constructor(target: string, opts: LibsqlCompatOptions) {
@@ -506,11 +532,17 @@ export class LibsqlCompatDatabase {
   }
 
   get open(): boolean {
-    return this.inner.open;
+    return this.isOpen;
   }
 
+  /** False on a closed connection, as in better-sqlite3 (libsql 0.5.29 panics and aborts the process instead). */
   get inTransaction(): boolean {
-    return this.inner.inTransaction;
+    return this.isOpen && this.inner.inTransaction;
+  }
+
+  /** @internal Throw better-sqlite3's catchable TypeError before anything reaches a closed native connection. */
+  assertOpen(): void {
+    if (!this.isOpen) throw new TypeError(NOT_OPEN_ERROR);
   }
 
   /** @internal statement counter (see stats()). */
@@ -531,6 +563,7 @@ export class LibsqlCompatDatabase {
 
   prepare(sql: string): LibsqlCompatStatement {
     if (typeof sql !== "string") throw new TypeError("Expected first argument to be a string");
+    this.assertOpen(); // before the SQL checks below: better-sqlite3 reports a closed connection first, whatever the SQL
     const shape = shapeOf(sql);
     if (shape.multiple) throw new RangeError("The supplied SQL string contains more than one statement");
     if (shape.named.length) throw new TypeError(`${NAMED_ERROR} (found ${shape.named.join(", ")})`);
@@ -543,6 +576,7 @@ export class LibsqlCompatDatabase {
 
   exec(sql: string): this {
     if (typeof sql !== "string") throw new TypeError("Expected first argument to be a string");
+    this.assertOpen();
     this.counters.exec++;
     this.inner.exec(sql);
     return this;
@@ -560,7 +594,7 @@ export class LibsqlCompatDatabase {
   settle(inner: NativeStatement, sql: string, values: unknown[], reader: boolean): void {
     if (this.mode !== "local" || TX_CONTROL.has(shapeOf(sql).firstKeyword)) return;
     try {
-      if (!this.inner.open) return;
+      if (!this.isOpen) return;
       this.counters.prepared++;
       this.counters.executed += 2;
       const wasQueryOnly = Number((this.inner.prepare("PRAGMA query_only").get([]) as Record<string, unknown> | undefined)?.query_only) === 1;
@@ -600,9 +634,13 @@ export class LibsqlCompatDatabase {
     return { changes: Number(after.t) === before ? 0 : Number(after.c), lastInsertRowid: after.r };
   }
 
-  pragma(source: string, options: BetterSqlite3.PragmaOptions = {}): unknown {
+  /** Argument checks as in better-sqlite3 (null options are {}; "simple" must be a boolean), then the open check. */
+  pragma(source: string, options?: BetterSqlite3.PragmaOptions | null): unknown {
+    if (options == null) options = {};
     if (typeof source !== "string") throw new TypeError("Expected first argument to be a string");
-    if (options == null || typeof options !== "object") throw new TypeError("Expected second argument to be an options object");
+    if (typeof options !== "object") throw new TypeError("Expected second argument to be an options object");
+    if ("simple" in options && typeof options.simple !== "boolean") throw new TypeError(`Expected the "simple" option to be a boolean`);
+    this.assertOpen();
     this.counters.prepared++;
     this.counters.executed++;
     // Like better-sqlite3, a pragma may return no rows (e.g. "foreign_keys = ON"): no reader check here.
@@ -614,8 +652,11 @@ export class LibsqlCompatDatabase {
   }
 
   /**
-   * better-sqlite3 transaction semantics: BEGIN <mode> at the top level, SAVEPOINT when nested; ROLLBACK (or ROLLBACK TO
-   * + RELEASE) only while a transaction is still open; a promise-returning function is rolled back and rejected.
+   * better-sqlite3 transaction semantics: BEGIN <mode> at the top level, SAVEPOINT when nested whatever the variant
+   * (.immediate() / .exclusive() inside a transaction is a savepoint, as in better-sqlite3); ROLLBACK (or ROLLBACK TO +
+   * RELEASE) only while a transaction is still open; a promise-returning function is rolled back and rejected. Calling
+   * it on a closed connection throws the not-open TypeError (creating it does not, like better-sqlite3 once a
+   * transaction has been made on the connection).
    */
   transaction<F extends TxFn>(fn: F): BetterSqlite3.Transaction<F> {
     if (typeof fn !== "function") throw new TypeError("Expected first argument to be a function");
@@ -637,6 +678,7 @@ export class LibsqlCompatDatabase {
   }
 
   private runTransaction(begin: string, fn: (...a: unknown[]) => unknown, self: unknown, args: unknown[]): unknown {
+    this.assertOpen();
     const nested = this.depth > 0 || this.inner.inTransaction;
     const sp = nested ? `sdr_sp_${++this.savepointSeq}` : "";
     this.exec(nested ? `SAVEPOINT ${sp}` : begin);
@@ -657,6 +699,9 @@ export class LibsqlCompatDatabase {
   }
 
   private undo(nested: boolean, sp: string): void {
+    // Closed inside the transaction function: nothing to undo here (closing ended the transaction), and the native
+    // connection must not be touched.
+    if (!this.isOpen) return;
     if (this.inner.inTransaction) {
       if (nested) {
         this.exec(`ROLLBACK TO ${sp}`);
@@ -675,45 +720,67 @@ export class LibsqlCompatDatabase {
     }
   }
 
+  /**
+   * Closing twice is a no-op, as in better-sqlite3. A transaction still open is rolled back first, as sqlite3_close()
+   * does for better-sqlite3: libsql's native statements keep the connection (and so its write lock) alive after
+   * close() until they are garbage-collected.
+   */
   close(): this {
+    if (!this.isOpen) return this;
+    try {
+      if (this.inner.inTransaction) this.inner.exec("ROLLBACK");
+    } catch {
+      /* nothing left to roll back */
+    }
+    this.isOpen = false; // before the native close: whatever happens there, nothing reaches the connection again
     this.inner.close();
     return this;
   }
 
+  /** Not in better-sqlite3; on a closed connection it throws the not-open TypeError (libsql would panic). */
   interrupt(): void {
+    this.assertOpen();
     this.inner.interrupt();
   }
 
+  /** Like better-sqlite3, allowed on a closed connection (nothing reaches the native connection then). */
   defaultSafeIntegers(toggle?: boolean): this {
-    this.inner.defaultSafeIntegers(toggle ?? true);
+    if (this.isOpen) this.inner.defaultSafeIntegers(toggle ?? true);
     return this;
   }
 
   backup(): never {
+    this.assertOpen();
     throw new Error("backup() is not supported by the libsql driver");
   }
 
   serialize(): never {
+    this.assertOpen();
     throw new Error("serialize() is not supported by the libsql driver");
   }
 
   function(): never {
+    this.assertOpen();
     throw new Error("function() (user-defined SQL functions) is not supported by the libsql driver");
   }
 
   aggregate(): never {
+    this.assertOpen();
     throw new Error("aggregate() is not supported by the libsql driver");
   }
 
   table(): never {
+    this.assertOpen();
     throw new Error("table() is not supported by the libsql driver");
   }
 
   loadExtension(): never {
+    this.assertOpen();
     throw new Error("loadExtension() is not supported by the libsql driver");
   }
 
   unsafeMode(): never {
+    this.assertOpen();
     throw new Error("unsafeMode() is not supported by the libsql driver");
   }
 }

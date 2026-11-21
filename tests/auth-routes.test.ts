@@ -10,7 +10,7 @@ import { handle, json } from "@/lib/http";
 import { LOGIN_FAILURE_DELAY_MS, SESSION_MAX_AGE_S } from "@/lib/auth/session";
 
 const PW = "test-password-not-real";
-const KEYS = ["SDR_PASSWORD", "SDR_SESSION_SECRET", "VERCEL"];
+const KEYS = ["SDR_PASSWORD", "SDR_SESSION_SECRET", "VERCEL", "VERCEL_ENV", "VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL", "TURSO_DATABASE_URL"];
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 afterEach(() => {
   for (const k of KEYS) {
@@ -78,6 +78,10 @@ describe("POST /api/auth/login", () => {
     setEnv({ SDR_PASSWORD: PW, VERCEL: "1" });
     const vercel = await login(post("/api/auth/login", { password: PW }), ctx);
     expect(vercel.headers.get("set-cookie")).toMatch(/;\s*Secure/i);
+    // Any Vercel signal counts, even when VERCEL itself is not exposed.
+    setEnv({ SDR_PASSWORD: PW, VERCEL_ENV: "production" });
+    const env = await login(post("/api/auth/login", { password: PW }), ctx);
+    expect(env.headers.get("set-cookie")).toMatch(/;\s*Secure/i);
   });
 
   it.each([
@@ -110,6 +114,43 @@ describe("POST /api/auth/login", () => {
     expect(res.status).toBe(503);
     expect((await res.json()).code).toBe("setup_required");
     expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("a whitespace-only SDR_PASSWORD counts as unset: sign-in off locally (409), 503 when hosted, never signs in", async () => {
+    for (const blank of [" ", "   ", "\t\n"]) {
+      setEnv({ SDR_PASSWORD: blank });
+      const local = await login(post("/api/auth/login", { password: blank }), ctx);
+      expect(local.status).toBe(409);
+      expect((await local.json()).code).toBe("sign_in_off");
+      expect(local.headers.get("set-cookie")).toBeNull();
+      const hostedEnvs: Record<string, string>[] = [{ VERCEL: "1" }, { VERCEL_ENV: "production" }, { TURSO_DATABASE_URL: "libsql://placeholder-db.turso.io" }];
+      for (const hosted of hostedEnvs) {
+        setEnv({ SDR_PASSWORD: blank, ...hosted });
+        const res = await login(post("/api/auth/login", { password: blank }), ctx);
+        expect(res.status).toBe(503);
+        expect((await res.json()).code).toBe("setup_required");
+        expect(res.headers.get("set-cookie")).toBeNull();
+      }
+    }
+  });
+
+  it("a password with spaces at the ends is used exactly as given (typing it trimmed is wrong)", async () => {
+    const pw = ` ${PW} `;
+    setEnv({ SDR_PASSWORD: pw, VERCEL: "1" });
+    expect((await login(post("/api/auth/login", { password: PW }), ctx)).status).toBe(401);
+    const ok = await login(post("/api/auth/login", { password: pw }), ctx);
+    expect(ok.status).toBe(200);
+    expect(sessionFrom(ok)).toBeTruthy();
+  });
+
+  it("with a Turso database on this computer and no password: 503 setup_required (fail closed)", async () => {
+    setEnv({ TURSO_DATABASE_URL: "libsql://placeholder-db.turso.io" });
+    const res = await login(post("/api/auth/login", { password: "anything" }), ctx);
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.code).toBe("setup_required");
+    expect(body.error).toContain(".env.local"); // the shared text names both places
+    expect(JSON.stringify(body)).not.toContain("placeholder-db");
   });
 
   it("rejects a non-JSON body and a cross-site sign-in (login CSRF)", async () => {

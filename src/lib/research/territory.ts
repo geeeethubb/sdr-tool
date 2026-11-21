@@ -358,7 +358,7 @@ export function saveTerritory(db: DB, cfg: TerritoryConfig): { updatedAt: string
     ).run(valid.id, valid.name, JSON.stringify(valid), updatedAt, updatedAt);
     db.prepare(`UPDATE territories SET is_default = 0 WHERE id <> ? AND is_default = 1`).run(valid.id);
     rechecked = recheckAllFacilities(db, valid);
-  })();
+  }).immediate();
   return { updatedAt, rechecked };
 }
 
@@ -417,6 +417,6 @@ export function recheckAllFacilities(db: DB, cfg: TerritoryConfig): number {
       const check = checkTerritory({ line: r.address_line, city: r.city, state: r.state, zip: r.zip, lat: r.lat, lng: r.lng }, cfg);
       persistCheck(db, r.id, cfg, check, at);
     }
-  })();
+  }).immediate();
   return rows.length;
 }

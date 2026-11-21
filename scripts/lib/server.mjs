@@ -25,9 +25,10 @@ export async function freePort() {
 }
 
 /**
- * Variables a test server never inherits from the shell or .env.local (a scenario may set them explicitly). They are
- * set to "" rather than deleted: Next.js fills a variable from .env.local only when it is undefined, and the Anthropic
- * SDK treats "" as unset (default https://api.anthropic.com, no bearer token).
+ * Variables a test server never inherits from the shell or .env / .env.local (a scenario may set them explicitly
+ * through `env`, which wins). They are set to "" rather than deleted: Next.js fills a variable from .env* only when it
+ * is undefined, and both the Anthropic SDK and the app treat "" as unset (default https://api.anthropic.com, no bearer
+ * token; no password, not on Vercel). So a test server is always open, local and on its own temp database.
  */
 export const BLANK_BY_DEFAULT = [
   "ANTHROPIC_BASE_URL",
@@ -35,6 +36,17 @@ export const BLANK_BY_DEFAULT = [
   // A test server always uses its own temp SDR_DB_PATH, never a Turso database from the shell or .env.local.
   "TURSO_DATABASE_URL",
   "TURSO_AUTH_TOKEN",
+  // Sign-in (docs/vercel/DESIGN.md §3): a password would gate every page and API; scripts/e2e-auth.mjs sets its own.
+  "SDR_PASSWORD",
+  "SDR_SESSION_SECRET",
+  "CRON_SECRET",
+  // Vercel mode: VERCEL fails closed without a password and switches storage, run leases and the clock override;
+  // the URL names widen the Host allowlist. A local test server is never "on Vercel".
+  "VERCEL",
+  "VERCEL_ENV",
+  "VERCEL_URL",
+  "VERCEL_BRANCH_URL",
+  "VERCEL_PROJECT_PRODUCTION_URL",
 ];
 
 /**
@@ -53,8 +65,9 @@ export function isForeignProviderVar(k) {
  * Environment for a spawned test server. Live research is off unless the scenario turns it on:
  * ANTHROPIC_API_KEY / ANTHROPIC_MODEL / ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / SEARCH_PROVIDER / APOLLO_API_KEY
  * are "" (an empty value also stops Next.js from filling them in from .env.local); the unrelated BRAVE_* variables and
- * every other vendor's key / base URL / token (see isForeignProviderVar) are removed. In `env`, a value of null or
- * undefined removes that variable (so .env.local may fill it in again).
+ * every other vendor's key / base URL / token (see isForeignProviderVar) are removed; Turso, sign-in and Vercel
+ * variables are "" (BLANK_BY_DEFAULT). In `env`, a value wins over all of that; null or undefined removes that
+ * variable (so .env.local may fill it in again).
  */
 export function serverEnv({ dbPath, env = {} }) {
   const out = { ...process.env };
