@@ -34,6 +34,16 @@
  *    order: argument types (and, for get / all / iterate / columns, "returns data") first, then the open flag, and only
  *    then the wrapper's own SQL checks (several statements, named parameters), so a closed connection reports the same
  *    error on both drivers.
+ * 9. Remote mode survives a dropped connection. The app keeps one connection per process (getDb), and on Vercel a warm
+ *    instance can sit idle for a minute or more between requests (the every-minute cron, a research run waiting on
+ *    Claude). Its pooled HTTP connection or Hrana stream is then gone, and the next statement failed with
+ *    `Hrana(Http("connection closed before message completed"))`. So, outside a transaction only: a connection idle for
+ *    longer than `idleReconnectMs` (default REMOTE_IDLE_RECONNECT_MS) is replaced before its next use; a transport
+ *    failure (isRemoteTransportError) of something that cannot change data (prepare, a SELECT / PRAGMA / VALUES /
+ *    EXPLAIN read, a pragma, the BEGIN of a top-level transaction) is retried once on a fresh connection; any other
+ *    transport failure (a write, anything inside a transaction) is thrown as is, never repeated, and the next statement
+ *    starts on a fresh connection. Statements prepared before a reconnect re-prepare themselves on the new connection.
+ *    The auth token lives only in the reopen closure, never on the instance.
  *
  * The `libsql` module is loaded on first use only, so the default better-sqlite3 driver never loads its native binary.
  * Every connection counts its statements (stats()) so read paths can be costed for remote mode (~2 round trips per
@@ -77,6 +87,32 @@ interface NativeModule {
 }
 
 let nativeModule: NativeModule | null = null;
+
+/** Test seam: replace the native module (a fake remote server); null restores the real one on next use. */
+export function setLibsqlModuleForTests(mod: unknown): void {
+  nativeModule = mod as NativeModule | null;
+}
+
+/**
+ * Remote: how long a connection may sit idle before it is replaced on its next use (outside a transaction). Turso
+ * expires an idle Hrana stream after about 10 seconds, and a paused Vercel instance can lose its TCP connection at any
+ * time, so a connection unused for this long is not trusted.
+ */
+export const REMOTE_IDLE_RECONNECT_MS = 8000;
+
+/**
+ * Remote: a failure of the transport (the HTTP connection or the Hrana stream), as opposed to an error SQLite or the
+ * server reported for the statement itself (constraint, syntax, auth): those are never retried.
+ */
+export function isRemoteTransportError(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : typeof e === "string" ? e : String((e as { message?: unknown } | null)?.message ?? "");
+  return /Hrana\((?:Http|Stream)\b|connection closed before message completed|error sending request|connection reset|broken pipe|tcp connect error|STREAM_EXPIRED|stream (?:has )?expired|expired due to inactivity|stream not found/i.test(
+    msg,
+  );
+}
+
+/** Statements whose execution cannot change data (safe to repeat after a transport failure). */
+const PURE_READ_KEYWORDS = new Set(["SELECT", "PRAGMA", "VALUES", "EXPLAIN"]);
 
 function libsql(): NativeModule {
   if (!nativeModule) {
@@ -330,16 +366,45 @@ export class LibsqlCompatStatement {
   readonly busy = false;
   private pluckMode = false;
   private rawMode = false;
+  /** Last value passed to safeIntegers() (re-applied when the statement re-prepares on a new connection). */
+  private safeInts: boolean | undefined;
+  /** Remote: a failed execution may be repeated on a fresh connection (it cannot change data). */
+  private readonly repeatable: boolean;
 
   constructor(
     database: LibsqlCompatDatabase,
-    private readonly inner: NativeStatement,
+    private inner: NativeStatement,
     sql: string,
     private readonly expected: number,
     private readonly isReader: boolean,
+    /** The connection generation `inner` was prepared on (remote reconnects bump it). */
+    private gen: number,
   ) {
     this.database = database;
     this.source = sql;
+    const shape = shapeOf(sql);
+    this.repeatable = PURE_READ_KEYWORDS.has(shape.firstKeyword) && !shape.returning;
+  }
+
+  /** The native statement on the current connection: re-prepared (with its modes) after a remote reconnect. */
+  private native(): NativeStatement {
+    const db = this.database;
+    if (this.gen !== db.generation) {
+      // Preparing changes nothing, so it may be retried on a fresh connection even for a statement that writes.
+      const inner = db.withRetry(() => db.nativePrepare(this.source), true);
+      if (this.rawMode) inner.raw(true);
+      if (this.safeInts !== undefined) inner.safeIntegers(this.safeInts);
+      this.inner = inner;
+      this.gen = db.generation;
+    }
+    return this.inner;
+  }
+
+  /** One execution with the remote rules (fresh connection after idle; one retry when it cannot change data). */
+  private execute<T>(values: unknown[], repeatable: boolean, fn: (inner: NativeStatement) => T): T {
+    const db = this.database;
+    db.freshen();
+    return db.withRetry(() => this.guarded(values, () => fn(this.native())), repeatable);
   }
 
   get reader(): boolean {
@@ -384,7 +449,7 @@ export class LibsqlCompatStatement {
     this.database.count("executed");
     // libsql's run() steps a row-returning statement once and leaves it active; better-sqlite3 steps once and resets.
     if (this.isReader && this.database.mode === "local") return this.database.runOnce(this.inner, (fn) => this.guarded(values, fn), values);
-    const r = this.guarded(values, () => this.inner.run(values));
+    const r = this.execute(values, this.repeatable, (inner) => inner.run(values));
     return { changes: r.changes, lastInsertRowid: r.lastInsertRowid };
   }
 
@@ -395,7 +460,7 @@ export class LibsqlCompatStatement {
     this.database.assertOpen();
     const values = this.values(args);
     this.database.count("executed");
-    return this.shape(this.guarded(values, () => this.inner.get(values)));
+    return this.shape(this.execute(values, this.repeatable, (inner) => inner.get(values)));
   }
 
   all(...args: unknown[]): unknown[] {
@@ -403,7 +468,7 @@ export class LibsqlCompatStatement {
     this.database.assertOpen();
     const values = this.values(args);
     this.database.count("executed");
-    const rows = this.guarded(values, () => this.inner.all(values));
+    const rows = this.execute(values, this.repeatable, (inner) => inner.all(values));
     if (rows.length && rows[0] && typeof rows[0] === "object" && "_metadata" in (rows[0] as object)) for (const r of rows) stripRow(r);
     if (!this.pluckMode) return rows;
     return rows.map((r) => this.shape(r));
@@ -424,7 +489,8 @@ export class LibsqlCompatStatement {
       let finished = false;
       try {
         self.database.assertOpen();
-        const it = self.guarded(values, () => self.inner.iterate(values));
+        // Rows stream from one native iterator, so only its start follows the remote rules (fresh connection, retry).
+        const it = self.execute(values, self.repeatable, (inner) => inner.iterate(values));
         for (;;) {
           self.database.assertOpen();
           const next = self.guarded(values, () => it.next());
@@ -459,12 +525,14 @@ export class LibsqlCompatStatement {
   columns(): BetterSqlite3.ColumnDefinition[] {
     if (!this.isReader) throw new TypeError("The columns() method is only for statements that return data");
     this.database.assertOpen();
-    return this.inner.columns();
+    this.database.freshen();
+    return this.database.withRetry(() => this.native().columns(), true);
   }
 
   /** Like better-sqlite3, allowed on a closed connection (nothing reaches the native statement then). */
   safeIntegers(toggle?: boolean): this {
-    if (this.database.open) this.inner.safeIntegers(toggle ?? true);
+    this.safeInts = toggle ?? true;
+    if (this.database.open) this.inner.safeIntegers(this.safeInts);
     return this;
   }
 
@@ -489,6 +557,8 @@ export interface LibsqlCompatOptions {
   authToken?: string;
   /** Local only: busy timeout in milliseconds (libsql's `timeout` option). */
   timeoutMs?: number;
+  /** Remote only: replace a connection idle this long before its next use (default REMOTE_IDLE_RECONNECT_MS). */
+  idleReconnectMs?: number;
 }
 
 /** A remote URL without user info, query string (e.g. ?authToken=) or fragment. */
@@ -510,24 +580,109 @@ export class LibsqlCompatDatabase {
   readonly memory: boolean;
   readonly readonly = false;
   readonly mode: "local" | "remote";
-  private readonly inner: NativeDatabase;
+  private inner: NativeDatabase;
   private depth = 0;
   private savepointSeq = 0;
   /** Cleared by close(); checked before every native call (libsql panics on some calls once closed). */
   private isOpen = true;
   private readonly counters: DbStats = { prepared: 0, executed: 0, exec: 0 };
+  /** Remote: opens a fresh native connection (the auth token lives only in this closure). Null locally. */
+  private readonly reopen: (() => NativeDatabase) | null;
+  /** Remote: bumped on every reconnect; statements re-prepare when theirs is older. */
+  private gen = 0;
+  private lastActive = Date.now();
+  /** Remote: a transport failure left the connection unusable; replace it before the next use outside a transaction. */
+  private stale = false;
+  private readonly idleMs: number;
+  private reconnectCount = 0;
+  /** Last value passed to defaultSafeIntegers() (re-applied to a new connection). */
+  private defaultSafe: boolean | undefined;
 
   constructor(target: string, opts: LibsqlCompatOptions) {
     const Native = libsql();
     this.mode = opts.mode;
+    this.idleMs = opts.idleReconnectMs ?? REMOTE_IDLE_RECONNECT_MS;
     if (opts.mode === "remote") {
-      this.inner = new Native(target, { authToken: opts.authToken ?? "" });
+      const token = opts.authToken ?? "";
+      this.reopen = () => new Native(target, { authToken: token });
+      this.inner = this.reopen();
       this.name = redactUrl(target);
       this.memory = false;
     } else {
+      this.reopen = null;
       this.inner = opts.timeoutMs != null ? new Native(target, { timeout: opts.timeoutMs }) : new Native(target);
       this.name = target;
       this.memory = target === ":memory:" || target === "";
+    }
+  }
+
+  /** @internal The connection generation (remote reconnects bump it). */
+  get generation(): number {
+    return this.gen;
+  }
+
+  /** Remote connections replaced so far (idle or after a transport failure). */
+  get reconnects(): number {
+    return this.reconnectCount;
+  }
+
+  /** @internal Prepare on the current native connection (no checks, no counting). */
+  nativePrepare(sql: string): NativeStatement {
+    return this.inner.prepare(sql);
+  }
+
+  /** Whether a transaction is open, without touching a connection the wrapper has closed. */
+  private inTx(): boolean {
+    return this.depth > 0 || (this.isOpen && this.inner.inTransaction);
+  }
+
+  /**
+   * @internal Remote, outside a transaction: replace a connection that has been idle longer than idleReconnectMs or
+   * that a transport failure left unusable. Never inside a transaction (its state lives on that connection).
+   */
+  freshen(): void {
+    if (this.mode !== "remote" || !this.isOpen || this.depth > 0) return;
+    // A broken connection is replaced on the wrapper's own depth alone: after a lost stream the native flag can still
+    // say "in a transaction" although the server has ended it, and trusting it would keep the dead connection forever.
+    if (this.stale) this.reconnect();
+    else if (Date.now() - this.lastActive > this.idleMs && !this.inner.inTransaction) this.reconnect();
+  }
+
+  private reconnect(): void {
+    const old = this.inner;
+    this.inner = this.reopen!();
+    if (this.defaultSafe !== undefined) this.inner.defaultSafeIntegers(this.defaultSafe);
+    this.gen++;
+    this.reconnectCount++;
+    this.stale = false;
+    this.lastActive = Date.now();
+    try {
+      old.close();
+    } catch {
+      /* the old connection is already gone */
+    }
+  }
+
+  /**
+   * @internal Run one native operation. Remote: on a transport failure, `repeatable` work outside a transaction is
+   * retried once on a fresh connection; anything else is thrown unchanged and the next use gets a fresh connection.
+   */
+  withRetry<T>(op: () => T, repeatable: boolean): T {
+    if (this.mode !== "remote") return op();
+    try {
+      const r = op();
+      this.lastActive = Date.now();
+      return r;
+    } catch (e) {
+      if (!isRemoteTransportError(e)) throw e;
+      if (!repeatable || !this.isOpen || this.inTx()) {
+        this.stale = true;
+        throw e;
+      }
+      this.reconnect();
+      const r = op();
+      this.lastActive = Date.now();
+      return r;
     }
   }
 
@@ -568,17 +723,22 @@ export class LibsqlCompatDatabase {
     if (shape.multiple) throw new RangeError("The supplied SQL string contains more than one statement");
     if (shape.named.length) throw new TypeError(`${NAMED_ERROR} (found ${shape.named.join(", ")})`);
     this.counters.prepared++;
-    const inner = this.inner.prepare(sql);
+    this.freshen();
+    // Preparing changes nothing (remote: a describe round trip), so a transport failure is retried on a fresh connection.
+    const inner = this.withRetry(() => this.inner.prepare(sql), true);
     // Locally the native flag is exact (sqlite3_column_count); remotely it is unverified, so judge from the SQL text.
     const reader = this.mode === "remote" ? sqlIsReader(shape) : inner.reader;
-    return new LibsqlCompatStatement(this, inner, sql, shape.positional, reader);
+    return new LibsqlCompatStatement(this, inner, sql, shape.positional, reader, this.gen);
   }
 
   exec(sql: string): this {
     if (typeof sql !== "string") throw new TypeError("Expected first argument to be a string");
     this.assertOpen();
     this.counters.exec++;
-    this.inner.exec(sql);
+    this.freshen();
+    // Only a BEGIN outside any transaction is safe to repeat (it changes nothing until something runs inside it).
+    const repeatable = shapeOf(sql).firstKeyword === "BEGIN" && !this.inTx();
+    this.withRetry(() => this.inner.exec(sql), repeatable);
     return this;
   }
 
@@ -643,8 +803,10 @@ export class LibsqlCompatDatabase {
     this.assertOpen();
     this.counters.prepared++;
     this.counters.executed++;
-    // Like better-sqlite3, a pragma may return no rows (e.g. "foreign_keys = ON"): no reader check here.
-    const rows = this.inner.prepare(`PRAGMA ${source}`).all([]) as Record<string, unknown>[];
+    this.freshen();
+    // Like better-sqlite3, a pragma may return no rows (e.g. "foreign_keys = ON"): no reader check here. Repeating a
+    // pragma gives the same result, so a transport failure is retried on a fresh connection.
+    const rows = this.withRetry(() => this.inner.prepare(`PRAGMA ${source}`).all([]), true) as Record<string, unknown>[];
     for (const r of rows) stripRow(r);
     if (!options.simple) return rows;
     const first = rows[0];
@@ -679,6 +841,9 @@ export class LibsqlCompatDatabase {
 
   private runTransaction(begin: string, fn: (...a: unknown[]) => unknown, self: unknown, args: unknown[]): unknown {
     this.assertOpen();
+    // Remote: replace an idle or broken connection first, so a native flag stuck after a lost stream cannot turn this
+    // top-level transaction into a SAVEPOINT.
+    this.freshen();
     const nested = this.depth > 0 || this.inner.inTransaction;
     const sp = nested ? `sdr_sp_${++this.savepointSeq}` : "";
     this.exec(nested ? `SAVEPOINT ${sp}` : begin);
@@ -702,6 +867,9 @@ export class LibsqlCompatDatabase {
     // Closed inside the transaction function: nothing to undo here (closing ended the transaction), and the native
     // connection must not be touched.
     if (!this.isOpen) return;
+    // Remote and the transport is gone: the server ends a transaction whose stream is lost, and trying to roll it back
+    // would only replace the caller's error with a transport one. The next use outside a transaction reconnects.
+    if (this.mode === "remote" && this.stale) return;
     if (this.inner.inTransaction) {
       if (nested) {
         this.exec(`ROLLBACK TO ${sp}`);
@@ -745,7 +913,8 @@ export class LibsqlCompatDatabase {
 
   /** Like better-sqlite3, allowed on a closed connection (nothing reaches the native connection then). */
   defaultSafeIntegers(toggle?: boolean): this {
-    if (this.isOpen) this.inner.defaultSafeIntegers(toggle ?? true);
+    this.defaultSafe = toggle ?? true;
+    if (this.isOpen) this.inner.defaultSafeIntegers(this.defaultSafe);
     return this;
   }
 
