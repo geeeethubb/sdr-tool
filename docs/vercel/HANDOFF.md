@@ -989,3 +989,452 @@ None of these blocks the gate. They are still open from earlier sections:
   servers.
 - **QA / lead:** the `e2e:ui` locator race at `scripts/e2e-ui.mjs:211` (GATE round 1) is unchanged in the script. It
   did not fire this time.
+
+## Lead note (2026-11-21)
+
+The sections below were recorded by the follow-up owners and the combined gate (workflow run of 2026-11-20). The lead
+committed the verified tree as `8bcc810` and pushed it after combined gate round 1, because every functional check passed
+and the live site needed the Turso-aware build: the user had removed `SDR_DB_PATH` (following the setup guide) while the
+pre-Vercel build was still deployed, which made every request fail. The one open gate item, `review-revalidate-perf` timing
+out on libsql inside the full suite, is a speed regression from `06b5aed`, not a functional failure. The gate-fix agent's
+run was interrupted when the session ended; its partial edits were saved and the work continues in a PERF section.
+Deploy check after the push: Vercel status success; `/` answers 307 to `/login`, `/api/workspace` 401 `unauthorized`,
+`/api/cron/runs` 401 (so `SDR_PASSWORD` and `CRON_SECRET` are set in Production). Turso itself is confirmed only by a
+signed-in load.
+
+## HARNESS (follow-ups after merge)
+
+Closes the two harness requests from GATE (final round 1). Changed only `scripts/lib/server.mjs`, `scripts/e2e-ui.mjs` and `tests/db-harness-env.test.ts`. `scripts/e2e-auth.mjs` did not need to change. Everything ran from PowerShell on HEAD `e2a29a8` plus these three files. `./data` was not touched, `.env` was not read, and every value in tests and runs is a placeholder.
+
+### What changed
+
+- **`scripts/lib/server.mjs:27-50`**: `BLANK_BY_DEFAULT` now also lists `SDR_PASSWORD`, `SDR_SESSION_SECRET`, `CRON_SECRET`, `VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL` and `VERCEL_PROJECT_PRODUCTION_URL`. `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` were already there.
+  - They are set to `""`, not deleted, so Next.js cannot fill them in from `.env*`. Every reader in src treats `""` as unset, including the AUTH owner's in-progress `src/lib/auth/env.ts`, which makes any `VERCEL_*` name or `TURSO_DATABASE_URL` fail closed. The list covers every one of those names.
+  - Overrides are unchanged: a value in the scenario's `env` wins, and null or undefined removes the variable.
+  - The `serverEnv` doc comment (`:64-71`) now says the same.
+  - Result: an `e2e:api`, `e2e:ui`, acceptance or pilot-capture server is always open, local and on its own temp database unless a script passes a value.
+- **`scripts/e2e-auth.mjs`**: unchanged. Its `BLANK_AUTH` plus the random per-run `PASSWORD`, `SESSION_SECRET` and `CRON` go through `env`, so they win over the new blanks.
+- **`scripts/e2e-ui.mjs:168-173`**: new helper `referenceMatchLink(slot)` =
+  `page.getByRole("region", { name: "Reference companies", exact: true }).locator('a[data-field="match-action"][href="<search>"]')`.
+  - It is used at `:180` (World Pantry, formerly `:174`) and `:217` (Mary's Gone Crackers, formerly `:211`, the flaky step).
+  - It can no longer resolve to the hidden history link inside the closed `<details>` in `ResearchLists.tsx`. Playwright's click waits until the reference row renders.
+  - `.first()` is gone, so Playwright's strict mode now also fails the step if the row has more than one such link. The step checks at least as much as before.
+- **Rest of `scripts/e2e-ui.mjs`**: no other `.first()` targets a link that also appears in a collapsed research history list. The others are on Calls, Campaigns, the search page or the phone menu.
+- **`scripts/acceptance/*.mjs` and `scripts/screens.mjs`**: no `a[href="/research/searches|briefs/…"]` locators.
+
+### Tests added (`tests/db-harness-env.test.ts`, 3 → 16)
+
+- `BLANK_BY_DEFAULT` contains every Turso, sign-in and Vercel name.
+- Each of the 10 names, set in the parent environment to a placeholder, comes out present and `""`. `SDR_DB_PATH` is still the temp file and `SDR_ALLOW_CLOCK_OVERRIDE` is still `1`.
+- Each name is also `""` when the parent does not set it.
+- `it.each` over the 8 sign-in and Vercel names: an explicit value wins whether or not the shell sets the name, and the other seven stay blank.
+- The two e2e:auth scenarios' explicit env (A: password; B: `VERCEL=1` with no password) reach the server exactly as given.
+- null or undefined in `env` still removes a variable.
+- The child process starts with none of these names, so the developer's shell cannot change the outcome.
+
+### Results
+
+| Command | Result |
+|---|---|
+| `npx vitest run tests/db-harness-env.test.ts tests/ui-scripts-live-verify.test.ts` | 2 files, **23/23** (16 + 7) |
+| `npm run typecheck` | exit 0 |
+| `npm run build` (temp `SDR_DB_PATH` guard; guard folder still empty afterwards) | exit 0, BUILD_ID `eWMhdMLVBDYkObd3DitVZ` (the 08:43 gate build predated the merge) |
+| `npm run e2e:api` | **256/256** |
+| `npm run e2e:ui -- --shots <temp>`, 5 runs in a row | **49/49, 49/49, 49/49, 49/49, 49/49** |
+| `npm run e2e:auth` | **83/83** |
+| `e2e:api`, then `e2e:ui`, with all 8 new names set in the shell to placeholder values (removed afterwards) | **256/256** and **49/49**. The servers stayed open and local. Before this change they would have been gated (fail closed). |
+| `npm run e2e:ui`, 15 more runs in a row | **15 of 15 at 49/49**. That is 21 of 21 runs across the session; the old rate was about 1 failure in 4 to 12 runs. |
+
+No server, Chrome or vitest process from these runs is still running. The one vitest process still running, `tests/review-revalidate-perf.test.ts`, belongs to another owner. Temp logs and screenshots were deleted.
+
+### Not done, and why
+
+- **Not tested together with the other owners' changes.** They began editing auth, db and calls files mid-session, after my build. Those changes are not in the build. Please rerun `e2e:api`, `e2e:ui` and `e2e:auth` once all owners are done.
+- **`SDR_ALLOWED_HOSTS` and `SDR_RUN_TIMEOUT_MS` are not blanked** (not in the brief).
+  - `SDR_ALLOWED_HOSTS` only adds hosts to the allowlist; it cannot gate a server reached on 127.0.0.1. e2e:auth blanks it itself.
+  - `SDR_RUN_TIMEOUT_MS` from the shell would shorten research runs in e2e. Blank it too if the lead wants that.
+- **Temp folders are never removed.** The harness's `sdr-e2e-*` folders under `%TEMP%` (one per server, pre-existing behaviour) pile up: 386 now, from every session. I did not delete them, because other owners' runs may be using some.
+
+## DB (follow-ups after merge)
+
+Closes the GATE (final round 1) DRIVER request (closed-connection panic) and the request to make write transactions wait for the write lock. I edited only the files in my brief and changed no git state. `docs/vercel/HANDOFF.md` was not edited.
+
+### What changed
+
+**1. Closed connection never reaches native code** (`src/lib/db/libsqlCompat.ts`)
+
+Probed first (scratch scripts, temp files only). With libsql 0.5.29, after `close()`:
+- `inTransaction` and `interrupt()` panic (`Option::unwrap()` on `None`, process exit 127).
+- `prepare` and `exec` throw a catchable TypeError.
+- Statements prepared before `close()` still run, and still commit writes.
+
+better-sqlite3 13.2.0 is the reference:
+- `prepare`, `exec`, `pragma`, any transaction call, and statement `run`/`get`/`all`/`iterate`/`columns`/`bind` throw `TypeError("The database connection is not open")`.
+- `inTransaction` is false.
+- A second `close()`, `pluck`/`raw`/`safeIntegers` and `defaultSafeIntegers` do not throw.
+
+Wrapper changes:
+- `:277` `NOT_OPEN_ERROR`. `:511` own `isOpen` flag. `:529` `open` reads the flag. `:533` `inTransaction` is false when closed. `:538` `assertOpen()`.
+- `assertOpen()` is called first in:
+  - database `prepare` `:558`, `exec` `:571`, `pragma` `:631`, `runTransaction` `:671`, `interrupt` `:732`, and the unsupported `backup`/`serialize`/`function`/`aggregate`/`table`/`loadExtension`/`unsafeMode`;
+  - statement `run` `:378`, `get` `:388`, `all` `:396`, `iterate` `:412` (at the call and before each native step), `columns` `:454`, `bind` `:469`.
+- When closed, `raw` `:447`, `safeIntegers` `:460` and `defaultSafeIntegers` `:738` return their object without calling native code.
+- `undo` `:692` does nothing when closed. `settle` uses the flag.
+- `close()` `:719`: a second call does nothing. It rolls back a transaction still open, then sets the flag before the native close. libsql's native statements keep the connection, and its write lock, alive after `close()` until GC.
+- Header note 8 (`:29`) describes this.
+- Differences from better-sqlite3:
+  - Creating `db.transaction(fn)` on a closed wrapper does not throw; calling it does. better-sqlite3 behaves the same way once a transaction has been made on that connection.
+  - better-sqlite3 refuses `close()` while an iterator is open. libsql closes, so the wrapper's iterator throws the TypeError at its next step.
+
+**2. Write transactions begin IMMEDIATE**
+
+25 sites that were still deferred now use `.immediate()`. Line numbers are the `db.transaction(` lines.
+- `src/lib/calls/facility.ts:392,548,585,617`
+- `src/lib/calls/queue.ts:536,557,588`
+- `src/lib/calls/save.ts:168`
+- `src/lib/campaigns/campaigns.ts:316,724`, and `:661` (stored in `run`; the call at `:705` is now `run.immediate()`)
+- `src/lib/crm/import.ts:442,1028`
+- `src/lib/enrich/people.ts:313`
+- `src/lib/research/briefStore.ts:70` (`saveBriefForRun`)
+- `src/lib/research/company.ts:990`
+- `src/lib/research/discovery.ts:692`
+- `src/lib/research/territory.ts:354,414`
+- `src/lib/review/content.ts:119,250,780,986`
+- `src/lib/review/decisions.ts:141`
+- `src/lib/db/index.ts:197` (`tx()` helper, with a doc comment; it has no callers in src, tests or scripts)
+
+Every one of these writes, so no transaction stays deferred and the read-only allowlist is empty. Already immediate and unchanged: migrate (`index.ts:80`), `batch/bootstrap.ts`, `batch/runner.ts`, `batch/runs.ts`, `review/revalidate.ts`, `saved/load.ts`.
+
+- **Nesting:** better-sqlite3 ignores the mode when nested, and the wrapper does the same (`nested = depth > 0 || inTransaction` → SAVEPOINT). The `content.ts` passes run inside revalidation's IMMEDIATE transaction, so they were savepoints before and still are.
+- **busy_timeout:** both local drivers get `busy_timeout = 5000` (`index.ts:130`), and the libsql wrapper also opens with `timeout: 5000` (`index.ts:143`). Tested for both drivers.
+
+### Tests added
+
+- `tests/db-libsql-compat.test.ts` now has 42 tests (was 23).
+  - `:452` `describe.each(["better-sqlite3", "libsql"])`, 8 cases per driver, each opened through `openDb()` on a temp file:
+    - `open` / `inTransaction` false;
+    - `prepare`; `exec` (writes nothing on disk); `pragma` (rows and simple);
+    - every transaction variant, made before or after close (the function never runs);
+    - `close()` inside a transaction function (throws, or rethrows the function's own error; nothing committed);
+    - pre-close statements' `run`/`get`/`all`/`iterate`/`columns`/`bind` throw, including INSERT ... RETURNING, and nothing is written (checked through a fresh connection);
+    - non-throwing entry points.
+  - `:562` libsql only: `interrupt()`; an iterator opened before close throws at its next step; unsupported methods report the closed connection first.
+- `tests/db-write-transactions.test.ts` (new, 6 tests):
+  - Static, using the TypeScript parser over src via `tests/helpers/sourceScan`: every `.transaction(...)` must begin `.immediate()`/`.exclusive()`, called at once or stored and only ever called that way. The only other option is a `READ_ONLY` entry (`file#function` → reason) plus a "never writes" comment at the call. Stale entries or entries without a reason also fail. A self-check covers every form.
+  - Behaviour, on both drivers. A child process opens the same temp file with the same native driver and holds `BEGIN IMMEDIATE`. On the app's connection:
+    - a deferred read-then-write fails at once with `SQLITE_BUSY` (under 2.5 s, not after busy_timeout);
+    - `.immediate()` waits about 400 ms and then succeeds, reading the other writer's committed row.
+  - Nested `.immediate()` / `.exclusive()` is a savepoint: an inner failure undoes only itself, an outer failure undoes everything.
+- `tests/vercel-runs.test.ts:901`: "a closed database stops the renewal timer…" is no longer skipped.
+
+### Results
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | exit 0 |
+| `npx vitest run` (all 149 files, including the 6 browser suites), run 1 | 2598 passed, **1 failed**: `review-revalidate-perf` no-op full pass 13.0 s against its 12 s budget |
+| `npx vitest run`, run 2 | **149 files, 2599/2599, 0 skipped** |
+| `npm run test:libsql`, run 1 | 2519 passed, **1 failed**: same perf test hit the 30 s test timeout (full 23.8 s under load; every budget it measured passed) |
+| `npm run test:libsql`, run 2 | **143 files, 2520/2520, 0 skipped** (was 1 skipped at the gate) |
+| the 3 touched test files, on each driver | 84/84 (42 + 6 + 36) |
+| `review-revalidate-perf` alone | passes on both drivers. better-sqlite3: full 3.7 s, no-op 3.7 s, call save 258 ms. libsql: full 6.8 s, no-op 8.5 s. |
+
+The perf test's hot path doesn't change with my edits: nested passes were already savepoints, and an uncontended BEGIN IMMEDIATE costs the same as BEGIN. The failures look like CPU load from 143–149 parallel workers.
+
+`SDR_DB_DRIVER` was unset after every libsql run. After the runs, no vitest or second-writer process was running. My leftover `sdr-compat-*` / `sdr-wtx-*` temp files were removed (older `sdr-compat-*` files from hours 06–08 predate this work and were left). A `next start` on port 64478 was running; I did not start it, so I left it.
+
+### Not done, and why
+
+- Turso (remote): no busy_timeout pragma there (the server doesn't support it). How long a remote `BEGIN IMMEDIATE` waits for another instance's write lock depends on the Turso server, and can't be checked without an account. Check after deploy with two instances writing at once.
+- Behaviour change: a non-writing early return (an idempotent replay such as saveCall `existing()`, campaign `replay()`, CRM commit replay, or an existing call block) now waits up to 5 s for another writer instead of returning at once.
+- On Windows, libsql still holds a file after `close()` while its native statements are alive (libsql 0.5.29 has no finalize). This existing behaviour is why `tests/setup/libsql-eperm.ts` exists; my change does not alter it.
+
+### Requests to other owners
+
+- **QA / lead:** `tests/review-revalidate-perf.test.ts` (not my file) failed once per full suite under load: its 12 s budget on better-sqlite3, the 30 s test timeout on libsql. It passes alone and on rerun. Consider a longer per-test timeout, or running it on its own.
+
+## AUTH (follow-ups after merge)
+
+Closes the AUTH items from GATE (final round 1): blank secrets, fail-closed hosting signals, and the doc notes. With no hosting variable and no password the local app stays open. Files touched: only the files on my list. `./data` was never accessed, and no server or Chrome process I started is still running.
+
+### What changed
+
+- **`src/lib/auth/env.ts`**
+  - Blank-secret rule:
+    - `:32` `secretValue()`: a value that is empty after `trim()` counts as unset. Any other value is returned exactly as given, never trimmed.
+    - `:42` `sdrPassword()` and `:47` `sdrSessionSecret()` (new) use that rule.
+  - Hosting signals:
+    - `:37` `isSet()`: any non-empty value counts, with no trimming, so a stray `"0"` or a space still fails closed.
+    - `:60` `VERCEL_SIGNALS` lists `VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, plus `VERCEL_BRANCH_URL` and `VERCEL_PROJECT_PRODUCTION_URL`. I added the last two because the app already reads them in the host allowlist; this only makes the check stricter.
+    - `:68` `onVercel()` is true when any of those is set.
+    - `:74` `sharedDatabase()` is true when `TURSO_DATABASE_URL` is set.
+    - `:79` `passwordRequired()` combines the two. `:83` `authMode()` now returns `setup_required` on any signal without a password.
+  - Messages:
+    - `:93` `setupPlace()` returns "vercel" or "local".
+    - `:107` / `:111` hold the Vercel and local-Turso 503 texts, and `:115` `setupRequiredMessage(env)` picks one.
+    - `:123` `SETUP_REQUIRED_MESSAGE` now has text that is correct in both places (on Vercel: redeploy; on this computer: `.env.local`, then restart). Callers that cannot pass the environment keep using it.
+- **`src/lib/auth/gate.ts:46`**: the proxy's 503 now uses `setupRequiredMessage(env)`, so it names the right place.
+- **`src/lib/auth/session.ts:40`**: `sessionKey()` uses `sdrSessionSecret()`. A blank secret falls back to the key derived from the password, so setting one signs nobody out.
+- **`src/app/setup/page.tsx`**
+  - `:65`: on this computer with Turso and no password, the page renders `LocalTursoSetup` (`:102`). It says: add `SDR_PASSWORD` to `.env.local` and restart, or remove `TURSO_DATABASE_URL`. It lists names only.
+  - `:13-16`: the `SDR_PASSWORD` text now says a blank or spaces-only value counts as not set.
+  - `:82`: the open-mode text mentions Turso.
+  - The Vercel page is otherwise unchanged.
+- **`src/app/login/page.tsx:15-16`**: comment only. Its behaviour follows `authMode()`.
+- **`docs/DEPLOY_VERCEL.md`**
+  - `:81`: a blank or spaces-only password counts as not set; any other value is used exactly as entered.
+  - `:142`: only `/login`, `/setup`, `/api/auth/*` and `/api/cron/*` (which needs `CRON_SECRET`), plus static files, answer without signing in.
+  - `:181-189`: which variables make the app treat itself as hosted, including Turso on your own computer.
+  - `:265`: the first batch's discovery searches may start up to a minute after the briefs finish (the next cron call).
+  - `:269`: the cron response is counts only: `ok`, `requeued`, `started`, `batchRunnerStarted`, `queued`, `running`. I checked these names in `src/lib/batch/cron.ts` (`CronRunsSummary`).
+  - The Troubleshooting row for Setup needed covers both cases.
+- **`SETUP.md:23,81,82`** and **`.env.example:45-46,53`**: the blank-password rule and the Turso rule. Placeholders only.
+
+### Places that check VERCEL and stay as they are (not about who gets in)
+
+- **`src/lib/http.ts` `authFailure()` (~`:107-121`)**: it calls `authMode()`, so it already applies both new rules. Its 503 uses the shared `SETUP_REQUIRED_MESSAGE` text. **Optional, for the owner of http.ts:** use `setupRequiredMessage()` at `:117` to give the place-specific text, and update the comment above it, which still says "on Vercel without a password".
+- **`src/lib/http.ts` `requestNow()` clock override (`:158`)**: test-only, off unless `SDR_ALLOW_CLOCK_OVERRIDE=1`, and not about sign-in, so I left it on `VERCEL`. If the owner wants it to fail closed when VERCEL is hidden, they could use `onVercel()` from `@/lib/auth/env`.
+- **`src/app/api/auth/login/route.ts:25,33`** (not my file): uses the shared constant, which now reads correctly. Optional: use `setupRequiredMessage()`. Its `onVercel()` call for the Secure cookie now picks up the broader signals automatically.
+- **`src/proxy.ts:5-8`** header comment still says "not on Vercel" / "on Vercel without SDR_PASSWORD". Behaviour is correct (it goes through `gateDecision`); only the comment is out of date.
+- **`src/lib/hosting.ts`**
+  - `hostingFromEnv()` only chooses wording for provider hints.
+  - `storageIsTemporary()` must mirror `storageMode()` in `src/lib/db` (`tests/vercel-config.test.ts` checks every combination).
+  - Neither decides access, so both stay on VERCEL.
+- **`src/lib/batch/platform.ts` `onVercel()`** (leases, `after()`, run budgets) and **`src/lib/db/index.ts`** (`storageMode`, the `/tmp` path): they set limits and storage, not access. Widening them would change how runs and storage behave locally (RUNS and DRIVER own those), so I left them.
+
+### Tests added
+
+- **`tests/auth-env.test.ts` (new, 74 tests)**:
+  - blank values (`""`, spaces, tabs, line breaks, NBSP, BOM, Unicode spaces) for the password and the session secret;
+  - non-blank values used exactly, with no trimming;
+  - each hosting signal alone, and the local default (nothing set, all blank, unrelated variables only);
+  - "0", "false" and whitespace signal values;
+  - the place-specific and shared messages, never containing a value;
+  - `gateDecision`, the real `proxy()` and `handle()` for each signal.
+- **`auth-session` +9**: rows in the mode table and `onVercel` / `sdrPassword` cases.
+- **`auth-proxy` +11**: five more modes in the paths × cookie table, plus a `proxy()` test with local Turso. Every gate variable is now cleared before each test.
+- **`auth-routes` +3**: a blank password gives 409 locally and 503 when hosted (VERCEL, VERCEL_ENV, Turso); a password with spaces at the ends must be typed exactly; login with local Turso gives 503. Also a Secure cookie when only `VERCEL_ENV` is set.
+- **`auth-pages` +3**: the Vercel page with `VERCEL_ENV` or `VERCEL_URL` alone or a blank password; the local-Turso page (`.env.local`, restart, no redeploy, no values); the open default.
+- **`auth-handle`**: no new tests; it now clears every hosting variable before each test.
+
+### Results
+
+- `npm run typecheck`: exit 0, 0 errors.
+- `npx vitest run tests/auth- tests/vercel-`: 11 files, **280/280**. PowerShell does not expand `tests/auth-*`, so I used Vitest's substring filters.
+- `npx vitest run` (full suite, browser suites included): **148 files, 2593/2593**.
+- `npm run test:libsql`: **142 files, 2514 passed, 0 skipped**.
+- `npm run build`, with `SDR_DB_PATH` in an empty temp folder (still empty afterwards, then removed): exit 0, build `7luI1C74jmehI1FkudGGN`. I waited until the harness owner's `e2e:ui` run had finished before building.
+- `npm run e2e:auth`: **83/83**.
+- Scratch probe against that build (outside the repo; placeholder `libsql://placeholder-db.invalid`, so no real host): **14/14**.
+  - Local Turso with an empty or whitespace password: `/calls` goes to `/setup`; `/api/workspace` answers 503 naming `.env.local`; `/setup` shows the local text with no values; login answers 503 with no cookie.
+  - Local with a whitespace password and no Turso: still open (200).
+
+### Not done, and why
+
+- **`scripts/e2e-auth.mjs`** (not my file) has no local-Turso scenario. The unit tests and the 14/14 probe cover it. Optional for the harness owner: a scenario C with `TURSO_DATABASE_URL=libsql://placeholder-db.invalid` and no password. The proxy answers before any database access, so the server never contacts the placeholder host.
+- **Harness:** any of `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL` or `VERCEL_PROJECT_PRODUCTION_URL` in the shell or `.env.local` now locks a test server, not only `VERCEL`. `scripts/lib/server.mjs` `BLANK_BY_DEFAULT` should blank all five, plus `SDR_PASSWORD`. That file was being edited by its owner during this round.
+- **`docs/vercel/DESIGN.md` §3** says "No password configured: local (no VERCEL) → open". The code is now stricter: local Turso without a password also fails closed, as the brief asked. The lead may want to note this change from the spec there; I did not edit DESIGN.md.
+
+### DB round 2
+
+- **Reviewer finding (low, confirmed and fixed):** on a closed libsql connection, `prepare()` checked the SQL text before the open flag. SQL with more than one statement threw a RangeError, and SQL with named parameters threw the wrapper's named-parameter TypeError. better-sqlite3 throws `TypeError("The database connection is not open")` for both. `assertOpen()` now runs right after the argument-type check (`src/lib/db/libsqlCompat.ts`, `prepare`). Native code was never reached before or after.
+- **Same kind of problem, also fixed.** These checks read only the wrapper's own flags, so they run before the open check, in better-sqlite3's order:
+  - `get` / `all` / `iterate`: the "This statement does not return data" check now comes before the open check, as in better-sqlite3's STATEMENT_START.
+  - `columns()`: now throws better-sqlite3's "The columns() method is only for statements that return data" before the open check. Nothing in `src` calls it.
+  - `pragma()`: `null` options now count as `{}`, and a `simple` that is not a boolean throws `Expected the "simple" option to be a boolean`, as in better-sqlite3. No `src` call site passes options.
+  - Header item 8 of the module now describes this order.
+- **Tests:** two new cases in the closed-connection block of `tests/db-libsql-compat.test.ts`, run on both drivers:
+  1. `prepare()` reports the closed connection before looking at the SQL: several statements, `:a`, `@a`, `$a`, empty, invalid.
+  2. Argument and returns-data errors still come first, as in better-sqlite3.
+  - Before the fix, the libsql variants failed and the better-sqlite3 variants passed. After it, 46/46 pass.
+- **Counts:**
+  - `npm run typecheck`: clean.
+  - `npx vitest run`: 2600 passed, 3 failed, 0 skipped (2603 tests, 149 files).
+  - `npm run test:libsql`: 2521 passed, 3 failed, 0 skipped (2524 tests, 143 files).
+  - DB files plus `tests/vercel-runs.test.ts`: 161/161 on each driver.
+- **The 3 failures are not from DB:** they are in `tests/auth-env.test.ts`, `tests/auth-pages.test.ts` and `tests/auth-proxy.test.ts` ("this computer with Turso" cases). `src/lib/auth/env.ts` `setupPlace()` now returns `"vercel" | "either"`, but those tests still expect `"local"`. The auth owner needs to update the tests or the function.
+- **Known gap, left as is:** `pluck()` and `raw()` on a statement that returns no data throw a TypeError in better-sqlite3 but not in the wrapper, whether the connection is open or closed. It is not a closed-connection issue and never reaches native code. Any `src` call that hit it would already fail on the default better-sqlite3 driver.
+
+### AUTH round 2
+
+Fixed after the adversarial review. Only AUTH-owned files were changed.
+
+**1. Password rule for `.env.local`.** The old docs said a non-blank `SDR_PASSWORD` is "used exactly as typed". That is not true for `.env.local`: Next's .env loader (`@next/env`) changes some values before the app sees them.
+- Unquoted values lose their edge spaces.
+- An unquoted `#` cuts off the rest of the value, even with no space before it.
+- `$NAME` is replaced with another variable's value, with no quotes, single quotes or double quotes.
+- Inside double quotes, `\n` becomes a line break and `\"` keeps its backslash.
+
+The rule everywhere is now: blank or spaces-only counts as unset; in `.env.local`, write the password in double quotes and leave out `$`, `\` and `"`. The app itself still never trims a non-blank password.
+- **`.env.example` and `SETUP.md`:** one line each.
+- **`docs/DEPLOY_VERCEL.md`:** Step 4 says "The app never trims any other value, so check that no space was pasted at the start or end". It no longer promises anything about Vercel's settings page, which I could not verify. The "Setup needed" section has a paragraph on the `.env.local` rule, and there is a new troubleshooting row for "sign-in always answers 'That password is not right'" on your own computer.
+- **`/setup`:** the Vercel page says the password is never trimmed; the Turso page gives the `.env.local` rule.
+- **New `tests/auth-env-file.test.ts` (7 tests):** runs `@next/env` in a child process on a temp `.env.local`, for both `next start` and `next dev`. It checks that the recommended form arrives unchanged and is accepted, that each warned-about change happens, and that the three docs state the rule.
+
+**2. Turso-only setup text names both places.**
+- `setupPlace()` now returns `"vercel" | "either"`, where `"either"` means no Vercel variable is set. With only `TURSO_DATABASE_URL`, the server can't tell your computer from a Vercel deployment that doesn't expose Vercel's system variables.
+- `SETUP_REQUIRED_MESSAGE_LOCAL` is renamed `SETUP_REQUIRED_MESSAGE_TURSO`. It now says: add `SDR_PASSWORD` on this computer to `.env.local` and restart, or on Vercel in Project → Settings → Environment Variables and redeploy.
+- `/setup` uses `TursoSetup` for that case, with both places in each step. The Vercel text and the local-open default are unchanged.
+- Tests updated in `tests/auth-env.test.ts`, `tests/auth-pages.test.ts` and `tests/auth-proxy.test.ts`. On the round-1 code, the new and updated tests gave 7 failed out of 90; now 90/90 pass.
+
+**Results:**
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | clean |
+| `npx vitest run tests/auth- tests/vercel-` | 287/287 (12 files) |
+| `npx vitest run` | 2610/2610 (150 files) |
+| `npm run test:libsql` | 2531/2531 (144 files) |
+| `npm run e2e:auth` | 83/83 |
+
+**For the lead: stale comments and spec outside AUTH's files.** They still describe the VERCEL-only rule:
+- `src/proxy.ts:5`: replace with `no SDR_PASSWORD, no hosting signal   everything open, exactly as before`.
+- `src/proxy.ts:8`: replace with `hosting signal, no SDR_PASSWORD   fail closed: /api/* -> 503 {error, code:"setup_required"}, pages -> /setup`.
+- `src/proxy.ts`: also add one line defining a hosting signal: `VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL`, `VERCEL_PROJECT_PRODUCTION_URL` or `TURSO_DATABASE_URL` non-empty (see `passwordRequired()` in `src/lib/auth/env.ts`).
+- `src/lib/http.ts:105`: replace with "…or 503 `setup_required` when a password is required (a Vercel variable or `TURSO_DATABASE_URL` is set) but none is configured; a blank or spaces-only `SDR_PASSWORD` counts as none."
+- `docs/vercel/DESIGN.md:32`: replace with "No password configured (unset, or blank after trimming): no hosting signal → open as today; any of `VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL`, `VERCEL_PROJECT_PRODUCTION_URL` or `TURSO_DATABASE_URL` non-empty → fail closed (Setup needed page; APIs 503 `setup_required`)."
+- `docs/vercel/DESIGN.md`, §3 first bullet: "required on Vercel" becomes "required on Vercel and with `TURSO_DATABASE_URL`".
+- `scripts/lib/server.mjs:31` needs no change: the harness also blanks `TURSO_DATABASE_URL`.
+
+## GATE (combined, round 1)
+
+Verification only. No source, test, script or doc file was edited, including this file: the lead appends this section. Everything ran from PowerShell at the repo root (Windows 11, Node 24.14.1). The tree under test was HEAD `e2a29a8` plus the follow-ups (32 modified + 3 untracked = 35 `git status` entries). A SHA-256 manifest of every changed or untracked file was identical before and after the gate, so no other owner changed a file while it ran. None of `TURSO_*`, `SDR_DB_DRIVER`, `SDR_DB_PATH`, `SDR_PASSWORD`, `SDR_SESSION_SECRET`, `CRON_SECRET`, `SDR_RUN_TIMEOUT_MS`, `SDR_ALLOWED_HOSTS`, `SDR_ALLOW_CLOCK_OVERRIDE`, `VERCEL*`, `NODE_OPTIONS` or a provider key was set in the shell (checked by name only). `.env` was not opened.
+
+**Result: FAIL on one item.** `npm run test:libsql` fails reproducibly on `tests/review-revalidate-perf.test.ts` (30 s timeout). The failure is already in HEAD `e2a29a8` and was not introduced by the follow-ups (details in §5). Everything else passed. One flake: on the default driver the same perf test failed once and passed on the rerun (§3).
+
+One environmental interruption: the laptop was in Modern Standby from 12:12:45 to 19:28:06 (Kernel-Power 506/507) while `npm run typecheck` ran. Typecheck still exited 0 with no errors, and everything after it ran without standby (19:28 to 20:04). There was no `ERR_NETWORK_IO_SUSPENDED`. The machine was on battery (Balanced plan, 82%) for the whole gate.
+
+### Files changed
+
+- None in the repo. Regenerated outputs: `test-results/pilot-after/**`, `test-results/acceptance/**` (r2c included), `test-results/after`, `test-results/compare`, `test-results/screens`.
+- Scratch, outside the repo: a secret-value scanner, an EPERM audit preload and its classifier, and a driver probe. Command output went to `%TEMP%\gate-combined-*.txt`.
+- For the perf comparison I made temporary `git archive` exports of `58fb28d`, `06b5aed`, `19ea272` and `e2a29a8` under `%TEMP%`, each with a `node_modules` junction. The junctions were removed with `rmdir` first and the folders deleted afterwards. Git state was not touched.
+
+### 1 and 7. `./data` untouched, no stray processes
+
+| File | SHA-256 before = after |
+|---|---|
+| `data/sdr.sqlite` | `6AA94DFD2B6423379D0D0CE9F517497C73F594F0C498961107B51D0984D2F582` |
+| `data/sdr.sqlite-shm` | `FD4C9FDA9CD3F9AE7C962B0DDF37232294D55580E1AA165AA06129B8549389EB` |
+| `data/sdr.sqlite-wal` | `E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855` (empty) |
+
+- Last-write times are still 11/19 23:10 and 11/20 00:32.
+- Both builds ran with `SDR_DB_PATH` pointed at a fresh temp folder. Each folder was still empty afterwards and then removed.
+- `test-results/pilot-baseline/workspace-copy.sqlite` is still `E807B7F0…4755`.
+- `test-results/pilot-before/` was not touched: 112 files, and the manifest hash `108ED81D…74D4` is the same before and after. Its newest write is 11/20 00:56.
+- Processes afterwards: no `next`, vitest, worker, headless or playwright Chrome process. The only two `node.exe` processes predate the gate (11/16) and belong to other desktop apps.
+
+### 2. Typecheck
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | exit 0, 0 errors. It spanned the standby above. |
+
+### 3. Pilot gate E1 (docs/pilot/IMPLEMENTATION_PLAN.md §E1)
+
+| Command | Result |
+|---|---|
+| `$browser = @(git grep -l -e "browser-harness" -e "ui-brief-layout-fixtures" -e "chromium" -- "tests/*.test.ts")` | The same 6 suites, also with `--untracked`, and the same 6 that import playwright-core. |
+| `npx vitest run @($browser \| % { "--exclude=$_" })`, first run | 144 files: **1 failed**, 2530 passed. The failure was `review-revalidate-perf`: call save 1601 ms against a 1200 ms budget (full 16.8 s, no-op 11.0 s). |
+| that file alone, then the full command rerun once | Alone: 1/1 pass. Full rerun: **144 files, 2531/2531, 0 skipped**. So this was a flake from CPU contention right after the machine woke up. |
+| each browser suite alone | `ui-browser` 17/17, `ui-facility-layout` 10/10, `ui-research-brief-layout` 12/12, `ui-research-edit` 7/7, `ui-research-layout` 19/19, `workflow-browser` 14/14: **79/79**, each on its first run. |
+| `npm run build` (guarded) | exit 0, build `Wg-BkFLPPVHfcDNXfhNsk`. Output includes "proxyClientMaxBodySize: 22020096" and "ƒ Proxy (Middleware)". `/login`, `/setup`, `/api/auth/login` and `/api/cron/runs` are dynamic. The only warning is the old one about a `package-lock.json` in the home folder. |
+| static scans: territory/rep and seed-company literals (`--untracked`), type sizes and icon sizes (tracked and `--untracked`), `git grep -n --untracked -i "openai" -- src scripts package.json` (also tracked only) | All print nothing. |
+| amended bundle scan over `.next/static` (key VALUES, plan §G7) | Prints nothing. 51 files scanned. Sanity check: 5 files do contain a bare key name, so the scan really reads the bundle. |
+| test-results key-value scan (70 files, rerun after E2); the same scan on `docs/pilot/HANDOFF.md` and `docs/vercel/HANDOFF.md` | Prints nothing. |
+| `npm run test:mock-anthropic` | **68/68** |
+| `npm run e2e:api` | **256/256** |
+| `npm run e2e:ui` | **49/49** on the first run. The `referenceMatchLink` fix (`e2e-ui.mjs:172`) is in place. |
+| `npm run acceptance` | Every part passed on the first run: visual 178/178 assertions, flow 66/66, sop 31/31, data 78/78 (5 files), first-use 30/30 (mouse and keyboard), interrupted 13/13. Total 712 s. |
+
+Pass criteria from §E1:
+
+| Criterion | Result |
+|---|---|
+| The 14 required test files exist and pass | Met |
+| `review-revalidate-perf` passes with budgets unchanged | Met on the default driver: the file is unchanged since `15e488c` and passed in the full rerun and alone (full 6.3 s, no-op 5.2 s). |
+| `CREDIBILITY_RULES_VERSION = 3` | Met (`version.ts:10`) |
+| Migration 4 is the last; `migrations.ts` has no diff from HEAD | Met |
+| `ui-brief-layout-fixtures.ts` has `callPrep` | Met |
+| Baseline copy present | Met |
+| `docs/pilot/HANDOFF.md` ends with `## Pilot summary` | **Not literally met.** The lead's committed "## Review fixes (adversarial review of 58fb28d)" section (06b5aed) follows it and opens no new requests. Noted, not counted as a failure. |
+
+### 4. Pilot gate E2 (AFTER capture)
+
+| Command | Result |
+|---|---|
+| `npm run build` (guarded) | exit 0, build `b3gxhJJf2_L5iny4e76fr` |
+| `npm run acceptance:flow` | 66/66. `test-results/acceptance/r2c` regenerated. |
+| `pilot-capture.mjs --db …/workspace-copy.sqlite --out test-results/pilot-after --sizes 1366x768,840x900,390x844 --populated-from test-results/acceptance/r2c --check` | **targets.json total 160, failed 0**. 0 page errors, 0 blocked requests, 3 allowed `/api/queue/block` writes. All 102 top-level files were refreshed: 33 PNGs per size, plus `measurements.json`, `targets.json` and `comparison.html`. `populated/` (21 files), `api/` (10) and the targets are on build `b3gx…`. |
+| zoom: `--out test-results/pilot-after/zoom --sizes 1366x768 --zoom 125 --long-names --check` | **18/18**. 0 page errors, 0 blocked requests, 1 allowed write. |
+| baseline hash | `E807B7F0…4755`, unchanged |
+
+Capture folder: `test-results/pilot-after/`. `test-results/pilot-before/` was not touched.
+
+### 5. Vercel additions
+
+| Command | Result |
+|---|---|
+| `npm run test:libsql` | **FAIL, reproducible.** 144 files: 1 failed, 2530 passed, **0 skipped**. The failure is `review-revalidate-perf`: TestTimeoutError at 30000 ms (full 26.4 s + no-op 9.9 s). The rerun failed the same way (27.0 + 9.7 s). |
+| `npm run test:libsql -- tests/review-revalidate-perf.test.ts` (alone, twice) | Passes, but in 25.7 s and 27.0 s of the 30 s limit (full 11.3 s, no-op 11.46 s against its 12 s budget). |
+| attribution (`git archive` exports, perf test alone, same conditions) | default driver, full / no-op: `58fb28d` 3.4–4.0 / 3.7 s; `06b5aed` 6.0–8.0 / 5.6–5.8 s; `19ea272` 3.4 / 3.8 s; `e2a29a8` 6.2 / 5.1 s; working tree 6.3 / 5.2 s. libsql, full / no-op: `19ea272` 8.5 / 9.0 s; `e2a29a8` 14.3 / 9.8 s; working tree 11.3 / 11.5 s. `node scripts/test-libsql.mjs` on the `e2a29a8` export also fails this test (17.6 + 13.8 s). So the follow-ups did not cause it. The pilot review fixes made a full revalidation about 1.7x slower, and on libsql inside the parallel suite that goes past 30 s. |
+| EPERM audit: the same `npm run test:libsql` with `NODE_OPTIONS=--import=<scratch preload>` logging every error `fs.rmSync` / `fs.unlinkSync` throws (removed afterwards) | Same result (1 failed, the perf test; 2530 passed; 0 skipped). 1176 errors logged: 669 `rmSync` EPERM and 492 `unlinkSync` EBUSY on temp `sdr-*` `.sqlite` / `-wal` / `-shm` files, and 15 `rmSync` EPERM on temp `sdr-*` folders. **0 other codes or paths.** |
+| closed-connection test (DRIVER request): `npm run test:libsql -- tests/vercel-runs.test.ts tests/vercel-runs-claims.test.ts tests/db-no-named-params.test.ts tests/db-write-transactions.test.ts tests/db-libsql-compat.test.ts --reporter=verbose` | 92/92: 36, 2, 2, 6 and 46 per file. `vercel-runs.test.ts:901` "a closed database stops the renewal timer…" now runs on libsql and passes (228 ms). |
+| `$env:SDR_DB_DRIVER="libsql"; npm run e2e:api`, then `Remove-Item env:SDR_DB_DRIVER` (confirmed unset) | **256/256** |
+| driver probe (`startServer`, temp DB, `GET /api/workspace`, then the listener's loaded `.node` modules) | With libsql: 200, `@libsql/win32-x64-msvc/index.node` loaded and no better-sqlite3. With the variable unset: 200, only `better-sqlite3/prebuilds/win32-x64.node`. Temp folders were removed. |
+| `npm run e2e:auth` | **83/83** (A: sign-in on; B: `VERCEL=1` without a password). The summary JSON contains none of the generated throwaway values (0 random-hex tokens). |
+
+### 6. Static checks
+
+| Check | Result |
+|---|---|
+| `libsql` pinned exactly | `package.json:39` `"libsql": "0.5.29"`; `package.json:58` `"@libsql/linux-x64-gnu": "0.5.29"` (optionalDependencies) |
+| lockfile | Root pins as above. `node_modules/@libsql/linux-x64-gnu` is 0.5.29, os linux, cpu x64, optional, with integrity. `node_modules/libsql` is 0.5.29. |
+| `vercel.json` | Exactly `{ "regions": ["iad1"], "crons": [{ "path": "/api/cron/runs", "schedule": "* * * * *" }] }` (DESIGN §4, line 39) |
+| `next.config.ts` | `serverExternalPackages: ["better-sqlite3", "libsql", "exceljs"]`; `outputFileTracingIncludes: { "/**": [libsql, @neon-rs/load, @libsql/linux-x64-gnu] }`; `experimental.proxyClientMaxBodySize` 21 MB |
+| `src/proxy.ts` | Exists. There is no `src/middleware.ts` or root `middleware.ts`, tracked or untracked. |
+| no object-bound named params | `tests/db-no-named-params.test.ts` 2/2 on both drivers |
+| OpenAI | `git grep -n -i openai -- src scripts package.json` prints nothing, tracked or `--untracked`. A whole-repo grep hits only docs prose about the scan and two tests asserting that `OPENAI_API_KEY` never turns research on (`claude-research.test.ts:314`, `research-providers.test.ts`). There is no `openai` package in `package.json`, the lockfile or `node_modules`. |
+| secrets, tracked + untracked (480 files; git-ignored files such as `.env` not read) | 138 hits, all placeholders, fakes or name lists: `test-…`, `placeholder…`, `PLACEHOLDER_TOKEN`, `your-…`, `sk-ant-api03-PARTONE` / `…SECRETPART1` / `…TESTSECRETPART1`, `sk-ant-test-not-a-real-key`, the `libsql://placeholder-db.turso.io` / `example` / `your-org` hosts, and runtime values from `crypto.randomBytes` in `scripts/e2e-auth.mjs:24`. No real value. |
+| `.next/static` (51 files) | No Anthropic key prefix and no key name assigned a value. None of `SDR_PASSWORD`, `SDR_SESSION_SECRET`, `CRON_SECRET`, `TURSO_AUTH_TOKEN` or `TURSO_DATABASE_URL` appears at all. No `libsql://`. No `process.env.(SDR_\|TURSO_\|CRON_\|ANTHROPIC\|APOLLO\|VERCEL)` read. |
+
+### Requests from GATE (final round 1): status
+
+- **DRIVER, closed-connection panic: closed.** The wrapper keeps its own open flag (`libsqlCompat.ts:29` note 8, `NOT_OPEN_ERROR` `:280`, `isOpen` `:517`, `assertOpen` `:544`). The skip is removed (`vercel-runs.test.ts:901`), and `test:libsql` reports 0 skipped.
+- **Harness, `BLANK_BY_DEFAULT`: closed.** `scripts/lib/server.mjs:40-49` now blanks `SDR_PASSWORD`, `SDR_SESSION_SECRET`, `CRON_SECRET`, `VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL` and `VERCEL_PROJECT_PRODUCTION_URL`.
+- **QA, `e2e:ui` locator race: closed.** `referenceMatchLink` is scoped to the "Reference companies" region (`e2e-ui.mjs:172`). 49/49 on the first run.
+
+### Not done, and why
+
+- I did not change the machine's power settings and did not wait for AC power. The perf failure was attributed with exports measured under the same conditions instead.
+- Revalidation was not profiled, so the files named below are suspects, not confirmed.
+- Remote Turso, Vercel Cron delivery, `after()` under Fluid compute and the Linux binary in the function bundle cannot be checked here. The owners' "check after deploy" lists stand.
+
+### Requests to other owners
+
+- **Lead / BE-CONTENT (blocks the gate):** `tests/review-revalidate-perf.test.ts` does not fit in the 30 s `testTimeout` on libsql inside the full suite. On the default driver it is also close to its budgets (call save 1601 ms against 1200 once, under load). The regression is from `06b5aed`: a full revalidation went from 3.4 s to about 6.2 s alone on better-sqlite3. The suspects are on the `revalidate.ts` → `content.ts` (`rebuildBriefs`) → `research/brief.ts` → `client/sources.ts` path. Either restore the speed, or (lead's call, since the plan says "budgets unchanged") give the test an explicit timeout.
+- **Lead:** `docs/pilot/HANDOFF.md` no longer ends with `## Pilot summary`, because the "Review fixes" section follows it. Either accept that, or move the addendum above the summary.
+
+## CRON (Turso reconnect, 2026-11-21)
+
+Reported from production after `8bcc810` went live: pages worked on Turso, but Vercel Logs showed
+`[api] GET /api/cron/runs Error: Hrana(Http("connection closed before message completed"))` at the wrapper's
+`prepare`, called from `src/lib/batch/runner.ts`. Cause: `getDb()` keeps one connection per process; a warm Fluid
+instance sits idle for about a minute between cron calls, so its pooled HTTP connection or Hrana stream is stale by the
+next call. Research runs waiting on Claude between saves, and the first page after a quiet spell, can hit the same.
+
+Fix (`9cfd9a7`, `src/lib/db/libsqlCompat.ts` note 9; remote mode only, local files unchanged), outside a transaction:
+- a connection idle more than `REMOTE_IDLE_RECONNECT_MS` (8 s) or marked broken by a transport failure is replaced
+  before its next use;
+- a transport failure (`isRemoteTransportError`) of prepare, a SELECT / PRAGMA / VALUES / EXPLAIN read, a pragma or a
+  top-level BEGIN is retried once on a fresh connection;
+- a write or anything inside a transaction is never repeated: the error is thrown and the next use reconnects;
+- older statements re-prepare on the new connection (raw / safeIntegers kept); the token stays in the reopen closure;
+- a lost stream inside a transaction skips the ROLLBACK (which would only replace the caller's error), and a stuck native
+  in-transaction flag cannot turn the next top-level transaction into a SAVEPOINT.
+
+Tests: `tests/db-libsql-remote-reconnect.test.ts` 13/13 against a fake native module (no network). Regression checks:
+typecheck clean; `tests/db-*` + `tests/vercel-*` (17 files) on both drivers: 216 passed, the 2 failures were the
+CRLF-checkout docs tests of the isolated worktree (pass on the LF main tree: `vercel-config` 33/33). The full suite was
+not rerun for this change (only `libsqlCompat.ts` changed; the wrapper suites above cover it). Remote behaviour can be
+confirmed only in Vercel Logs: `GET /api/cron/runs` should answer 200 every minute.
