@@ -1438,3 +1438,56 @@ typecheck clean; `tests/db-*` + `tests/vercel-*` (17 files) on both drivers: 216
 CRLF-checkout docs tests of the isolated worktree (pass on the LF main tree: `vercel-config` 33/33). The full suite was
 not rerun for this change (only `libsqlCompat.ts` changed; the wrapper suites above cover it). Remote behaviour can be
 confirmed only in Vercel Logs: `GET /api/cron/runs` should answer 200 every minute.
+## PERF (revalidation speed, after 8bcc810)
+
+**Problem.** `tests/review-revalidate-perf.test.ts` timed out (30 s) on libsql inside the full suite and was close
+alone (no-op 11.5 s of its 12 s budget). Causes:
+- 06b5aed made every saved-list row compute the call-prep next action (about 16 statements per row), and its brief
+  follow-up re-ran the whole search pass whenever a brief's first target role changed.
+- The brief peer scan's `lookupTerm` re-normalised the taxonomy on every call (about 30,000 calls per pass).
+- The routes pass scanned the whole `evidence` table once per route (no `source_id` index; worse with libsql's 2 MB
+  page cache).
+- Older: the duplicates pass made two point reads per organisation on every call save, decision and scoped pass.
+
+**Fix.** Bulk reads replace per-row and per-site reads, with the same rules and the same output:
+`read.siteGroupsOf` / `read.routeViewsBySite` (used by `routeViews` and `facilityCards`),
+`calls/prep.siteContactsBySite`, `research/brief.routeSourceDatesById`, `review/content` `NextActionLines` (reads each
+pass's inputs once), `review/routes.RouteFactsLookup`, `EvidenceJudge.preloadOwnDomains`, a bulk site-address preload,
+`orgSetIdsResolver` reading all organisation ids once per resolver, and a bounded `lookupTerm` cache (TAXONOMY is
+constant). The brief follow-up recomputes only the rows of sites whose brief role changed. Local files get
+better-sqlite3's page cache and WAL sync on both drivers (`cache_size -16000`, `synchronous 1`; not sent to Turso).
+
+**Equivalence.** `tests/review-batched-reads.test.ts` (site groups with chains, self-links and non-same-site links;
+do-not-contact on operator, brand and parent; interleaved rowids) compares batched reads with the unchanged one-at-a-time
+functions and every stored next action after a full pass; three deliberate code breaks each made it fail. HEAD vs new
+code on four workspaces (1,000 sites; 1,000 sites with links and do-not-contact; the fixture-research workspace; the
+same with review state reset): byte-identical review columns after a full pass, a no-op pass, a scoped pass, a call save
+and a decision.
+
+**Numbers (1,000-site perf test alone; budgets unchanged).** better-sqlite3: full 0.97 s, no-op 0.53 s, call save
+0.11 s (was 6.2 / 5.1 s at e2a29a8). libsql: full 1.3-1.4 s, no-op 0.75-1.15 s, call save 0.24 s (was 14.3 / 9.8 s).
+Inside the full libsql suite the whole test takes 8-10 s of its 30 s.
+
+| Path (statements = Turso round trips) | Before | After |
+|---|---|---|
+| No-op full pass, 1,000 sites | 26,394 | 909 |
+| First full pass, 1,000 sites | 52,141 | 10,132 (mostly required updates) |
+| Call save | 2,067 | 68 |
+| Review decision | 2,052 | 53 |
+| Scoped pass | 2,094 | 95 |
+| Fixture workspace startup full pass | 288 | 148 |
+| `/api/workspace` | 55 | 22 |
+| Saved-search list | 31 | 10 |
+| Campaigns list | 34 | 13 |
+
+**Results (owner).** typecheck 0 errors; full Vitest (browser suites excluded) 146 files / 2,548 tests, 0 failed, 0
+skipped, twice on each driver; each browser suite alone passes (17, 10, 12, 7, 19, 14); build; e2e:api 256/256; e2e:ui
+49/49; acceptance:data 78; `data/sdr.sqlite` hash unchanged.
+
+**Lead decision.** The narrowed brief follow-up is accepted: next-action lines depend on the brief's target role only
+for the sites whose brief changed; rows left stale by an older build are rebuilt at the next full pass (a rules-version
+bump), not as a side effect of a brief rebuild.
+
+**Left open.** Brief rebuild is about 25 statements per brief (741 for 30 briefs), not batched. A first full pass writes
+one UPDATE per changed row (about 9,000 on 1,000 sites: a long transaction on Turso). `evidence` has no `source_id`
+index (the routes pass now scans once per 500 sources; an index needs a migration).

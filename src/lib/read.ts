@@ -382,6 +382,27 @@ export function siteGroupIds(db: DB, facilityId: string): string[] {
   return [facilityId, ...linked.map((l) => l.facility_id).filter((id) => id !== facilityId)];
 }
 
+/**
+ * siteGroupIds for many facilities, one statement per 500 ids: each requested id → the same list (itself, then the
+ * records linked to it as the same site in created_at, facility_id order).
+ */
+export function siteGroupsOf(db: DB, facilityIds: string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const ids = [...new Set(facilityIds)];
+  for (let i = 0; i < ids.length; i += 500) {
+    const part = ids.slice(i, i + 500);
+    for (const id of part) out.set(id, [id]);
+    const linked = db
+      .prepare(
+        `SELECT facility_id, canonical_facility_id FROM facility_links WHERE canonical_facility_id IN (${inList(part.length)}) AND relation = 'same_site'
+         ORDER BY created_at, facility_id`,
+      )
+      .all(...part) as { facility_id: string; canonical_facility_id: string }[];
+    for (const l of linked) if (l.facility_id !== l.canonical_facility_id) out.get(l.canonical_facility_id)?.push(l.facility_id);
+  }
+  return out;
+}
+
 /** Canonical facility of each linked (same_site) record among `ids` (records that are not linked are absent). */
 export function canonicalOf(db: DB, ids: string[]): Map<string, string> {
   const uniq = [...new Set(ids.filter(Boolean))];
@@ -400,53 +421,102 @@ export function canonicalOf(db: DB, ids: string[]): Map<string, string> {
  * lists the routes of the records linked to it as the same site (each route keeps its own facilityId).
  */
 export function routeViews(db: DB, facilityId: string): RouteView[] {
-  const group = siteGroupIds(db, facilityId);
-  const dnc = group.some((id) => facilityDnc(db, id));
-  const rows = db
-    .prepare(
-      `SELECT r.*, p.id AS p_id, p.e164 AS p_e164, p.display AS p_display, p.extension AS p_extension, p.kind AS p_kind,
-              p.status AS p_status, p.source_date AS p_source_date, s.url AS source_url, e.status AS ev_status
-       FROM contact_routes r
-       LEFT JOIN phone_numbers p ON p.id = r.phone_id
-       LEFT JOIN evidence e ON e.id = r.evidence_id
-       LEFT JOIN sources s ON s.id = e.source_id
-       WHERE r.facility_id IN (${inList(group.length)})
-       ORDER BY r.created_at, r.rowid`,
-    )
-    .all(...group) as (RouteRow & Record<string, unknown>)[];
-  return rows.map((r) => {
-    const phone: PhoneView | null = r.p_id
-      ? phoneView({
-          id: r.p_id as string,
-          e164: r.p_e164 as string,
-          display: r.p_display as string,
-          extension: (r.p_extension as string) ?? null,
-          kind: r.p_kind as PhoneKind,
-          status: r.p_status as "active" | "disconnected",
-          source_date: (r.p_source_date as string) ?? null,
-        })
-      : null;
-    return {
-      id: r.id,
-      facilityId: r.facility_id,
-      contactId: r.contact_id,
-      routeType: r.route_type,
-      label: r.label,
-      phone,
-      email: r.email,
-      webUrl: r.web_url,
-      status: r.status,
-      retiredReason: r.retired_reason,
-      retiredAt: r.retired_at,
-      provenance: r.provenance,
-      sourceDate: r.source_date ?? phone?.sourceDate ?? null,
-      sourceUrl: (r.source_url as string) ?? null,
-      callable: !dnc && r.status === "active" && !!phone && phone.status === "active",
-      routeTypeOriginal: r.route_type_original ?? null,
-      routeTypeReason: r.route_type_reason ?? null,
-      basis: routeBasis(r.provenance, (r.ev_status as EvidenceStatus | null) ?? null),
-    };
-  });
+  return routeViewsBySite(db, [facilityId]).get(facilityId) ?? [];
+}
+
+/**
+ * routeViews for many facilities with three statements per 300 facilities (a revalidation pass or a list's counts read
+ * hundreds of sites) instead of three or more per facility: the same site groups (siteGroupsOf = siteGroupIds),
+ * do-not-contact rule (facilityDnc over the group) and route order (created_at, then rowid, across the group's records)
+ * as one routeViews call per facility, which is this function with one id. Every requested id gets an entry (an empty
+ * list when it has no routes).
+ */
+export function routeViewsBySite(db: DB, facilityIds: string[]): Map<string, RouteView[]> {
+  const out = new Map<string, RouteView[]>();
+  const ids = [...new Set(facilityIds)];
+  // Chunked by requested facility, so each facility's whole site group is read by one ordered query.
+  for (let i = 0; i < ids.length; i += 300) {
+    const part = ids.slice(i, i + 300);
+    const groups = siteGroupsOf(db, part);
+    const members = [...new Set([...groups.values()].flat())];
+    const dncRows = db
+      .prepare(
+        `SELECT f.id, MAX(COALESCE(o1.dnc,0), COALESCE(o2.dnc,0), COALESCE(o3.dnc,0)) AS dnc
+         FROM facilities f
+         LEFT JOIN organizations o1 ON o1.id = f.operator_org_id
+         LEFT JOIN organizations o2 ON o2.id = f.brand_org_id
+         LEFT JOIN organizations o3 ON o3.id = f.parent_org_id
+         WHERE f.id IN (${inList(members.length)})`,
+      )
+      .all(...members) as { id: string; dnc: number }[];
+    const dncIds = new Set(dncRows.filter((r) => Number(r.dnc) === 1).map((r) => r.id));
+    const rows = db
+      .prepare(
+        `SELECT r.*, p.id AS p_id, p.e164 AS p_e164, p.display AS p_display, p.extension AS p_extension, p.kind AS p_kind,
+                p.status AS p_status, p.source_date AS p_source_date, s.url AS source_url, e.status AS ev_status
+         FROM contact_routes r
+         LEFT JOIN phone_numbers p ON p.id = r.phone_id
+         LEFT JOIN evidence e ON e.id = r.evidence_id
+         LEFT JOIN sources s ON s.id = e.source_id
+         WHERE r.facility_id IN (${inList(members.length)})
+         ORDER BY r.created_at, r.rowid`,
+      )
+      .all(...members) as (RouteRow & Record<string, unknown>)[];
+    const byFacility = new Map<string, (RouteRow & Record<string, unknown>)[]>();
+    for (const r of rows) {
+      const list = byFacility.get(r.facility_id);
+      if (list) list.push(r);
+      else byFacility.set(r.facility_id, [r]);
+    }
+    for (const id of part) {
+      const group = groups.get(id) ?? [id];
+      const dnc = group.some((g) => dncIds.has(g));
+      // A group of one reads its own rows; a site group keeps the query's order across its records.
+      let own: (RouteRow & Record<string, unknown>)[];
+      if (group.length === 1) own = byFacility.get(id) ?? [];
+      else {
+        const inGroup = new Set(group);
+        own = rows.filter((r) => inGroup.has(r.facility_id));
+      }
+      out.set(id, own.map((r) => routeView(r, dnc)));
+    }
+  }
+  return out;
+}
+
+/** One route row (with its phone, source and evidence columns) as a RouteView; `dnc` = the site's account is do-not-contact. */
+function routeView(r: RouteRow & Record<string, unknown>, dnc: boolean): RouteView {
+  const phone: PhoneView | null = r.p_id
+    ? phoneView({
+        id: r.p_id as string,
+        e164: r.p_e164 as string,
+        display: r.p_display as string,
+        extension: (r.p_extension as string) ?? null,
+        kind: r.p_kind as PhoneKind,
+        status: r.p_status as "active" | "disconnected",
+        source_date: (r.p_source_date as string) ?? null,
+      })
+    : null;
+  return {
+    id: r.id,
+    facilityId: r.facility_id,
+    contactId: r.contact_id,
+    routeType: r.route_type,
+    label: r.label,
+    phone,
+    email: r.email,
+    webUrl: r.web_url,
+    status: r.status,
+    retiredReason: r.retired_reason,
+    retiredAt: r.retired_at,
+    provenance: r.provenance,
+    sourceDate: r.source_date ?? phone?.sourceDate ?? null,
+    sourceUrl: (r.source_url as string) ?? null,
+    callable: !dnc && r.status === "active" && !!phone && phone.status === "active",
+    routeTypeOriginal: r.route_type_original ?? null,
+    routeTypeReason: r.route_type_reason ?? null,
+    basis: routeBasis(r.provenance, (r.ev_status as EvidenceStatus | null) ?? null),
+  };
 }
 
 /**
@@ -524,8 +594,9 @@ export function facilityCards(db: DB, ids: string[]): Map<string, FacilityCard> 
     .all(...uniq) as { facility_id: string; canonical_facility_id: string; c_name: string; c_display: string | null }[];
   const linkOf = new Map(links.map((l) => [l.facility_id, l]));
   const zoneName = zoneNamer(db);
+  const routesOf = routeViewsBySite(db, rows.map((f) => f.id));
   for (const f of rows) {
-    const routes = routeViews(db, f.id);
+    const routes = routesOf.get(f.id) ?? [];
     const { best } = bestRoutes(routes, (cid) => contactStatus(db, cid));
     const link = linkOf.get(f.id);
     const shown = facilityDisplayName(f);

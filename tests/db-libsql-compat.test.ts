@@ -23,7 +23,7 @@ import {
   redactUrl,
   sqlIsReader,
 } from "@/lib/db/libsqlCompat";
-import { dbStats, openDb, resetDbStats, type DB } from "@/lib/db";
+import { dbStats, LOCAL_CACHE_SIZE_KIB, LOCAL_WAL_SYNCHRONOUS, openDb, resetDbStats, type DB } from "@/lib/db";
 
 const opened: LibsqlCompatDatabase[] = [];
 const files: string[] = [];
@@ -448,6 +448,23 @@ function expectNotOpen(fn: () => unknown): void {
   expect(err).toBeInstanceOf(TypeError);
   expect((err as Error).message).toBe(NOT_OPEN_ERROR);
 }
+
+describe("openDb(): both local drivers run a file with the same page cache and WAL sync level", () => {
+  it("better-sqlite3's build defaults on both drivers (libsql's own SQLite defaults are a 2 MB cache and synchronous FULL)", () => {
+    for (const driver of DRIVERS) {
+      const db = openWith(driver);
+      expect(db.pragma("journal_mode", { simple: true }), driver).toBe("wal");
+      expect(db.pragma("cache_size", { simple: true }), driver).toBe(-LOCAL_CACHE_SIZE_KIB);
+      expect(db.pragma("synchronous", { simple: true }), driver).toBe(LOCAL_WAL_SYNCHRONOUS);
+    }
+    // Why openDb sets them: a bare libsql connection in WAL mode differs from better-sqlite3's.
+    const raw = new LibsqlCompatDatabase(tempFile(), { mode: "local" });
+    opened.push(raw);
+    raw.pragma("journal_mode = WAL");
+    expect(raw.pragma("cache_size", { simple: true })).toBe(-2000);
+    expect(raw.pragma("synchronous", { simple: true })).toBe(2);
+  });
+});
 
 describe.each(DRIVERS)("a closed connection (%s): better-sqlite3's catchable TypeError, never native code", (driver) => {
   it("open and inTransaction are false, without throwing", () => {

@@ -14,7 +14,20 @@
 import type { DB } from "../db";
 import type { AskFor, CallPrepView, EvidenceView, FitLine, QueueItem, RouteView } from "../api-types";
 import type { FacilityType, MatchKind } from "../types";
-import { bestRoutes, canonicalOf, contactDisplayName, effectiveResultStatus, evidenceByIds, evidenceForSubjects, facilityCard, getFacilityRow, routeViews, siteGroupIds } from "../read";
+import {
+  bestRoutes,
+  canonicalOf,
+  contactDisplayName,
+  effectiveResultStatus,
+  evidenceByIds,
+  evidenceForSubjects,
+  facilityCard,
+  getFacilityRow,
+  routeViews,
+  siteGroupIds,
+  siteGroupsOf,
+  type FacilityRow,
+} from "../read";
 import { parseJson } from "../db";
 import { telUri } from "../util/phone";
 import { buildTalkTrack, identityQuestion } from "../talktrack";
@@ -102,6 +115,40 @@ export function siteContacts(db: DB, facilityId: string): ContactRow[] {
   }));
 }
 
+/**
+ * siteContacts for many facilities (a revalidation pass reads hundreds of sites), two statements per 300 instead of two
+ * per facility: the same site groups (siteGroupsOf) and rows, each group's contacts in the order siteContacts' own
+ * query returns them (the contacts index on facility_id: by record id, then rowid). Every requested id gets an entry.
+ */
+export function siteContactsBySite(db: DB, facilityIds: string[]): Map<string, ContactRow[]> {
+  const out = new Map<string, ContactRow[]>();
+  const ids = [...new Set(facilityIds)];
+  for (let i = 0; i < ids.length; i += 300) {
+    const part = ids.slice(i, i + 300);
+    const groups = siteGroupsOf(db, part);
+    const members = [...new Set([...groups.values()].flat())];
+    const rows = (
+      db.prepare(`SELECT * FROM contacts WHERE facility_id IN (${members.map(() => "?").join(",")}) ORDER BY facility_id, rowid`).all(...members) as ContactRow[]
+    ).map((c) => ({ ...c, full_name: contactDisplayName(c) }));
+    const byFacility = new Map<string, ContactRow[]>();
+    for (const c of rows) {
+      const list = byFacility.get(c.facility_id ?? "");
+      if (list) list.push(c);
+      else byFacility.set(c.facility_id ?? "", [c]);
+    }
+    for (const id of part) {
+      const group = groups.get(id) ?? [id];
+      if (group.length === 1) out.set(id, byFacility.get(id) ?? []);
+      else {
+        // A site group keeps the query's order (record id, then rowid), as siteContacts' IN-list query returns it.
+        const inGroup = new Set(group);
+        out.set(id, rows.filter((c) => inGroup.has(c.facility_id ?? "")));
+      }
+    }
+  }
+  return out;
+}
+
 /** The role to ask for when nothing at the site names one (the same rule as the stored next action). */
 export function defaultRoleFor(type: FacilityType): string {
   if (type === "co_packer") return "plant manager";
@@ -129,10 +176,15 @@ export interface CallRoute {
 /**
  * The prospect's route and who to ask for, exactly as the queue picks them for a new call: the best callable route;
  * its contact when it is a person's route; else the role (roleContact), never someone already found not to be
- * reachable on this number.
+ * reachable on this number. `ctx` passes inputs a caller already read for this facility (a pass over many sites loads
+ * them at once): the facility row, its latest brief (null = none), the site's contacts and routes.
  */
-export function callRouteFor(db: DB, facilityId: string, ctx: { brief?: BriefRef | null; contacts?: ContactRow[]; routes?: RouteView[] } = {}): CallRoute | null {
-  const f = getFacilityRow(db, facilityId);
+export function callRouteFor(
+  db: DB,
+  facilityId: string,
+  ctx: { facility?: Pick<FacilityRow, "id" | "facility_type">; brief?: BriefRef | null; contacts?: ContactRow[]; routes?: RouteView[] } = {},
+): CallRoute | null {
+  const f = ctx.facility?.id === facilityId ? ctx.facility : getFacilityRow(db, facilityId);
   if (!f) return null;
   const routes = ctx.routes ?? routeViews(db, facilityId);
   const contacts = ctx.contacts ?? siteContacts(db, facilityId);

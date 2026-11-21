@@ -465,6 +465,18 @@ interface OrgDomainRow {
   website: string | null;
 }
 
+interface FacilityDomainRow {
+  website: string | null;
+  operator_org_id: string | null;
+  brand_org_id: string | null;
+  parent_org_id: string | null;
+}
+
+/** An organization's own domains: its domain and its website's (orgOwnDomains; none when the row is missing). */
+function orgDomainList(r: OrgDomainRow | undefined): string[] {
+  return [...new Set([r?.domain ?? null, urlDomain(r?.website ?? null)].filter((d): d is string => !!d))];
+}
+
 /**
  * Judges stored evidence with the workspace's own context (owner domains, business names, rep decisions). One
  * instance per pass / brief build: it caches lookups. The same instance answers the evidence pass, match
@@ -529,7 +541,7 @@ export class EvidenceJudge {
     const hit = this.orgDomains.get(orgId);
     if (hit) return hit;
     const r = this.db.prepare(`SELECT id, domain, website FROM organizations WHERE id = ?`).get(orgId) as OrgDomainRow | undefined;
-    const out = [...new Set([r?.domain ?? null, urlDomain(r?.website ?? null)].filter((d): d is string => !!d))];
+    const out = orgDomainList(r);
     this.orgDomains.set(orgId, out);
     return out;
   }
@@ -538,21 +550,67 @@ export class EvidenceJudge {
     const hit = this.facDomains.get(facilityId);
     if (hit) return hit;
     const f = this.db.prepare(`SELECT website, operator_org_id, brand_org_id, parent_org_id FROM facilities WHERE id = ?`).get(facilityId) as
-      | { website: string | null; operator_org_id: string | null; brand_org_id: string | null; parent_org_id: string | null }
+      | FacilityDomainRow
       | undefined;
+    const addrSrc = f
+      ? (
+          this.db
+            .prepare(`SELECT DISTINCT s.domain FROM evidence e JOIN sources s ON s.id = e.source_id WHERE e.subject_type = 'facility' AND e.subject_id = ? AND e.field = 'address'`)
+            .all(facilityId) as { domain: string | null }[]
+        ).map((r) => r.domain)
+      : [];
+    const list = this.facilityDomainList(f, addrSrc);
+    this.facDomains.set(facilityId, list);
+    return list;
+  }
+
+  /** facilityOwnDomains from its inputs: the site's website, its organizations' domains, its address pages' domains. */
+  private facilityDomainList(f: FacilityDomainRow | undefined, addressDomains: (string | null)[]): string[] {
     const out = new Set<string>();
     if (f) {
       const w = urlDomain(f.website);
       if (w) out.add(w);
       for (const id of [f.operator_org_id, f.brand_org_id, f.parent_org_id]) for (const d of this.orgOwnDomains(id)) out.add(d);
-      const addrSrc = this.db
-        .prepare(`SELECT DISTINCT s.domain FROM evidence e JOIN sources s ON s.id = e.source_id WHERE e.subject_type = 'facility' AND e.subject_id = ? AND e.field = 'address'`)
-        .all(facilityId) as { domain: string | null }[];
-      for (const r of addrSrc) if (r.domain && !isPlatformDomain(r.domain)) out.add(r.domain);
+      for (const d of addressDomains) if (d && !isPlatformDomain(d)) out.add(d);
     }
-    const list = [...out];
-    this.facDomains.set(facilityId, list);
-    return list;
+    return [...out];
+  }
+
+  /**
+   * Load the own domains (facilityOwnDomains, orgOwnDomains) of many subjects at once, a few statements per 500 instead
+   * of up to three per facility: a full evidence pass judges every site's rows. The same values as one lookup each.
+   */
+  preloadOwnDomains(facilityIds: string[], orgIds: string[] = []): void {
+    const facIds = [...new Set(facilityIds.filter((id) => id && !this.facDomains.has(id)))];
+    const facs = new Map<string, FacilityDomainRow & { id: string }>();
+    const addr = new Map<string, (string | null)[]>();
+    for (let i = 0; i < facIds.length; i += 500) {
+      const part = facIds.slice(i, i + 500);
+      const q = part.map(() => "?").join(",");
+      for (const f of this.db.prepare(`SELECT id, website, operator_org_id, brand_org_id, parent_org_id FROM facilities WHERE id IN (${q})`).all(...part) as (FacilityDomainRow & {
+        id: string;
+      })[])
+        facs.set(f.id, f);
+      for (const r of this.db
+        .prepare(
+          `SELECT DISTINCT e.subject_id, s.domain FROM evidence e JOIN sources s ON s.id = e.source_id WHERE e.subject_type = 'facility' AND e.subject_id IN (${q}) AND e.field = 'address'`,
+        )
+        .all(...part) as { subject_id: string; domain: string | null }[]) {
+        const list = addr.get(r.subject_id);
+        if (list) list.push(r.domain);
+        else addr.set(r.subject_id, [r.domain]);
+      }
+    }
+    const orgs = new Set(orgIds.filter(Boolean));
+    for (const f of facs.values()) for (const id of [f.operator_org_id, f.brand_org_id, f.parent_org_id]) if (id) orgs.add(id);
+    const missing = [...orgs].filter((id) => !this.orgDomains.has(id));
+    for (let i = 0; i < missing.length; i += 500) {
+      const part = missing.slice(i, i + 500);
+      const rows = this.db.prepare(`SELECT id, domain, website FROM organizations WHERE id IN (${part.map(() => "?").join(",")})`).all(...part) as OrgDomainRow[];
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const id of part) this.orgDomains.set(id, orgDomainList(byId.get(id)));
+    }
+    for (const id of facIds) this.facDomains.set(id, this.facilityDomainList(facs.get(id), addr.get(id) ?? []));
   }
 
   ownDomainsFor(subjectType: string, subjectId: string): string[] {

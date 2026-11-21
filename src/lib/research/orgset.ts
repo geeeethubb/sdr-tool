@@ -145,13 +145,19 @@ export function orgSetIdsResolver(db: DB): (rootId: string) => string[] {
       else byOrg.set(id, [r]);
     }
   }
-  const exists = db.prepare(`SELECT 1 FROM organizations WHERE id = ?`);
+  // Every organization id, read once on the first lookup (not two point reads per organization: the duplicates pass
+  // runs after every call and decision, and each statement is a round trip on Turso).
+  let orgIds: Set<string> | null = null;
+  const exists = (id: string): boolean => {
+    orgIds ??= new Set((db.prepare(`SELECT id FROM organizations`).all() as { id: string }[]).map((r) => r.id));
+    return orgIds.has(id);
+  };
   const cache = new Map<string, string[]>();
   return (rootId: string) => {
     const hit = cache.get(rootId);
     if (hit) return hit;
-    if (!exists.get(rootId) || !byOrg.has(rootId)) {
-      const out = exists.get(rootId) ? [rootId] : [];
+    if (!exists(rootId) || !byOrg.has(rootId)) {
+      const out = exists(rootId) ? [rootId] : [];
       cache.set(rootId, out);
       return out;
     }

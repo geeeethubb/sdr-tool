@@ -123,9 +123,26 @@ function enableWal(db: DB): void {
   }
 }
 
-/** Local-file pragmas (both local drivers): WAL for files, enforced foreign keys, wait up to 5 s for the write lock. */
+/**
+ * better-sqlite3's compiled defaults (SQLITE_DEFAULT_CACHE_SIZE=-16000; SQLITE_DEFAULT_WAL_SYNCHRONOUS=1, which it
+ * applies whenever it opens a WAL file), set explicitly because libsql 0.5.29's SQLite is built with SQLite's own (a
+ * 2 MB page cache; synchronous FULL in WAL mode). With 2 MB, a table that outgrows the cache is re-read from disk on
+ * every full scan (an evidence scan per route made the credibility pass about 10x slower on 1,000 sites before that
+ * pass read in bulk). Local files only: Turso manages its own.
+ */
+export const LOCAL_CACHE_SIZE_KIB = 16000;
+export const LOCAL_WAL_SYNCHRONOUS = 1; // NORMAL
+
+/**
+ * Local-file pragmas (both local drivers): WAL for files, enforced foreign keys, wait up to 5 s for the write lock, and
+ * better-sqlite3's page cache and WAL sync level, so both drivers run a file the same way.
+ */
 function applyLocalPragmas(db: DB, file: string): void {
-  if (file !== ":memory:" && file !== "") enableWal(db);
+  if (file !== ":memory:" && file !== "") {
+    enableWal(db);
+    db.pragma(`synchronous = ${LOCAL_WAL_SYNCHRONOUS}`);
+  }
+  db.pragma(`cache_size = -${LOCAL_CACHE_SIZE_KIB}`);
   db.pragma("foreign_keys = ON");
   db.pragma("busy_timeout = 5000");
 }

@@ -123,18 +123,87 @@ export const STORED_ROUTE_SQL = `SELECT r.id, r.facility_id, r.phone_id, r.route
   LEFT JOIN sources s ON s.id = e.source_id`;
 
 /** Domains of a facility's own site and its operator / brand / parent organizations. */
-export function facilityOwnSiteDomains(db: DB, f: { website: string | null; operator: string | null; brand: string | null; parent: string | null }): string[] {
+export function facilityOwnSiteDomains(
+  db: DB,
+  f: { website: string | null; operator: string | null; brand: string | null; parent: string | null },
+  known?: RouteFactsLookup,
+): string[] {
   const out = new Set<string>();
   const w = urlDomain(f.website);
   if (w) out.add(w);
   for (const id of [f.operator, f.brand, f.parent]) {
     if (!id) continue;
-    const o = db.prepare(`SELECT domain, website FROM organizations WHERE id = ?`).get(id) as { domain: string | null; website: string | null } | undefined;
+    const o = known?.hasOrg(id)
+      ? known.org(id)
+      : (db.prepare(`SELECT domain, website FROM organizations WHERE id = ?`).get(id) as { domain: string | null; website: string | null } | undefined);
     if (o?.domain) out.add(o.domain);
     const ow = urlDomain(o?.website ?? null);
     if (ow) out.add(ow);
   }
   return [...out];
+}
+
+/**
+ * What routeFactsFor reads for many stored routes at once (the review pass re-checks every route): the facilities'
+ * organizations, which facility address rows cite which sources, and how many distinct addresses each source states.
+ * A few statements per 500 routes instead of three per route; the same values as routeFactsFor's own reads.
+ */
+export class RouteFactsLookup {
+  private readonly orgs = new Map<string, { domain: string | null; website: string | null } | null>();
+  private readonly facilities = new Set<string>();
+  private readonly addressSources = new Set<string>();
+  private readonly sources = new Set<string>();
+  private readonly addressCount = new Map<string, number>();
+
+  constructor(db: DB, routes: StoredRouteRow[]) {
+    const inList = (n: number) => Array.from({ length: n }, () => "?").join(",");
+    const chunks = <T>(xs: T[]) => Array.from({ length: Math.ceil(xs.length / 500) }, (_, i) => xs.slice(i * 500, i * 500 + 500));
+    const orgIds = [...new Set(routes.flatMap((r) => [r.f_operator, r.f_brand, r.f_parent]).filter((x): x is string => !!x))];
+    for (const part of chunks(orgIds)) {
+      const rows = db.prepare(`SELECT id, domain, website FROM organizations WHERE id IN (${inList(part.length)})`).all(...part) as {
+        id: string;
+        domain: string | null;
+        website: string | null;
+      }[];
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const id of part) this.orgs.set(id, byId.get(id) ?? null);
+    }
+    const sourced = routes.filter((r) => r.e_source_id);
+    for (const part of chunks([...new Set(sourced.map((r) => r.facility_id))])) {
+      for (const r of db
+        .prepare(`SELECT DISTINCT subject_id, source_id FROM evidence WHERE subject_type = 'facility' AND field = 'address' AND subject_id IN (${inList(part.length)})`)
+        .all(...part) as { subject_id: string; source_id: string | null }[])
+        if (r.source_id) this.addressSources.add(`${r.subject_id}|${r.source_id}`);
+      for (const id of part) this.facilities.add(id);
+    }
+    // One scan of the address rows per 500 sources (evidence has no source_id index), not one per route.
+    for (const part of chunks([...new Set(sourced.map((r) => r.e_source_id as string))])) {
+      for (const r of db
+        .prepare(`SELECT source_id, COUNT(DISTINCT LOWER(COALESCE(value, ''))) AS n FROM evidence WHERE field = 'address' AND source_id IN (${inList(part.length)}) GROUP BY source_id`)
+        .all(...part) as { source_id: string; n: number }[])
+        this.addressCount.set(r.source_id, Number(r.n));
+      for (const id of part) this.sources.add(id);
+    }
+  }
+
+  hasOrg(id: string): boolean {
+    return this.orgs.has(id);
+  }
+
+  /** The organization's domain and website (undefined when it does not exist). */
+  org(id: string): { domain: string | null; website: string | null } | undefined {
+    return this.orgs.get(id) ?? undefined;
+  }
+
+  /** This facility's address evidence cites the source; undefined when this facility was not loaded. */
+  sameSourceAsAddress(facilityId: string, sourceId: string): boolean | undefined {
+    return this.facilities.has(facilityId) ? this.addressSources.has(`${facilityId}|${sourceId}`) : undefined;
+  }
+
+  /** Distinct addresses the source states (0 when none); undefined when this source was not loaded. */
+  distinctAddresses(sourceId: string): number | undefined {
+    return this.sources.has(sourceId) ? (this.addressCount.get(sourceId) ?? 0) : undefined;
+  }
 }
 
 /** Facts for one route from stored records (the pass and the research write path read the same fields). */
@@ -155,6 +224,7 @@ export function routeFactsFor(
     sourceUrl?: string | null;
     facility?: { address_line: string | null; website: string | null; operator: string | null; brand: string | null; parent: string | null } | null;
   },
+  known?: RouteFactsLookup,
 ): RouteFacts {
   let ev = { status: a.evidenceStatus ?? null, quote: a.quote ?? null, sourceId: a.sourceId ?? null, domain: a.sourceDomain ?? null, url: a.sourceUrl ?? null };
   if (a.evidenceId && a.sourceId === undefined) {
@@ -170,16 +240,18 @@ export function routeFactsFor(
       .get(a.facilityId) as { address_line: string | null; website: string | null; operator: string | null; brand: string | null; parent: string | null } | undefined) ??
       null);
   const sourceDomain = ev.domain ?? urlDomain(ev.url);
-  const own = fac ? facilityOwnSiteDomains(db, fac) : [];
+  const own = fac ? facilityOwnSiteDomains(db, fac, known) : [];
   const ownPage = !!sourceDomain && own.some((d) => domainIs(sourceDomain, d) || domainIs(d, sourceDomain));
   let sameSource = false;
   let single = false;
   if (ev.sourceId) {
-    sameSource = !!db
-      .prepare(`SELECT 1 FROM evidence WHERE subject_type = 'facility' AND subject_id = ? AND field = 'address' AND source_id = ? LIMIT 1`)
-      .get(a.facilityId, ev.sourceId);
-    const n = db.prepare(`SELECT COUNT(DISTINCT LOWER(COALESCE(value, ''))) AS n FROM evidence WHERE field = 'address' AND source_id = ?`).get(ev.sourceId) as { n: number };
-    single = Number(n.n) === 1;
+    sameSource =
+      known?.sameSourceAsAddress(a.facilityId, ev.sourceId) ??
+      !!db.prepare(`SELECT 1 FROM evidence WHERE subject_type = 'facility' AND subject_id = ? AND field = 'address' AND source_id = ? LIMIT 1`).get(a.facilityId, ev.sourceId);
+    const n =
+      known?.distinctAddresses(ev.sourceId) ??
+      (db.prepare(`SELECT COUNT(DISTINCT LOWER(COALESCE(value, ''))) AS n FROM evidence WHERE field = 'address' AND source_id = ?`).get(ev.sourceId) as { n: number }).n;
+    single = Number(n) === 1;
   }
   return {
     routeType: a.routeType,
@@ -199,22 +271,27 @@ export function routeFactsFor(
   };
 }
 
-export function storedRouteFacts(db: DB, r: StoredRouteRow): RouteFacts {
-  return routeFactsFor(db, {
-    facilityId: r.facility_id,
-    routeType: r.route_type,
-    label: r.label,
-    provenance: r.provenance,
-    phoneE164: r.p_e164,
-    phoneKind: r.p_kind,
-    evidenceId: r.e_id,
-    evidenceStatus: r.e_status,
-    quote: r.e_quote,
-    sourceId: r.e_source_id,
-    sourceDomain: r.s_domain,
-    sourceUrl: r.s_url,
-    facility: { address_line: r.f_address_line, website: r.f_website, operator: r.f_operator, brand: r.f_brand, parent: r.f_parent },
-  });
+/** Facts for a stored route row; `known` = the pass's RouteFactsLookup (built from the rows it re-checks). */
+export function storedRouteFacts(db: DB, r: StoredRouteRow, known?: RouteFactsLookup): RouteFacts {
+  return routeFactsFor(
+    db,
+    {
+      facilityId: r.facility_id,
+      routeType: r.route_type,
+      label: r.label,
+      provenance: r.provenance,
+      phoneE164: r.p_e164,
+      phoneKind: r.p_kind,
+      evidenceId: r.e_id,
+      evidenceStatus: r.e_status,
+      quote: r.e_quote,
+      sourceId: r.e_source_id,
+      sourceDomain: r.s_domain,
+      sourceUrl: r.s_url,
+      facility: { address_line: r.f_address_line, website: r.f_website, operator: r.f_operator, brand: r.f_brand, parent: r.f_parent },
+    },
+    known,
+  );
 }
 
 /** Rep route decisions: retype (value_json {routeType}) wins over the rules; confirm freezes the stored type. */

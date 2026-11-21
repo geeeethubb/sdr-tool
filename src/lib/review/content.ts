@@ -15,14 +15,36 @@
 import type { DB } from "../db";
 import { parseJson } from "../db";
 import type { CompanyResearchInput, DiscoveryCriteria, DiscoveryInput, FacilityType, MatchKind, Provenance, ResultReviewStatus, ReviewReason, RouteType } from "../types";
-import type { AskFor, RouteView } from "../api-types";
+import type { AskFor, EvidenceView, RouteView } from "../api-types";
 import { FACILITY_TYPE_LABEL, ROUTE_TYPE_LABEL } from "../types";
-import { evidenceForSubjects, facilityDisplayName, getFacilityRow, repRejectedFacility, routeViews, searchCounts as readSearchCounts, type FacilityRow } from "../read";
+import {
+  evidenceBySubject,
+  evidenceForSubjects,
+  facilityDisplayName,
+  getFacilityRow,
+  repRejectedFacility,
+  routeViews,
+  routeViewsBySite,
+  searchCounts as readSearchCounts,
+  type FacilityRow,
+} from "../read";
 import { audit } from "../repo";
-import { buildBrief, collectOperatingFacts, describeFact, facilityTagRows, routeDateClause, tagStrength, type OperatingFact, type TagRow } from "../research/brief";
+import {
+  buildBrief,
+  collectOperatingFacts,
+  describeFact,
+  facilityTagRows,
+  routeDateClause,
+  routeSourceDatesById,
+  tagStrength,
+  type OperatingFact,
+  type RouteSourceDates,
+  type TagRow,
+} from "../research/brief";
 import { askForPhrase, nextActionLine, siteNoun, sitePhrase } from "../callprep";
 // Who to ask for on a route is the call prep's rule (one source; prep.ts reads this module's helpers only inside functions).
-import { callRouteFor } from "../calls/prep";
+import { callRouteFor, siteContactsBySite } from "../calls/prep";
+import { latestBriefs, type BriefRef, type ContactRow } from "../calls/common";
 import { identityQuestion } from "../talktrack";
 import { matchReasonFor, prepareCriteria, sharedWorkflowFor, universalOnly, type PreparedCriteria } from "../research/matching";
 import { factOrgIds, resolveOrgSet } from "../research/orgset";
@@ -32,7 +54,7 @@ import { isoDate } from "../util/time";
 import { FACILITY_NOUN, fullAddress, isVerified, listText, lowerFirst, singularPhrase, uniqCI, urlDomain } from "../research/researchUtil";
 import { EvidenceJudge, OPERATING_FIELDS, STORED_EVIDENCE_SQL, siteRowScopeOverride, type StoredEvidenceRow } from "./evidence";
 import { checkContactName } from "./contacts";
-import { STORED_ROUTE_SQL, classifyRouteType, routeDecisions, storedRouteFacts, type StoredRouteRow } from "./routes";
+import { RouteFactsLookup, STORED_ROUTE_SQL, classifyRouteType, routeDecisions, storedRouteFacts, type StoredRouteRow } from "./routes";
 import { classifyStoredResult, dedupeReasons } from "./classify";
 import { IDENTITY_REVIEW_CODES } from "../client/vocabulary";
 
@@ -115,20 +137,27 @@ export function revalidateEvidence(db: DB, scope: PassScope, opts: { displayName
   const upd = db.prepare(`UPDATE evidence SET acceptance = ?, acceptance_reason = ?, scope_override = ? WHERE id = ?`);
   const updScope = db.prepare(`UPDATE evidence SET scope_override = ? WHERE id = ?`);
   const sites = siteAddressLookup(db);
+  // The judge's own-domain lookups and the sites' addresses for every row, read in bulk (each is otherwise a statement
+  // per site: a round trip each on Turso). The same values; nothing below writes facilities, organizations or sources.
+  const facilitySubjects = rows.filter((r) => r.subject_type === "facility").map((r) => r.subject_id);
+  judge.preloadOwnDomains(facilitySubjects, rows.filter((r) => r.subject_type === "organization").map((r) => r.subject_id));
+  sites.preload(facilitySubjects);
   let n = 0;
   db.transaction(() => {
     for (const r of rows) {
       const j = judge.judgeRow(r);
       const scopeOverride =
-        r.subject_type === "facility" ? siteRowScopeOverride({ ...r, companyScope: j.companyScope }, sites(r.subject_id)) : j.companyScope ? "company" : null;
+        r.subject_type === "facility" ? siteRowScopeOverride({ ...r, companyScope: j.companyScope }, sites.get(r.subject_id)) : j.companyScope ? "company" : null;
       if (r.acceptance === j.acceptance && r.acceptance_reason === j.reason && (r.scope_override ?? null) === scopeOverride) continue;
       upd.run(j.acceptance, j.reason, scopeOverride, r.id);
       n++;
     }
     // Every other row stored on a site (address, phone, operator, capability, …): only its scope. A network-wide
     // statement, a copyright footer, or an address that is not this site's never reads "This site".
-    for (const r of siteRowsOutsideOperating(db, scope)) {
-      const scopeOverride = siteRowScopeOverride(r, sites(r.subject_id));
+    const outside = siteRowsOutsideOperating(db, scope);
+    sites.preload(outside.map((r) => r.subject_id));
+    for (const r of outside) {
+      const scopeOverride = siteRowScopeOverride(r, sites.get(r.subject_id));
       if ((r.scope_override ?? null) === scopeOverride) continue;
       updScope.run(scopeOverride, r.id);
       n++;
@@ -137,16 +166,37 @@ export function revalidateEvidence(db: DB, scope: PassScope, opts: { displayName
   return n;
 }
 
-/** Facility address lookup (cached per pass) for the "address of another site" rule. */
-function siteAddressLookup(db: DB): (id: string) => { addressLine: string | null; city: string | null; zip: string | null } | null {
-  const cache = new Map<string, { addressLine: string | null; city: string | null; zip: string | null } | null>();
-  const stmt = db.prepare(`SELECT address_line, city, zip FROM facilities WHERE id = ?`);
-  return (id) => {
-    if (cache.has(id)) return cache.get(id) ?? null;
-    const f = stmt.get(id) as { address_line: string | null; city: string | null; zip: string | null } | undefined;
-    const v = f ? { addressLine: f.address_line, city: f.city, zip: f.zip } : null;
-    cache.set(id, v);
-    return v;
+type SiteAddress = { addressLine: string | null; city: string | null; zip: string | null };
+
+/**
+ * Facility address lookup (cached per pass) for the "address of another site" rule. `preload` reads many sites in one
+ * statement per 500 (a full pass looks up every site); `get` reads a site it has not seen on its own.
+ */
+function siteAddressLookup(db: DB): { get: (id: string) => SiteAddress | null; preload: (ids: string[]) => void } {
+  const cache = new Map<string, SiteAddress | null>();
+  const toAddress = (f: { address_line: string | null; city: string | null; zip: string | null } | undefined): SiteAddress | null =>
+    f ? { addressLine: f.address_line, city: f.city, zip: f.zip } : null;
+  return {
+    get: (id) => {
+      if (cache.has(id)) return cache.get(id) ?? null;
+      const v = toAddress(db.prepare(`SELECT address_line, city, zip FROM facilities WHERE id = ?`).get(id) as { address_line: string | null; city: string | null; zip: string | null } | undefined);
+      cache.set(id, v);
+      return v;
+    },
+    preload: (ids) => {
+      const missing = uniq(ids).filter((id) => !cache.has(id));
+      for (let i = 0; i < missing.length; i += 500) {
+        const part = missing.slice(i, i + 500);
+        const rows = db.prepare(`SELECT id, address_line, city, zip FROM facilities WHERE id IN (${ph(part.length)})`).all(...part) as {
+          id: string;
+          address_line: string | null;
+          city: string | null;
+          zip: string | null;
+        }[];
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        for (const id of part) cache.set(id, toAddress(byId.get(id)));
+      }
+    },
   };
 }
 
@@ -243,6 +293,8 @@ export function revalidateContactsAndRoutes(db: DB, scope: PassScope): number {
     rParams.push(...facIds);
   }
   const routes = db.prepare(`${STORED_ROUTE_SQL} WHERE ${rWhere.join(" AND ")} ORDER BY r.created_at, r.id`).all(...rParams) as StoredRouteRow[];
+  // What each route's facts read (its organizations' domains, its source's address rows), for every route at once.
+  const routeFacts = new RouteFactsLookup(db, routes);
   const rDecisions = routeDecisions(db);
   const updRouteType = db.prepare(`UPDATE contact_routes SET route_type = ?, route_type_original = COALESCE(route_type_original, ?), route_type_reason = ? WHERE id = ?`);
   const updRouteReason = db.prepare(`UPDATE contact_routes SET route_type_reason = ? WHERE id = ?`);
@@ -288,7 +340,7 @@ export function revalidateContactsAndRoutes(db: DB, scope: PassScope): number {
       if (d?.decision === "confirm") continue;
       let verdict: { routeType: RouteType; reason: string } | null;
       if (d?.decision === "retype" && d.routeType && d.routeType in ROUTE_TYPE_LABEL) verdict = { routeType: d.routeType, reason: "Set by a rep" };
-      else verdict = classifyRouteType(storedRouteFacts(db, r));
+      else verdict = classifyRouteType(storedRouteFacts(db, r, routeFacts));
       if (!verdict) continue;
       if (verdict.routeType !== r.route_type) {
         updRouteType.run(verdict.routeType, r.route_type, verdict.reason, r.id);
@@ -627,8 +679,9 @@ export function sitePhraseFor(
   db: DB,
   f: Pick<FacilityRow, "id" | "name" | "city" | "facility_type"> & { display_name?: string | null },
   judge: EvidenceJudge = new EvidenceJudge(db),
+  site?: SiteTagInputs,
 ): string {
-  const confirmed = acceptedFacilityTags(db, f.id, judge).map((t) => t.value.toLowerCase().trim());
+  const confirmed = acceptedFacilityTags(db, f.id, judge, site).map((t) => t.value.toLowerCase().trim());
   return sitePhrase({ facilityName: facilityDisplayName(f), city: f.city, noun: siteNoun({ facilityType: f.facility_type, confirmedTags: confirmed }) });
 }
 
@@ -658,13 +711,13 @@ function routeAskFor(db: DB, f: FacilityRow, route: RouteView, routes: RouteView
 }
 
 /** The stored next-action line for a phone route with the ask-for already chosen (callprep.nextActionLine). */
-function phoneRouteLine(db: DB, f: FacilityRow, route: RouteView, askFor: AskFor, judge?: EvidenceJudge): string {
+function phoneRouteLine(db: DB, f: FacilityRow, route: RouteView, askFor: AskFor, judge?: EvidenceJudge, site?: SiteInputs): string {
   return nextActionLine({
     routeType: route.routeType,
     askFor,
-    site: sitePhraseFor(db, f, judge),
+    site: sitePhraseFor(db, f, judge, site),
     referrer: routeReferrer(db, route),
-    dateClause: routeDateClause(db, route),
+    dateClause: routeDateClause(db, route, site?.routeDates.get(route.id)),
   });
 }
 
@@ -682,20 +735,101 @@ export function routeNextAction(db: DB, f: FacilityRow, route: RouteView, opts: 
 
 /**
  * The call prep's route (calls/prep.callRouteFor: the same pick as Calls, the facility page and the row's route line)
- * when it has a phone, as its stored next-action line; null when the site has no phone route.
+ * when it has a phone, as its stored next-action line; null when the site has no phone route. `site` passes the inputs
+ * a pass over many facilities loaded at once (NextActionLines); without it each one is read here.
  */
-function phoneNextAction(db: DB, f: FacilityRow, judge?: EvidenceJudge): string | null {
-  const cr = callRouteFor(db, f.id);
-  return cr?.route?.phone ? phoneRouteLine(db, f, cr.route, cr.askFor, judge) : null;
+function phoneNextAction(db: DB, f: FacilityRow, judge?: EvidenceJudge, site?: SiteInputs): string | null {
+  const cr = callRouteFor(db, f.id, site ? { facility: f, routes: site.routes, brief: site.brief, contacts: site.contacts } : {});
+  return cr?.route?.phone ? phoneRouteLine(db, f, cr.route, cr.askFor, judge, site) : null;
+}
+
+/** A facility's tags and facility evidence, as acceptedFacilityTags reads them (facilityTagRows, evidenceForSubjects). */
+export interface SiteTagInputs {
+  tags: TagRow[];
+  facEv: EvidenceView[];
+}
+
+/**
+ * Everything phoneNextAction reads for one facility that a pass loads in bulk (NextActionLines): the call prep's
+ * inputs (routes, latest brief, site contacts), the tags behind the site phrase, and the source dates of its routes.
+ */
+interface SiteInputs extends SiteTagInputs {
+  routes: RouteView[];
+  brief: BriefRef | null;
+  contacts: ContactRow[];
+  routeDates: Map<string, RouteSourceDates | null>;
+}
+
+/**
+ * The stored next action's phone line (phoneNextAction) for the facilities one search-results pass writes: computed
+ * once per facility (a site listed by several searches gets one line), from inputs read for every facility of the pass
+ * at once, a few statements per few hundred sites instead of several per row: routes (read.routeViewsBySite), latest
+ * briefs (calls/common.latestBriefs), site contacts (calls/prep.siteContactsBySite), tags, facility evidence, the
+ * judge's stored evidence rows and the routes' source dates. The same functions and rules as a single phoneNextAction
+ * call, so each line is the same text. Valid for one pass only: the pass writes search_results and saved_searches,
+ * which none of these inputs read.
+ */
+class NextActionLines {
+  private readonly lines = new Map<string, string | null>();
+  private readonly routes: Map<string, RouteView[]>;
+  private readonly briefs: Map<string, BriefRef>;
+  private readonly contacts: Map<string, ContactRow[]>;
+  private readonly tags = new Map<string, TagRow[]>();
+  private readonly facEv: Map<string, EvidenceView[]>;
+  private readonly routeDates: Map<string, RouteSourceDates | null>;
+
+  constructor(
+    private readonly db: DB,
+    private readonly judge: EvidenceJudge,
+    facilityIds: string[],
+  ) {
+    const ids = uniq(facilityIds);
+    this.routes = routeViewsBySite(db, ids);
+    this.briefs = latestBriefs(db, ids);
+    this.contacts = siteContactsBySite(db, ids);
+    this.facEv = evidenceBySubject(db, "facility", ids);
+    for (let i = 0; i < ids.length; i += 500) {
+      for (const t of facilityTagRows(db, ids.slice(i, i + 500))) {
+        const list = this.tags.get(t.facility_id);
+        if (list) list.push(t);
+        else this.tags.set(t.facility_id, [t]);
+      }
+    }
+    // The rows tagStrength judges (a tag's own evidence and the site's evidence for the same value), in a few queries.
+    judge.preload([...[...this.tags.values()].flat().map((t) => t.evidence_id ?? ""), ...[...this.facEv.values()].flat().map((e) => e.id)]);
+    // Source dates of the routes a line may name (routeDateClause reads them for a documented route only).
+    const documented = [...this.routes.values()].flat().filter((r) => r.provenance === "live" || r.provenance === "saved" || r.provenance === "fixture");
+    this.routeDates = routeSourceDatesById(db, documented.map((r) => r.id));
+  }
+
+  /** phoneNextAction(db, f, judge) for a facility (one the pass did not load is read on its own). */
+  phone(f: FacilityRow): string | null {
+    if (!this.lines.has(f.id)) {
+      const routes = this.routes.get(f.id);
+      const site: SiteInputs | undefined = routes
+        ? {
+            routes,
+            brief: this.briefs.get(f.id) ?? null,
+            contacts: this.contacts.get(f.id) ?? [],
+            tags: this.tags.get(f.id) ?? [],
+            facEv: this.facEv.get(f.id) ?? [],
+            routeDates: this.routeDates,
+          }
+        : undefined;
+      this.lines.set(f.id, phoneNextAction(this.db, f, this.judge, site));
+    }
+    return this.lines.get(f.id) ?? null;
+  }
 }
 
 /**
  * Next action for a result row: the call prep's route (the best callable route) as its routing instruction with its
  * kind of date, else where to find one. Same text as discovery writes when the run is saved; a site under review asks
- * to verify the site first.
+ * to verify the site first. `phoneLine` is phoneNextAction's line when the caller already has it (a pass's
+ * NextActionLines); omitted, it is computed here.
  */
-export function nextActionText(db: DB, f: FacilityRow, verifySite: boolean, judge?: EvidenceJudge): string {
-  let text = phoneNextAction(db, f, judge);
+export function nextActionText(db: DB, f: FacilityRow, verifySite: boolean, judge?: EvidenceJudge, phoneLine?: string | null): string {
+  let text = phoneLine === undefined ? phoneNextAction(db, f, judge) : phoneLine;
   if (!text) {
     const op = f.operator_org_id
       ? (db.prepare(`SELECT domain, website FROM organizations WHERE id = ?`).get(f.operator_org_id) as { domain: string | null; website: string | null } | undefined)
@@ -712,9 +846,10 @@ export function nextActionText(db: DB, f: FacilityRow, verifySite: boolean, judg
  * Verified site tags whose evidence the review ACCEPTS: what a match opener or call sheet may mention as a fact.
  * Weak (menu link, a word only in a name) and rejected (allergen list, job perk) tags are left out.
  */
-export function acceptedFacilityTags(db: DB, facilityId: string, judge: EvidenceJudge = new EvidenceJudge(db)): TagRow[] {
-  const facEv = evidenceForSubjects(db, "facility", [facilityId]);
-  return facilityTagRows(db, [facilityId]).filter((t) => isVerified(t.status) && tagStrength(judge, t, facEv) === "accepted");
+export function acceptedFacilityTags(db: DB, facilityId: string, judge: EvidenceJudge = new EvidenceJudge(db), site?: SiteTagInputs): TagRow[] {
+  const facEv = site ? site.facEv : evidenceForSubjects(db, "facility", [facilityId]);
+  const tags = site ? site.tags : facilityTagRows(db, [facilityId]);
+  return tags.filter((t) => isVerified(t.status) && tagStrength(judge, t, facEv) === "accepted");
 }
 
 /**
@@ -754,6 +889,15 @@ interface Computed {
  * (distinct canonical facilities). Reads facilities.review_status and facility_links written by the identity passes.
  */
 export function revalidateSearchResults(db: DB, scope: PassScope): number {
+  return searchResultsPass(db, scope, null);
+}
+
+/**
+ * The search-results pass. `onlyFacilityIds` limits the recomputed rows to those facilities' rows (rebuildBriefs'
+ * follow-up when a brief's first target role changed: only those sites' next actions read it); the counts of every
+ * search in scope are still checked.
+ */
+function searchResultsPass(db: DB, scope: PassScope, onlyFacilityIds: Set<string> | null): number {
   let searchIds: string[] | null = scope.savedSearchIds ? uniq(scope.savedSearchIds) : null;
   if (!searchIds && scope.facilityIds) {
     const ids = uniq(scope.facilityIds);
@@ -778,14 +922,27 @@ export function revalidateSearchResults(db: DB, scope: PassScope): number {
   const updCounts = db.prepare(`UPDATE saved_searches SET eligible_count = ?, review_count = ?, removed_count = ?, callable_count = ? WHERE id = ?`);
   let n = 0;
   db.transaction(() => {
+    const resultsOf = new Map<string, ResultRow[]>();
+    for (const s of searches) {
+      const all = db.prepare(`SELECT * FROM search_results WHERE saved_search_id = ? ORDER BY rank, id`).all(s.id) as ResultRow[];
+      resultsOf.set(s.id, onlyFacilityIds ? all.filter((r) => onlyFacilityIds.has(r.facility_id)) : all);
+    }
+    const facilityIds = uniq([...resultsOf.values()].flat().map((r) => r.facility_id));
+    // The rows' facilities, read once (the pass writes no facility).
+    const facs = new Map<string, FacilityRow & { review_status?: string; review_reasons_json?: string; display_name?: string | null }>();
+    for (let i = 0; i < facilityIds.length; i += 500) {
+      const part = facilityIds.slice(i, i + 500);
+      for (const f of db.prepare(`SELECT * FROM facilities WHERE id IN (${ph(part.length)})`).all(...part) as (FacilityRow & { review_status?: string })[]) facs.set(f.id, f);
+    }
+    // Every row's next action reads its site's call-prep route: read those inputs for all the pass's sites at once.
+    const lines = new NextActionLines(db, judge, facilityIds);
     for (const s of searches) {
       const ctx = referenceContext(db, judge, s);
-      const results = db.prepare(`SELECT * FROM search_results WHERE saved_search_id = ? ORDER BY rank, id`).all(s.id) as ResultRow[];
-      for (const r of results) {
-        const f = db.prepare(`SELECT * FROM facilities WHERE id = ?`).get(r.facility_id) as (FacilityRow & { review_status?: string; review_reasons_json?: string; display_name?: string | null }) | undefined;
+      for (const r of resultsOf.get(s.id) ?? []) {
+        const f = facs.get(r.facility_id);
         if (!f) continue;
         const fr = facilityReview(db, f);
-        const next = computeResult(db, judge, s, r, f, fr, ctx, decisions.get(`${s.id}|${r.facility_id}`) ?? null);
+        const next = computeResult(db, judge, s, r, f, fr, ctx, decisions.get(`${s.id}|${r.facility_id}`) ?? null, lines);
         const same =
           r.match_kind === next.match_kind &&
           r.match_reason === next.match_reason &&
@@ -818,6 +975,7 @@ function computeResult(
   fr: FacilityReview,
   ctx: RefContext | null,
   decision: "confirm" | "reject" | null,
+  lines: NextActionLines,
 ): Computed {
   const verifySite = fr.status === "needs_review";
   // The saved public-records list is not a comparison: identity, duplicate and route rules only.
@@ -838,7 +996,7 @@ function computeResult(
       // The loader's text stays for a site with no phone route (the record's key unknown). A phone route's line comes
       // from the same writer as the loader and discovery, so it follows the call prep when the site's contacts, routes
       // or brief change after the load (one ask-for on every surface, decision 6).
-      next_action: phoneNextAction(db, f, judge) ?? r.next_action,
+      next_action: lines.phone(f) ?? r.next_action,
       review_status: status,
       review_reasons_json: JSON.stringify(dedupeReasons(reasons)),
     };
@@ -886,7 +1044,7 @@ function computeResult(
       match_kind: r.match_kind,
       match_reason: why.filter(Boolean).join(" "),
       shared_workflow: null,
-      next_action: nextActionText(db, f, verifySite, judge),
+      next_action: nextActionText(db, f, verifySite, judge, lines.phone(f)),
       review_status: status,
       review_reasons_json: JSON.stringify(reasons),
     };
@@ -908,7 +1066,7 @@ function computeResult(
     match_kind: kind,
     match_reason: reason,
     shared_workflow: shared,
-    next_action: nextActionText(db, f, verifySite && decision !== "confirm", judge),
+    next_action: nextActionText(db, f, verifySite && decision !== "confirm", judge, lines.phone(f)),
     review_status: status,
     review_reasons_json: JSON.stringify(reasons),
   };
@@ -956,8 +1114,8 @@ function firstTargetRole(content: unknown): string | null {
 /**
  * Rebuild brief content deterministically (same as_of) from current evidence and review state. The search-results
  * pass runs before this one, and a stored next action asks for the brief's first target role the way the call prep
- * does (routeAskFor): when a rebuild changes that role, the site's search rows are recomputed here, so the stored text
- * follows the brief in the same pass and a second full pass changes nothing.
+ * does (routeAskFor): when a rebuild changes that role, that site's search rows (only those) are recomputed here, so the
+ * stored text follows the brief in the same pass and a second full pass changes nothing.
  */
 export function rebuildBriefs(db: DB, scope: PassScope): number {
   let rows: BriefRowLite[];
@@ -1011,7 +1169,9 @@ export function rebuildBriefs(db: DB, scope: PassScope): number {
       n++;
     }
   }).immediate();
-  if (roleChanged.size) n += revalidateSearchResults(db, { facilityIds: [...roleChanged], now: scope.now });
+  // Only those sites' rows read the role (callRouteFor reads the latest brief of the row's own facility); nothing else
+  // a search row or count reads was written above.
+  if (roleChanged.size) n += searchResultsPass(db, { facilityIds: [...roleChanged], now: scope.now }, roleChanged);
   return n;
 }
 

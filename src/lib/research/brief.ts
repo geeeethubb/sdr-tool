@@ -416,16 +416,43 @@ function contactEvidenceStatus(c: { full_name: string | null; provenance: Proven
   return c.full_name ? "published" : "hypothesis";
 }
 
-/** Dates of a route's supporting source: the page's own date, else "page date unknown" with the retrieval date. */
-function routeSourceDates(db: DB, r: Pick<RouteView, "id">): { published: string | null; retrieved: string | null } | null {
-  const row = db
-    .prepare(
-      `SELECT s.published_at, COALESCE(e.retrieved_at, s.retrieved_at) AS retrieved_at FROM contact_routes r
-       JOIN evidence e ON e.id = r.evidence_id LEFT JOIN sources s ON s.id = e.source_id WHERE r.id = ?`,
-    )
-    .get(r.id) as { published_at: string | null; retrieved_at: string | null } | undefined;
+/** The dates of a route's supporting source (routeSourceDates). */
+export interface RouteSourceDates {
+  published: string | null;
+  retrieved: string | null;
+}
+
+function toRouteSourceDates(row: { published_at: string | null; retrieved_at: string | null } | undefined): RouteSourceDates | null {
   if (!row || (!row.published_at && !row.retrieved_at)) return null;
   return { published: row.published_at, retrieved: row.retrieved_at };
+}
+
+const ROUTE_SOURCE_DATES_SQL = `SELECT r.id, s.published_at, COALESCE(e.retrieved_at, s.retrieved_at) AS retrieved_at FROM contact_routes r
+       JOIN evidence e ON e.id = r.evidence_id LEFT JOIN sources s ON s.id = e.source_id`;
+
+/** Dates of a route's supporting source: the page's own date, else "page date unknown" with the retrieval date. */
+function routeSourceDates(db: DB, r: Pick<RouteView, "id">): RouteSourceDates | null {
+  return toRouteSourceDates(db.prepare(`${ROUTE_SOURCE_DATES_SQL} WHERE r.id = ?`).get(r.id) as { published_at: string | null; retrieved_at: string | null } | undefined);
+}
+
+/**
+ * routeSourceDates for many routes, one statement per 500 ids (a revalidation pass words hundreds of routes): route id →
+ * the same value (null when it has none). Every requested id gets an entry.
+ */
+export function routeSourceDatesById(db: DB, routeIds: string[]): Map<string, RouteSourceDates | null> {
+  const out = new Map<string, RouteSourceDates | null>();
+  const ids = [...new Set(routeIds)];
+  for (let i = 0; i < ids.length; i += 500) {
+    const part = ids.slice(i, i + 500);
+    const rows = db.prepare(`${ROUTE_SOURCE_DATES_SQL} WHERE r.id IN (${part.map(() => "?").join(",")})`).all(...part) as {
+      id: string;
+      published_at: string | null;
+      retrieved_at: string | null;
+    }[];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    for (const id of part) out.set(id, toRouteSourceDates(byId.get(id)));
+  }
+  return out;
 }
 
 /**
@@ -471,11 +498,12 @@ export function routeSummary(db: DB, r: RouteView): string {
  * The date words of a route, as routeSummary and the stored next action (callprep.nextActionLine) write them: the
  * page's own date ("dated Feb 27, 2024") or "page date unknown, retrieved …" for a documented route (a retrieval date is
  * never shown as the page's date; fixture routes say "fixture" first), the confirmation for rep- and call-entered
- * routes, the import or Apollo origin otherwise.
+ * routes, the import or Apollo origin otherwise. `known` is the route's routeSourceDates when the caller already read
+ * them (routeSourceDatesById); omitted, they are read here.
  */
-export function routeDateClause(db: DB, r: Pick<RouteView, "id" | "provenance" | "sourceDate">): string {
+export function routeDateClause(db: DB, r: Pick<RouteView, "id" | "provenance" | "sourceDate">, known?: RouteSourceDates | null): string {
   const documented = r.provenance === "live" || r.provenance === "saved" || r.provenance === "fixture";
-  const dates = documented ? routeSourceDates(db, r) : null;
+  const dates = documented ? (known === undefined ? routeSourceDates(db, r) : known) : null;
   if (dates) {
     const when = pageOrRetrievedDate(dates.published, dates.retrieved);
     return r.provenance === "fixture" ? `fixture · ${when}` : when;

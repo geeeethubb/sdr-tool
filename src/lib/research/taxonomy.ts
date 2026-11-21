@@ -660,8 +660,27 @@ export function matchTaxonomy(text: string): ExtractedTag[] {
   return findTaxonomyHits(text).map(({ kind, value, quote }) => ({ kind, value, quote }));
 }
 
+/**
+ * lookupTerm's answers by term. TAXONOMY is a constant, so an answer never changes; a brief's peer scan asks for the
+ * families of every product tag in the workspace once per brief (30 briefs x 1,000 sites in one revalidation pass).
+ * Bounded: cleared when it outgrows LOOKUP_CACHE_MAX distinct terms.
+ */
+const lookupCache = new Map<string, TaxonomyEntry[]>();
+const LOOKUP_CACHE_MAX = 10_000;
+
 /** Entries whose canonical value or any synonym (incl. singular/plural variants) equals the term. */
 export function lookupTerm(term: string): TaxonomyEntry[] {
+  let hit = lookupCache.get(term);
+  if (!hit) {
+    if (lookupCache.size >= LOOKUP_CACHE_MAX) lookupCache.clear();
+    hit = lookupTermUncached(term);
+    lookupCache.set(term, hit);
+  }
+  // A new array per call, as before: a caller may change its copy.
+  return [...hit];
+}
+
+function lookupTermUncached(term: string): TaxonomyEntry[] {
   const t = normalizeTerm(term).replace(/-/g, " ");
   if (!t) return [];
   const variants = new Set(phraseVariants(t).map((v) => v.replace(/-/g, " ")));
