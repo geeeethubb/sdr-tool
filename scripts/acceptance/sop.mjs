@@ -953,6 +953,9 @@ const UNREACHABLE = {
   "research.pick": "needs a company lookup that returns several candidate sites (status needs_site_selection); no mock scenario produces one",
   "brief.pickSite": "same: needs_site_selection brief",
   "brief.useSite": "same: needs_site_selection brief",
+  "research.yourResearch":
+    "needs a company researched by name (Research a company) after the reference batch launched; the SOP walk only runs the reference batch and discovery (tests/ui-research-layout.test.ts renders it with an ad-hoc brief)",
+  "research.seeAllBriefs": "same: shown only under Your research",
   "facility.apolloBasis": "needs a route enriched by Apollo; the tests never call Apollo (APOLLO_API_KEY unset)",
   "facility.findPeople": "needs a configured Apollo key; the tests never call Apollo",
   "facility.enrich": "needs Apollo search results; the tests never call Apollo",
