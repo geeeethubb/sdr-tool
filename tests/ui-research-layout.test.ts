@@ -302,6 +302,9 @@ const batchBriefs: BriefSummary[] = [1, 2, 3].map((n) => ({
 let providers: ProviderStatus = MISSING;
 let savedSearch: SavedSearchView = search();
 let launched = false;
+/** The rep's own research ("Research a company"): briefs listed before the batch's, and runs without a brief yet. */
+let ownBriefRows: BriefSummary[] = [];
+let ownRuns: RunView[] = [];
 
 function workspace(): WorkspaceView {
   return {
@@ -320,7 +323,8 @@ function answer(p: string): unknown {
   if (p.startsWith("/api/searches/")) return savedSearch.id === p.split("/")[3] ? savedSearch : undefined;
   if (p === "/api/briefs/brf_1") return brief;
   if (p === "/api/searches") return launched ? batchSearches : [];
-  if (p === "/api/briefs") return launched ? batchBriefs : [];
+  if (p === "/api/briefs") return launched ? [...ownBriefRows, ...batchBriefs] : ownBriefRows;
+  if (p === "/api/runs") return ownRuns;
   if (p === "/api/campaigns") return [];
   return undefined;
 }
@@ -826,7 +830,8 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
         }
         // One intro sentence bound to the active territory, and the shared provenance said once.
         expect(await page.locator('section[aria-labelledby="ref-h"]').innerText()).toContain("Use a reference company to find similar plants in the territory (Harbor District).");
-        expect(await page.locator('[data-field="shared-provenance"]').innerText()).toBe("All briefs and searches · Fixture (test data)");
+        // Scoped to the reference companies: the rep's own research (Your research) is not covered by it.
+        expect(await page.locator('[data-field="shared-provenance"]').innerText()).toBe("Reference company briefs and searches · Fixture (test data)");
         // Phone rows (R5): company · city on one line, the two actions on the next — a short row, no cell labels.
         if (w <= 720) {
           const tr = page.locator('section[aria-labelledby="ref-h"] tbody tr').first();
@@ -855,12 +860,105 @@ describe.skipIf(!chrome)("Research and East Bay Matches in a real browser", () =
         const saved = page.locator("summary", { hasText: "Saved searches (3)" });
         expect(await saved.isVisible()).toBe(true);
         expect(await page.locator("#history-searches").evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
+        // Only the batch's own briefs: no Your research section.
+        expect(await page.getByRole("heading", { name: "Your research" }).count()).toBe(0);
         expect(await noHorizontalScroll(page)).toBe(true);
         await shot(page, `research-launched-${w}x${h}`);
         await page.context().close();
       }
     } finally {
       launched = false;
+    }
+  });
+
+  it("Research tab: the rep's own company (Research a company) is listed under Your research, with Pick a site under the title", async () => {
+    // The pilot report: an ad-hoc run (not a batch run) found several sites; its brief waits on a site choice. The
+    // company name is long, as a rep may type it (up to 200 characters).
+    const LONG = "Creative Werks Contract Packaging and Co-Manufacturing of Northern Illinois (Fixture)";
+    providers = status({});
+    launched = true;
+    ownBriefRows = [
+      {
+        id: "brf_cw",
+        runId: "run_adhoc_cw",
+        query: LONG,
+        orgName: LONG,
+        facilityId: null,
+        facilityName: null,
+        city: null,
+        state: null,
+        territoryStatus: null,
+        status: "needs_site_selection",
+        provenance: "live",
+        asOf: "2026-12-03",
+        headline: `${LONG}: 3 possible sites — select the plant to brief`,
+        updatedAt: "2026-12-03T16:00:00Z",
+      },
+    ];
+    // And one still running, left while it was going: findable too.
+    ownRuns = [
+      {
+        ...batchRun(1),
+        id: "run_adhoc_bay",
+        batchId: null,
+        slot: null,
+        label: "Research: Bay Bakery (Fixture) — Oakland, CA",
+        input: { query: "Bay Bakery (Fixture)", hints: { locationSource: "rep", expectedCity: "Oakland", expectedState: "CA" } },
+        status: "running",
+        outputBriefId: null,
+        finishedAt: null,
+        startedAt: "2026-12-03T16:30:00.000Z",
+      },
+    ];
+    try {
+      for (const [w, h] of [
+        [375, 812],
+        [1280, 800],
+      ] as const) {
+        const page = await open("/research", w, h);
+        const own = page.getByRole("heading", { name: "Your research" });
+        await own.waitFor();
+        // Reading order: Reference companies → Your research → the tools.
+        const ys = await Promise.all(
+          [page.getByRole("heading", { name: "Reference companies" }), own, page.getByRole("heading", { name: "Research a company", level: 2 }), page.getByRole("heading", { name: "Find similar plants" })].map(
+            async (l) => (await l.boundingBox())!.y,
+          ),
+        );
+        expect(ys[0], `reference above own at ${w}`).toBeLessThan(ys[1]);
+        expect(ys[1], `own above the tools at ${w}`).toBeLessThan(ys[2]);
+        expect(ys[1]).toBeLessThan(ys[3]);
+        const section = page.locator('[data-field="own-research"]');
+        const sectionText = (await section.innerText()).replace(/\s+/g, " ");
+        // The in-flight run first, then the brief waiting on a site.
+        expect(sectionText).toMatch(/Bay Bakery \(Fixture\) Oakland, CA Researching…/);
+        expect(sectionText.indexOf("Bay Bakery")).toBeLessThan(sectionText.indexOf("Creative Werks"));
+        expect(await section.getByRole("link", { name: LONG }).getAttribute("href")).toBe("/research/briefs/brf_cw");
+        expect(sectionText).toContain("Pick a site");
+        expect(sectionText).not.toContain("World Pantry");
+        // The one action under the title: Pick a site · <company>, its whole name as the link's name.
+        const pick = page.getByRole("link", { name: `Pick a site · ${LONG}`, exact: true });
+        expect(await pick.getAttribute("href")).toBe("/research/briefs/brf_cw");
+        // Never wider than the page: the label ends in an ellipsis inside the 16px gutter at 375.
+        const box = (await pick.boundingBox())!;
+        expect(box.x + box.width, `Pick a site right edge at ${w}`).toBeLessThanOrEqual(w - 15);
+        if (w === 375) {
+          const clipped = await pick.locator("span").evaluate((el) => el.scrollWidth > el.clientWidth);
+          expect(clipped).toBe(true);
+          expect(box.height).toBeLessThanOrEqual(48); // one line
+        }
+        // The Briefs group of Research history opens by itself while a brief waits on a site.
+        expect(await page.locator("#history-briefs").evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true);
+        expect(await page.locator("#history-searches").evaluate((el) => (el as HTMLDetailsElement).open)).toBe(false);
+        // The shared provenance line names its scope: the reference companies only.
+        expect(await page.locator('[data-field="shared-provenance"]').innerText()).toBe("Reference company briefs and searches · Fixture (test data)");
+        expect(await noHorizontalScroll(page)).toBe(true);
+        await shot(page, `research-own-${w}x${h}`);
+        await page.context().close();
+      }
+    } finally {
+      launched = false;
+      ownBriefRows = [];
+      ownRuns = [];
     }
   });
 

@@ -510,7 +510,8 @@ describe("buildRows / primaryAction / progress", () => {
     );
     const rows = buildRows(batch(done, { launchedAt: "x" }), ctx({ briefs, searches }));
     const shared = sharedProvenance(rows);
-    expect(shared.line).toBe("All briefs and searches · Live research · Nov 19, 2026");
+    // Scoped to the reference companies (the rep's own research is listed apart, under Your research).
+    expect(shared.line).toBe("Reference company briefs and searches · Live research · Nov 19, 2026");
     expect(shared.rows.every((r) => !r.brief.provenance && !r.matches.provenance)).toBe(true);
     // The input rows are not mutated.
     expect(rows[0].brief.provenance).toBe("Live research · Nov 19, 2026");
@@ -525,7 +526,7 @@ describe("buildRows / primaryAction / progress", () => {
     // Unfinished cells are never covered, and their qualifiers stay; one finished cell is not "shared".
     const partial = done.map((r) => (r.slot === 6 ? { ...r, status: "pending" as RunStatus, mode: null } : r));
     const p = sharedProvenance(buildRows(batch(partial, { launchedAt: "x" }), ctx({ briefs, searches, searchConfigured: false })));
-    expect(p.line).toBe("All briefs and searches · Live research · Nov 19, 2026");
+    expect(p.line).toBe("Reference company briefs and searches · Live research · Nov 19, 2026");
     expect(p.rows[2].matches.label).toBe("Setup needed");
     expect(p.rows[2].matches.provenance ?? null).toBeNull();
     const lone = sharedProvenance(buildRows(batch([done[0]], { launchedAt: "x" }), ctx({ briefs })));

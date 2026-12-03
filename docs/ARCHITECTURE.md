@@ -65,6 +65,7 @@ UI-B owns `@/components/facility/EnrichPanel` (`{ facilityId: string }`).
 | GET `/api/workspace` | → `WorkspaceView` (also resumes an interrupted batch) | R2a |
 | GET `/api/batch` | → `BatchView` | R2a |
 | POST `/api/batch/launch` | → `BatchView` (idempotent; launches defined/pending runs once, phase 1 then phase 2) | R2a |
+| GET `/api/runs` | → `OwnRunsView` (the rep's own "Research a company" runs with no settled brief yet: queued, running, pending or failed; most recently active first, at most 10, active in the last 14 days; read-only; Research home polls it every 2 s while one runs) | pilot |
 | GET `/api/runs/[id]` | → `RunDetail` | R2a |
 | POST `/api/runs/[id]/retry` | → `RunView` (one run only; successful runs untouched) | R2a |
 | POST `/api/research` | `ResearchRequest` → `StartedRun` (202) | R2b |

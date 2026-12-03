@@ -138,6 +138,15 @@ const SUFFIX_ALT = SUFFIX_WORDS.flatMap((w) => [w, w.toUpperCase()])
   .filter((w, i, a) => a.indexOf(w) === i)
   .sort((a, b) => b.length - a.length)
   .join("|");
+const SUFFIX_SET = new Set(SUFFIX_WORDS.map((w) => w.toLowerCase()));
+
+/**
+ * Is this word a street suffix the address extractor recognizes ("Rd", "Road", "AVE", "St.")? Shared with the rep's
+ * location parser (queryLocation.ts), so a typed street and a street on a page are recognized by the same list.
+ */
+export function isStreetSuffix(word: string | null | undefined): boolean {
+  return !!word && SUFFIX_SET.has(word.replace(/\.$/, "").toLowerCase());
+}
 
 const STATE_NAME_ALT = Object.values(US_STATES)
   .sort((a, b) => b.length - a.length)
@@ -862,10 +871,17 @@ const FACILITY_TYPE_PATTERNS: { type: FacilityType; re: RegExp; exclude?: RegExp
   },
 ];
 
+/**
+ * Facility types stated on a page, in pattern order. Every mention is kept (one per sentence and type), each with
+ * the offset of the word itself: on a page that lists two plants, each address can then take the type printed
+ * nearest to it (facilityTypeFor), instead of the second plant falling back to "unconfirmed" because only the first
+ * "plant" on the page was kept.
+ */
 export function extractFacilityTypes(text: string): ExtractedFacilityType[] {
   const out: ExtractedFacilityType[] = [];
   for (const { type, re, exclude } of FACILITY_TYPE_PATTERNS) {
     re.lastIndex = 0;
+    const quotes = new Set<string>();
     let m: RegExpExecArray | null;
     while ((m = re.exec(text))) {
       const s = m.index;
@@ -874,8 +890,10 @@ export function extractFacilityTypes(text: string): ExtractedFacilityType[] {
         const win = text.slice(Math.max(0, s - 12), Math.min(text.length, e + 12));
         if (exclude.test(win)) continue;
       }
-      out.push({ type, quote: quoteAround(text, s, e) });
-      break;
+      const quote = quoteAround(text, s, e);
+      if (quotes.has(quote)) continue; // the same sentence names this type again
+      quotes.add(quote);
+      out.push({ type, quote, index: s });
     }
   }
   return out;

@@ -38,9 +38,11 @@ import {
   JUMP_TO_NUMBER,
   MATCH_KIND_LABEL,
   NONE_ELIGIBLE_YET,
+  NOT_ONE_OF_THESE,
   OPEN_SEARCH,
   OPERATOR_UNCONFIRMED,
   PROVENANCE_LABEL,
+  RESEARCH_THE_PLANT,
   ROUTE_BASIS_LABEL,
   ROUTE_TYPE_HELP,
   ROUTE_TYPE_LABEL,
@@ -55,6 +57,7 @@ import {
   localMatchesActionName,
   localMatchesHeading,
   localMatchesLabel,
+  locationMissText,
   matchActionHref,
   matchedOnLabel,
   needReviewLabel,
@@ -109,6 +112,7 @@ import { basisLabel, briefStatusLabel, briefTitle, introductionNote, isToInvesti
 import { liveResearchState, providerName, setupLine as providerSetupLine } from "./liveResearch";
 import { addressEvidence, sourceDomain } from "./matchFields";
 import { StatusPill } from "./StateIcon";
+import { candidateTitles, locationMiss, researchPlantHref, siteButtonLabel } from "./siteChoice";
 import b from "./brief.module.css";
 
 function errMsg(e: unknown): string {
@@ -184,31 +188,56 @@ function Disclosure({ id, title, count, children, open }: { id: string; title: s
   );
 }
 
-function SitePicker({ candidates, onPick, picking }: { candidates: FacilityCard[]; onPick: (id: string) => void; picking: string | null }) {
+/**
+ * "Pick a site": one row per candidate site, each with a secondary "Use this site" button. Sites of one company in
+ * one city share a name, so a shared name takes the street into the title and every button's accessible name
+ * carries the address (siteChoice.ts). "Not one of these?" opens Research a company for the same company with the
+ * plant location field focused, so the rep can research the plant they mean by its city or address.
+ */
+export function SitePicker({
+  candidates,
+  onPick,
+  picking,
+  company = null,
+}: {
+  candidates: FacilityCard[];
+  onPick: (id: string) => void;
+  picking: string | null;
+  /** The researched company (the brief's organization or query); the first candidate's operator when absent. */
+  company?: string | null;
+}) {
+  const titles = candidateTitles(candidates);
+  const companyName = company?.trim() || candidates.find((c) => c.operatorName)?.operatorName || null;
   return (
     <section className={b.picker} aria-labelledby="pick-site-h">
       <h2 id="pick-site-h">Pick a site</h2>
       {candidates.length === 0 ? <p className="small muted">No candidate sites saved.</p> : null}
       {candidates.map((c) => {
         const place = placeOf(c.city, c.state);
+        const title = titles.get(c.id) ?? c.name;
+        // A shared name already carries the street in the title: the line under it does not repeat it.
+        const street = c.addressLine?.trim() && !title.includes(c.addressLine.trim()) ? c.addressLine : null;
         return (
-          <div key={c.id} className={b.candidate}>
+          <div key={c.id} className={b.candidate} data-field="site-candidate">
             <div style={{ minWidth: 0 }}>
-              <div className="strong">{c.name}</div>
-              <div className="small muted">{[c.operatorName, c.addressLine, place].filter(Boolean).join(" · ") || "Address ?"}</div>
+              <div className="strong">{title}</div>
+              <div className="small muted">{[c.operatorName, street, place].filter(Boolean).join(" · ") || "Address ?"}</div>
               <div className="inline small" style={{ marginTop: 4 }}>
                 <span>{FACILITY_TYPE_LABEL[c.facilityType]}</span>
                 <span className="muted">· {territoryText(c.territoryStatus, c.territoryZone)}</span>
                 <ProvenanceBadge provenance={c.provenance} demo={c.isDemo} />
               </div>
             </div>
-            <button type="button" className="btn" onClick={() => onPick(c.id)} disabled={!!picking} aria-label={`Use ${c.name}`}>
+            <button type="button" className="btn" onClick={() => onPick(c.id)} disabled={!!picking} aria-label={siteButtonLabel(title, c)}>
               {picking === c.id ? <LoaderCircle size={ICON} className="spin" aria-hidden /> : <MapPin size={ICON} aria-hidden />}
               Use this site
             </button>
           </div>
         );
       })}
+      <p className={b.pickerMore} data-field="not-one-of-these">
+        {NOT_ONE_OF_THESE} <Link href={researchPlantHref(companyName)}>{RESEARCH_THE_PLANT}</Link>
+      </p>
     </section>
   );
 }
@@ -335,6 +364,8 @@ export function BriefView({ id }: { id: string }) {
       q.mutate(next);
     } catch (e) {
       setActionError(errMsg(e));
+      // Show what is actually saved (the choice may have gone through before the error), not the stale picker.
+      void q.reload();
     } finally {
       setPicking(null);
     }
@@ -517,6 +548,8 @@ export function BriefBody({
   const byId = new Map(evidence.map((e) => [e.id, e] as const));
   const addrEv = addressEvidence(c.site.address, evidence);
   const prep = brief.callPrep ?? null;
+  // The plant location the rep entered matched none of the sites found: said under the title, never a silent pick.
+  const miss = locationMiss({ ...brief, content: c }, facility?.facility ?? null);
 
   // Role and layout (decision 5).
   const role = briefRole(brief);
@@ -804,9 +837,27 @@ export function BriefBody({
             </div>
           </header>
 
+          {miss ? (
+            <div className={`notice notice-warn ${b.locationMiss}`} data-field="location-miss">
+              <MapPin size={ICON} aria-hidden className={b.locationMissIcon} />
+              <p>
+                {locationMissText(miss.location, miss.site)}
+                {/* While the rep picks, the picker below carries the same way out ("Not one of these?"). */}
+                {brief.status !== "needs_site_selection" ? (
+                  <>
+                    {" "}
+                    <Link href={researchPlantHref(briefTitle(brief))}>{RESEARCH_THE_PLANT}</Link>
+                  </>
+                ) : null}
+              </p>
+            </div>
+          ) : null}
+
           {actionError ? <ErrorNotice error={actionError} /> : null}
 
-          {brief.status === "needs_site_selection" ? <SitePicker candidates={brief.candidates ?? []} onPick={onPick} picking={picking} /> : null}
+          {brief.status === "needs_site_selection" ? (
+            <SitePicker candidates={brief.candidates ?? []} onPick={onPick} picking={picking} company={briefTitle(brief)} />
+          ) : null}
 
           {local ? (
             <section id="call-prep" className={b.prep} aria-labelledby="call-prep-h">

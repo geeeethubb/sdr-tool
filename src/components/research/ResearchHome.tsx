@@ -2,23 +2,40 @@
 /**
  * Research tab, in reading order: the title with two secondary shortcuts (Find plants, Research a company) and the one
  * batch action, then the lightly orange "Reference companies" section (one sentence bound to the active territory, one
- * shared provenance line when every result shares it, one row per reference: Open brief · View N eligible / Review N
- * held / 0 matches), then the white research tools (Research a company, Find similar plants), then compact, expandable
- * research history. Polls GET /api/batch every 2 s while any run is queued or running.
+ * shared provenance line when every reference result shares it, one row per reference: Open brief · View N eligible /
+ * Review N held / 0 matches), then "Your research" (the rep's own runs that have no brief yet — still going, or stopped
+ * short with Retry — then the rep's own briefs, newest first; hidden when there are none), then the white research
+ * tools (Research a company, Find similar plants), then compact, expandable research history. The one action under the
+ * title is the batch's; when the batch needs nothing, a brief of the rep's own that waits on a site choice gets it
+ * ("Pick a site · <company>"). Polls GET /api/batch every 2 s while any batch run is queued or running, and GET
+ * /api/runs every 2 s while a run of the rep's own is; when one settles the briefs are read again, so it moves into
+ * the brief rows.
  */
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { FlaskConical, KeyRound, LoaderCircle, MapPin, Play, RotateCcw } from "lucide-react";
-import type { BatchView, BriefSummary, ProviderStatus, RunView, SavedSearchSummary, WorkspaceView } from "@/lib/api-types";
+import type { BatchView, BriefSummary, OwnRunsView, ProviderStatus, RunView, SavedSearchSummary, WorkspaceView } from "@/lib/api-types";
 import { FIND_PLANTS, RESEARCH_A_COMPANY, START_NEW_RESEARCH, researchIntroText } from "@/lib/client/vocabulary";
 import { api, useApi } from "@/lib/client/api";
 import { ErrorNotice, Pill, Spinner } from "@/components/ui";
 import { ICON, ICON_LG } from "@/components/ui/icons";
-import { focusFirstField } from "@/components/ui/hashTarget";
-import { batchActive, batchProgress, batchTerritoryName, buildRows, primaryAction, sharedProvenance, withRun, type ResearchRow, type RowContext } from "./batchRows";
+import { focusFirstField, openHashTarget } from "@/components/ui/hashTarget";
+import {
+  batchActive,
+  batchProgress,
+  batchTerritoryName,
+  buildRows,
+  isRunActive,
+  ownBriefs,
+  primaryAction,
+  sharedProvenance,
+  withRun,
+  type ResearchRow,
+  type RowContext,
+} from "./batchRows";
 import { BatchTable } from "./BatchTable";
 import { liveResearchState, setupLine } from "./liveResearch";
-import { ResearchHistory } from "./ResearchLists";
+import { OwnResearch, ResearchHistory } from "./ResearchLists";
 import { DiscoverTool, ResearchCompanyTool } from "./ResearchTools";
 import s from "./research.module.css";
 
@@ -84,18 +101,57 @@ export function ReferenceSection({
   );
 }
 
-/** Page sections below the action bar, in reading order (DOM order = visual order at every width). */
-export function ResearchSections({ reference, tools, history }: { reference: ReactNode; tools: ReactNode; history: ReactNode }) {
+/**
+ * Page sections below the action bar, in reading order (DOM order = visual order at every width): the reference
+ * companies, the rep's own research (Your research), the tools, the history.
+ */
+export function ResearchSections({ reference, own = null, tools, history }: { reference: ReactNode; own?: ReactNode; tools: ReactNode; history: ReactNode }) {
   return (
     <>
       {reference}
+      {own}
       <div className={s.secondary}>{tools}</div>
       {history}
     </>
   );
 }
 
+/**
+ * "Pick a site · <company>" under the title. The company may be what the rep typed (up to 200 characters), so the link
+ * never grows wider than the action bar: the label ends in an ellipsis on one line, while the link's text (its
+ * accessible name) and title keep the whole label.
+ */
+export function PickSiteLink({ href, label }: { href: string; label: string }) {
+  return (
+    <Link href={href} className={`btn btn-primary btn-lg ${s.primaryPick}`} title={label}>
+      <MapPin size={ICON_LG} aria-hidden />
+      <span className={s.primaryLabel}>{label}</span>
+    </Link>
+  );
+}
+
+/** Research history groups a link can land on (/research#history-briefs opens the Briefs group). */
+const HISTORY_IDS = ["history-searches", "history-briefs", "history-saved-records"] as const;
+
 const POLL_MS = 2000;
+
+/**
+ * Orders GET /api/runs polls against Retry. Each poll takes a ticket when it is sent (`send`); when a Retry is
+ * answered, `barrier` raises the floor, and a poll answer whose ticket is at or below it is stale (`fresh` is false):
+ * it was sent before the retried run was requeued, so it may still carry the run's old "failed" row, which would
+ * overwrite the retried run and stop the polling.
+ */
+export function createRequestOrder() {
+  let seq = 0;
+  let floor = 0;
+  return {
+    send: (): number => ++seq,
+    barrier: (): void => {
+      floor = seq;
+    },
+    fresh: (ticket: number): boolean => ticket > floor,
+  };
+}
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -105,10 +161,13 @@ export function ResearchHome() {
   const ws = useApi<WorkspaceView>("/api/workspace");
   const briefsQ = useApi<BriefSummary[]>("/api/briefs");
   const searchesQ = useApi<SavedSearchSummary[]>("/api/searches");
+  // The rep's own runs that have no brief row yet (still going, or stopped short): the top of Your research.
+  const runsQ = useApi<OwnRunsView>("/api/runs");
 
   const [batch, setBatch] = useState<BatchView | null>(null);
   const [launching, setLaunching] = useState(false);
   const [retrying, setRetrying] = useState<Set<string>>(() => new Set());
+  const [ownRetrying, setOwnRetrying] = useState<Set<string>>(() => new Set());
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Seed from the workspace (which also resumes an interrupted batch); later updates come from polling/actions.
@@ -116,17 +175,21 @@ export function ResearchHome() {
     if (ws.data) setBatch((prev) => prev ?? ws.data!.batch);
   }, [ws.data]);
 
-  // B10: /research#find-similar and #research-company land on the tool with its first field focused — once the
-  // workspace has loaded (so the reference section above no longer moves the page), and on every later hash change.
+  // B10: /research#find-similar and #research-company land on the tool with its first field focused — once the batch
+  // (or the workspace's error) is in, and the briefs and the rep's own runs have loaded, so neither the reference
+  // section nor Your research above can be inserted and move the page after the field took focus — and on every later
+  // hash change. (`batch` is set by the effect above one render after ws.data arrives, so ws.loading alone is too
+  // early.) #history-briefs (See all briefs) opens that history group.
   // A same-page soft navigation to /research?edit=… or ?reference=… fires no hashchange; DiscoverTool follows those
   // through the router's search params and focuses its own form.
   const landed = useRef(false);
-  const settled = !ws.loading;
+  const settled = (!!batch || (!ws.loading && !!ws.error)) && !briefsQ.loading && !runsQ.loading;
   useEffect(() => {
     if (!settled || typeof window === "undefined") return;
     const land = () => {
       const id = decodeURIComponent(window.location.hash.replace(/^#/, ""));
       if ((TOOL_IDS as readonly string[]).includes(id)) focusTool(id);
+      else if ((HISTORY_IDS as readonly string[]).includes(id)) openHashTarget(id);
     };
     if (!landed.current) {
       landed.current = true;
@@ -174,6 +237,43 @@ export function ResearchHome() {
     lastSig.current = signature;
   }, [signature, reloadBriefs, reloadSearches, reloadProviders, statusPath]);
 
+  // The rep's own runs: GET /api/runs every 2 s while one is queued or running. A run leaves that list once it has a
+  // settled brief, so whenever the list changes the briefs are read again and it moves into the brief rows. A poll
+  // sent before a Retry was answered is dropped when it answers late (runsOrder), so the retried run keeps its new
+  // state and the polling goes on.
+  const ownRuns = runsQ.data;
+  const { mutate: setOwnRuns } = runsQ;
+  const [runsOrder] = useState(createRequestOrder);
+  const ownRunsActive = !!ownRuns?.some(isRunActive) || ownRetrying.size > 0;
+  useEffect(() => {
+    if (!ownRunsActive) return;
+    let stopped = false;
+    const t = setInterval(async () => {
+      const ticket = runsOrder.send();
+      try {
+        const list = await api<OwnRunsView>("/api/runs");
+        if (!stopped && runsOrder.fresh(ticket)) setOwnRuns(list);
+      } catch {
+        /* transient; keep polling */
+      }
+    }, POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(t);
+    };
+  }, [ownRunsActive, runsOrder, setOwnRuns]);
+  const ownSignature = ownRuns?.map((r) => `${r.id}:${r.status}:${r.outputBriefId ?? ""}`).join("|");
+  const lastOwnSig = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (ownSignature === undefined) return;
+    if (lastOwnSig.current !== undefined && lastOwnSig.current !== ownSignature) {
+      void reloadBriefs();
+      if (statusPath) void reloadProviders();
+      else setStatusPath("/api/settings/providers");
+    }
+    lastOwnSig.current = ownSignature;
+  }, [ownSignature, reloadBriefs, reloadProviders, statusPath]);
+
   const providers = providersQ.data ?? ws.data?.providers ?? null;
   const searchConfigured = providers?.search.configured ?? false;
   // Missing key, rejected key, web search turned off …: one actionable line that links to Settings.
@@ -194,7 +294,36 @@ export function ResearchHome() {
   // The active territory (WorkspaceView.territory, B3 source table); the batch's search snapshots only as a fallback.
   const activeTerritory = ws.data?.territory ?? null;
   const territoryName = useMemo(() => activeTerritory?.name?.trim() || batchTerritoryName(batch, ctx.searches), [activeTerritory, batch, ctx.searches]);
-  const primary = batch ? primaryAction(batch, rows, ctx) : null;
+  // The rep's own research: briefs the reference batch did not produce (GET /api/briefs order, newest first).
+  const own = useMemo(() => ownBriefs(batch, briefsQ.data), [batch, briefsQ.data]);
+  const primary = batch ? primaryAction(batch, rows, ctx, own) : null;
+  // Your research lists those briefs once the reference batch has launched. Before that, Research history is open
+  // and already lists every brief right below, so it would only repeat them; the runs without a brief, which history
+  // never shows, are listed either way (once the batch is in, so the section never jumps in ahead of it).
+  const ownListed = batch?.launchedAt ? own : [];
+  const ownRunsListed = batch ? (ownRuns ?? []) : [];
+
+  const retryOwn = useCallback(
+    async (runId: string) => {
+      setOwnRetrying((prev) => new Set(prev).add(runId));
+      setActionError(null);
+      try {
+        const run = await api<RunView>(`/api/runs/${encodeURIComponent(runId)}/retry`, { method: "POST" });
+        // Polls already sent may have been read before the run was requeued: their answers no longer count.
+        runsOrder.barrier();
+        setOwnRuns((list) => (list ? list.map((r) => (r.id === run.id ? run : r)) : list));
+      } catch (e) {
+        setActionError(errMsg(e));
+      } finally {
+        setOwnRetrying((prev) => {
+          const next = new Set(prev);
+          next.delete(runId);
+          return next;
+        });
+      }
+    },
+    [setOwnRuns, runsOrder],
+  );
   const progress = batch ? batchProgress(batch) : null;
 
   const launch = useCallback(async () => {
@@ -235,12 +364,7 @@ export function ResearchHome() {
   let primaryNode: ReactNode = null;
   if (primary) {
     if (primary.kind === "pick") {
-      primaryNode = (
-        <Link href={primary.href} className="btn btn-primary btn-lg">
-          <MapPin size={ICON_LG} aria-hidden />
-          {primary.label}
-        </Link>
-      );
+      primaryNode = <PickSiteLink href={primary.href} label={primary.label} />;
     } else {
       const busy = primary.kind === "retry" ? retrying.has(primary.runId) : launching;
       const onClick = primary.kind === "retry" ? () => void retry(primary.runId) : () => void launch();
@@ -306,6 +430,15 @@ export function ResearchHome() {
               retrying={retrying}
             />
           ) : null
+        }
+        own={
+          <OwnResearch
+            briefs={ownListed}
+            runs={ownRunsListed}
+            searchConfigured={searchConfigured && !setupNeeded}
+            onRetry={(id) => void retryOwn(id)}
+            retrying={ownRetrying}
+          />
         }
         tools={
           <>

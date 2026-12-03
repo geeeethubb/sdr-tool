@@ -49,7 +49,12 @@ export interface ResearchState {
      */
     savedResearch?: boolean;
   } | null;
-  /** The one action under the Research title ("Run first research batch", "Retry World Pantry brief"), if any. */
+  /**
+   * The reference batch's one action under the Research title ("Run first research batch", "Retry World Pantry
+   * brief"), if any. Batch-only on purpose: step 1 is about the reference rows, so a brief of the rep's own waiting on a
+   * site choice (which Research may offer under its title when the batch needs nothing) never takes this slot or
+   * replaces the batch's setup guidance.
+   */
   primary: string | null;
   /** Live research needs setup; saved research is shown meanwhile. */
   setupNeeded: boolean;

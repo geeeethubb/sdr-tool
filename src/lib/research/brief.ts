@@ -793,6 +793,9 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
 
   const allTags = fac ? facilityTagRows(db, [fac.id]) : [];
   const facEv = fac ? evidenceForSubjects(db, "facility", [fac.id]) : [];
+  // Judge every row this brief reads in a few statements instead of one lookup per row (on Turso each lookup is two
+  // network round trips; a live-researched company has hundreds of rows).
+  judge.preload([...facEv.map((e) => e.id), ...allTags.map((t) => t.evidence_id).filter((id): id is string => !!id)]);
   const accepted = (e: EvidenceView) => judge.acceptanceOf(e.id) === "accepted";
   // Rejected evidence never appears; weak evidence is shown as a question to confirm, never as a fact.
   const strength = new Map(allTags.map((t) => [`${t.kind}|${t.value}`, tagStrength(judge, t, facEv)]));
@@ -803,6 +806,7 @@ export function buildBrief(db: DB, args: BuildBriefArgs): BuiltBrief {
   // a loosely related partner's products (teapigs' tea) are not the company's.
   const factOrgs = factOrgIds(db, set, fac ? [fac.id] : []);
   const orgEvAll = evidenceForSubjects(db, "organization", factOrgs);
+  judge.preload(orgEvAll.map((e) => e.id));
   const orgEv = orgEvAll.filter(accepted);
   const facEvOk = facEv.filter(accepted);
   const facilityType: FacilityType = fac?.facility_type ?? "unconfirmed";

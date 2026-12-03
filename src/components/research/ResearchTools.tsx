@@ -12,18 +12,27 @@
  * original search, its results and its history stay. /research?reference=<briefId>#find-similar preselects a reference.
  * Both are followed on a full load and on a same-page soft navigation (the Research home row's "Edit this search"):
  * the form enters edit mode, prefills and takes focus either way. Every text field is held to its route's own limit
- * (SEARCH_NAME_MAX, DISCOVER_QUERY_MAX, COMPANY_QUERY_MAX), so nothing typed, pasted or prefilled fails only on submit.
+ * (SEARCH_NAME_MAX, DISCOVER_QUERY_MAX, COMPANY_QUERY_MAX, COMPANY_LOCATION_MAX), so nothing typed, pasted or
+ * prefilled fails only on submit.
+ *
+ * Research a company has an optional second field, "Plant city or address": the plant the rep means ("Bartlett, IL",
+ * "1350 Munger Rd, Bartlett, IL"), sent as POST /api/research `location` only when filled. /research?company=<name>
+ * #research-company (the brief's "Not one of these?") prefills the name and lands on the location field. A location
+ * the server's reader (parseLocation) cannot read is the location field's error — checked before sending and on the
+ * route's 400 alike: that field gets aria-invalid, its description points at the message, and it takes focus.
  */
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Suspense, useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { KeyRound, LoaderCircle, RotateCcw } from "lucide-react";
-import type { BriefSummary, DiscoverRequest, EditSearchDraft, RunDetail, RunView, SavedSearchView, StartedRun, TerritorySettings } from "@/lib/api-types";
+import type { BriefSummary, DiscoverRequest, EditSearchDraft, ResearchRequest, RunDetail, RunView, SavedSearchView, StartedRun, TerritorySettings } from "@/lib/api-types";
 import {
   CANCEL_EDIT,
   EDIT_RUN_NOTE,
   EDIT_THIS_SEARCH,
   FIND_PLANTS,
+  PLANT_LOCATION_LABEL,
+  PLANT_LOCATION_PLACEHOLDER,
   RESEARCH_A_COMPANY,
   RUN_EDITED_SEARCH,
   SEARCH_NAME_LABEL,
@@ -31,7 +40,8 @@ import {
   territoryDiffersNote,
   territoryNameOr,
 } from "@/lib/client/vocabulary";
-import { api } from "@/lib/client/api";
+import { api, ApiClientError } from "@/lib/client/api";
+import { LOCATION_HELP, parseLocation } from "@/lib/research/queryLocation";
 import { ErrorNotice, Spinner } from "@/components/ui";
 import { focusFirstField } from "@/components/ui/hashTarget";
 import { ICON } from "@/components/ui/icons";
@@ -99,6 +109,37 @@ export const SEARCH_NAME_MAX = 120;
 export const DISCOVER_QUERY_MAX = 400;
 /** The longest "Name or domain" POST /api/research accepts (`query`: squished, then at most 200). */
 export const COMPANY_QUERY_MAX = 200;
+/** The longest "Plant city or address" POST /api/research accepts (`location`: squished, then at most 200; LOCATION_MAX). */
+export const COMPANY_LOCATION_MAX = 200;
+
+/**
+ * The plant location's error, checked before submit with the server's own reader (parseLocation, the rule POST
+ * /api/research applies): LOCATION_HELP when a filled location cannot be read, else null (empty is fine: optional).
+ */
+export function locationProblem(location: string | null | undefined): string | null {
+  const loc = clipText(location, COMPANY_LOCATION_MAX);
+  return loc && !parseLocation(loc) ? LOCATION_HELP : null;
+}
+
+/** A 400 from POST /api/research about the plant location (its unreadable-location answer, or the field's own limit). */
+export function isLocationRejection(e: unknown): boolean {
+  if (!(e instanceof ApiClientError) || e.status !== 400) return false;
+  if (e.message === LOCATION_HELP) return true;
+  const details = e.details as { field?: unknown } | { path?: unknown[] }[] | null | undefined;
+  if (Array.isArray(details)) return details.some((i) => Array.isArray(i?.path) && i.path[0] === "location");
+  return details?.field === "location";
+}
+
+/**
+ * The POST /api/research body: the name (clipped to COMPANY_QUERY_MAX) and, only when the rep filled it, the plant
+ * location (clipped to COMPANY_LOCATION_MAX). An empty location sends exactly { query } — the single-field request.
+ */
+export function researchBody(query: string, location: string | null | undefined): ResearchRequest {
+  const body: ResearchRequest = { query: clipText(query, COMPANY_QUERY_MAX) };
+  const loc = clipText(location, COMPANY_LOCATION_MAX);
+  if (loc) body.location = loc;
+  return body;
+}
 
 /**
  * Text as the routes read it: whitespace collapsed and trimmed (their squish), cut to `max` UTF-16 units — the unit
@@ -216,16 +257,44 @@ function useRetry(runId: string | null, restart: () => void) {
   return { retry, retrying, error };
 }
 
+/**
+ * Reports the company a URL asks Research a company to prefill (`?company=<name>`, the brief's "Not one of these?"),
+ * on load and after every later navigation. Renders nothing; in its own Suspense boundary like UrlIntent.
+ */
+function CompanyIntent({ onCompany }: { onCompany: (company: string | null) => void }) {
+  const params = useSearchParams();
+  const search = params ? params.toString() : null;
+  useEffect(() => {
+    onCompany(new URLSearchParams(search ?? window.location.search).get("company")?.trim() || null);
+  }, [search, onCompany]);
+  return null;
+}
+
 export function ResearchCompanyTool({ setupLine }: { setupLine: string | null }) {
   const router = useRouter();
   const inputId = useId();
+  const sectionRef = useRef<HTMLElement>(null);
   const [query, setQuery] = useState("");
+  const [location, setLocation] = useState("");
+  /** The name came prefilled from the URL: the location field is where the rep types next (data-first-field). */
+  const [landOnLocation, setLandOnLocation] = useState(false);
+  const [focusAsk, setFocusAsk] = useState(0);
+  const followedCompany = useRef<string | null>(null);
+  const locationRef = useRef<HTMLInputElement>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The plant location cannot be read (here, or by the server): marked on the location field, never on the name. */
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const [focusLocation, setFocusLocation] = useState(0);
   const [runId, setRunId] = useState<string | null>(null);
   const [restartKey, setRestartKey] = useState(0);
   const [settled, setSettled] = useState<RunDetail | null>(null);
   const [asked, setAsked] = useState("");
+
+  // A rejected location takes focus once its error has rendered (aria-invalid and the description are set by then).
+  useEffect(() => {
+    if (focusLocation) locationRef.current?.focus();
+  }, [focusLocation]);
 
   const { run, error: pollError } = useRunPoll(
     runId,
@@ -243,24 +312,55 @@ export function ResearchCompanyTool({ setupLine }: { setupLine: string | null })
     setRestartKey((k) => k + 1);
   });
 
+  // ?company=<name> (the brief's "Not one of these?"): prefill the name once per company asked for, and land on the
+  // plant location field — on a full load (ResearchHome's #research-company landing focuses the marked field too)
+  // and on a same-page soft navigation (no hashchange fires, so the form takes focus itself).
+  const onCompany = useCallback((company: string | null) => {
+    if (!company || company === followedCompany.current) return;
+    followedCompany.current = company;
+    setQuery(clipText(company, COMPANY_QUERY_MAX));
+    setLandOnLocation(true);
+    setFocusAsk((n) => n + 1);
+  }, []);
+  useEffect(() => {
+    if (focusAsk) focusFirstField(sectionRef.current);
+  }, [focusAsk]);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    // The field's maxLength stops typing and pasting at the route's limit; clip anyway so no value can reach it longer.
-    const q = clipText(query, COMPANY_QUERY_MAX);
+    // The fields' maxLength stops typing and pasting at the route's limits; clip anyway so no value can reach them longer.
+    const body = researchBody(query, location);
+    const q = body.query;
     if (q.length < 2) {
       setError("Enter a company name or domain.");
+      setLocationError(null);
+      return;
+    }
+    // The server's own reader, before sending: an unreadable location is the location field's error.
+    const problem = locationProblem(body.location);
+    if (problem) {
+      setError(null);
+      setLocationError(problem);
+      setFocusLocation((n) => n + 1);
       return;
     }
     setSubmitting(true);
     setError(null);
+    setLocationError(null);
     setSettled(null);
     try {
-      const started = await api<StartedRun>("/api/research", { method: "POST", json: { query: q } });
-      setAsked(q);
+      const started = await api<StartedRun>("/api/research", { method: "POST", json: body });
+      setAsked(body.location ? `${q} — ${body.location}` : q);
+      setLandOnLocation(false); // a later "Research a company" shortcut lands on the name again
       setRunId(started.runId);
       setRestartKey((k) => k + 1);
     } catch (err) {
-      setError(errMsg(err));
+      if (isLocationRejection(err)) {
+        setLocationError(errMsg(err));
+        setFocusLocation((n) => n + 1);
+      } else {
+        setError(errMsg(err));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -269,10 +369,14 @@ export function ResearchCompanyTool({ setupLine }: { setupLine: string | null })
   const working = submitting || (!!runId && !settled && (!run || run.status === "queued" || run.status === "running"));
 
   return (
-    <section className={s.tool} id="research-company" aria-labelledby={`${inputId}-h`}>
+    <section ref={sectionRef} className={s.tool} id="research-company" aria-labelledby={`${inputId}-h`}>
+      <Suspense fallback={null}>
+        <CompanyIntent onCompany={onCompany} />
+      </Suspense>
       <h2 id={`${inputId}-h`}>{RESEARCH_A_COMPANY}</h2>
       <form className={s.toolForm} onSubmit={submit} noValidate>
-        <div className={`field ${s.grow}`}>
+        {/* The name takes a whole row; the optional plant location shares the next one with the button. */}
+        <div className={`field ${s.grow} ${s.fullRow}`}>
           <label htmlFor={inputId}>Name or domain</label>
           <input
             id={inputId}
@@ -283,6 +387,23 @@ export function ResearchCompanyTool({ setupLine }: { setupLine: string | null })
             autoComplete="off"
             maxLength={COMPANY_QUERY_MAX}
             aria-invalid={!!error || undefined}
+            aria-describedby={error ? `${inputId}-err` : undefined}
+          />
+        </div>
+        <div className={`field ${s.grow}`}>
+          <label htmlFor={`${inputId}-loc`}>{PLANT_LOCATION_LABEL}</label>
+          <input
+            ref={locationRef}
+            id={`${inputId}-loc`}
+            className="input"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            placeholder={PLANT_LOCATION_PLACEHOLDER}
+            autoComplete="off"
+            maxLength={COMPANY_LOCATION_MAX}
+            data-first-field={landOnLocation || undefined}
+            aria-invalid={!!locationError || undefined}
+            aria-describedby={locationError ? `${inputId}-loc-err` : undefined}
           />
         </div>
         <button type="submit" className="btn" disabled={working}>
@@ -290,7 +411,16 @@ export function ResearchCompanyTool({ setupLine }: { setupLine: string | null })
           Research
         </button>
       </form>
-      {error ? <p className="error-text" style={{ marginTop: 6 }}>{error}</p> : null}
+      {error ? (
+        <p className="error-text" id={`${inputId}-err`} style={{ marginTop: 6 }}>
+          {error}
+        </p>
+      ) : null}
+      {locationError ? (
+        <p className="error-text" id={`${inputId}-loc-err`} style={{ marginTop: 6 }}>
+          {locationError}
+        </p>
+      ) : null}
       {working && runId ? (
         <div className={s.toolStatus}>
           <Spinner label={`Researching “${asked}”${run?.status === "queued" ? " · queued" : ""}`} />

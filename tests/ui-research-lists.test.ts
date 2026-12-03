@@ -197,7 +197,9 @@ describe("reference rows", () => {
   });
 
   it("states the shared provenance once when every result shares it (R3), not on each cell", () => {
-    expect(t).toContain("All briefs and searches · Fixture (test data)");
+    // Its scope is the reference companies, never "all briefs": the rep's own research is listed apart (Your research).
+    expect(t).toContain("Reference company briefs and searches · Fixture (test data)");
+    expect(t).not.toContain("All briefs and searches");
     expect(t.split("Fixture (test data)")).toHaveLength(2);
     expect(html).toContain('data-field="shared-provenance"');
   });

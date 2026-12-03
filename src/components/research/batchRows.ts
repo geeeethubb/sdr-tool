@@ -9,19 +9,25 @@
  * researchMatchAction, decision 2): "View N eligible" with "M need review" beneath, "Review M held" (lands on the held
  * list), or "0 matches" with "Edit this search" — "0 matches" only when nothing is eligible or held after a successful
  * run. A finished cell's provenance ("Live research · Nov 19, 2026") is kept apart from its other qualifiers, so the
- * reference section can say it once when every finished cell shares it (sharedProvenance).
+ * reference section can say it once when every finished cell shares it (sharedProvenance). Briefs the batch did not
+ * produce are the rep's own research (ownBriefs), listed under Your research and offered by primaryAction when one
+ * waits on a site choice; the rep's own runs that have no brief row yet (GET /api/runs) are listed above them
+ * (ownRunCompany, ownRunLocation, ownRunState).
  */
 import type { BatchView, BriefSummary, RunView, SavedSearchSummary } from "@/lib/api-types";
 import type { RunStatus } from "@/lib/types";
 import {
   OPEN_BRIEF_TO_CONFIRM,
   PROVENANCE_LABEL,
+  RESEARCHING,
+  RESEARCH_FAILED,
   ZERO_MATCHES,
   matchActionHref,
+  pickASiteLabel,
   researchMatchAction,
   sharedProvenanceLabel,
 } from "@/lib/client/vocabulary";
-import { shortDate } from "./labels";
+import { briefTitle, shortDate } from "./labels";
 
 export type CellTone = "ok" | "warn" | "bad" | "info" | "neutral" | "accent" | "outline";
 export type CellIcon =
@@ -385,19 +391,111 @@ export function buildRows(batch: BatchView, ctx: RowContext): ResearchRow[] {
 
 export type PrimaryAction =
   | { kind: "launch"; label: string }
-  | { kind: "pick"; label: string; href: string; runId: string }
+  /** runId: the run that found the sites; null for a brief of the rep's own saved without one. */
+  | { kind: "pick"; label: string; href: string; runId: string | null }
   | { kind: "retry"; label: string; runId: string }
   | { kind: "relaunch"; label: string };
+
+/** What the rep's own research needs from a brief summary (GET /api/briefs). */
+export type OwnBriefInfo = Pick<BriefSummary, "id" | "runId" | "status" | "orgName" | "query">;
+
+/**
+ * The rep's own research: the briefs the reference batch did not produce — "Research a company" runs (their run has
+ * no batch) and any brief saved without a run. The reference rows only ever show the first batch's runs, so these
+ * would otherwise appear only inside the closed Briefs group of Research history. Keeps the order given (GET
+ * /api/briefs lists the most recently updated first). Empty while the batch or the briefs are not loaded yet: without
+ * the batch, a reference brief cannot be told apart.
+ */
+export function ownBriefs<T extends Pick<BriefSummary, "id" | "runId">>(
+  batch: Pick<BatchView, "runs"> | null | undefined,
+  briefs: readonly T[] | null | undefined,
+): T[] {
+  if (!batch || !briefs) return [];
+  const batchRuns = new Set(batch.runs.map((r) => r.id));
+  const batchBriefs = new Set(batch.runs.map((r) => r.outputBriefId).filter((id): id is string => !!id));
+  return briefs.filter((b) => !(b.runId && batchRuns.has(b.runId)) && !batchBriefs.has(b.id));
+}
+
+/**
+ * "Pick a site · Creative Werks": the newest brief of the rep's own that waits on a site choice (the research found
+ * several plants), else null. The reference batch's own picks are primaryAction's first case.
+ */
+export function ownPickAction(batch: Pick<BatchView, "runs"> | null | undefined, briefs: readonly OwnBriefInfo[] | null | undefined): PrimaryAction | null {
+  const b = ownBriefs(batch, briefs).find((x) => x.status === "needs_site_selection");
+  return b ? { kind: "pick", label: pickASiteLabel(briefTitle(b)), href: briefHref(b.id), runId: b.runId } : null;
+}
+
+/* ---------- The rep's own runs without a brief row yet (GET /api/runs) ---------- */
+
+/** The company a run of the rep's own researches: its query (the company part), else its label without "Research: ". */
+export function ownRunCompany(run: Pick<RunView, "input" | "label">): string {
+  return run.input.query?.trim() || run.label.replace(/^Research:\s*/, "").trim() || run.label;
+}
+
+/** The plant location the rep asked for ("1350 Munger Rd, Bartlett, IL 60103"), from the run's hints; null without one. */
+export function ownRunLocation(run: Pick<RunView, "input">): string | null {
+  const h = "hints" in run.input ? run.input.hints : undefined;
+  if (!h) return null;
+  const has = (x: string | undefined): x is string => !!x && !!x.trim();
+  const tail = [h.expectedState, h.expectedZip].filter(has).map((x) => x.trim()).join(" ");
+  const text = [h.expectedStreet, h.expectedCity, tail].filter(has).map((x) => x.trim()).join(", ");
+  return text || null;
+}
+
+/** What a run of the rep's own shows while it has no brief row: its state, why (when it stopped short), and Retry. */
+export interface OwnRunState {
+  label: string;
+  icon: CellIcon;
+  tone: CellTone;
+  /** Queued or running: Research home polls GET /api/runs every 2 s meanwhile. */
+  active: boolean;
+  /** Why it stopped short (failed, setup needed, blocked …); null while it runs. */
+  reason: string | null;
+  /** A Retry button (POST /api/runs/<id>/retry) is offered. */
+  retry: boolean;
+}
+
+/**
+ * "Researching…" (running), "Queued", "Failed" with its reason and Retry, "Setup needed" / "Pending" (live research
+ * cannot run yet) with the reason; anything else keeps its run state and reason. `searchConfigured`: live research
+ * can run now.
+ */
+export function ownRunState(run: Pick<RunView, "status" | "statusReason" | "lastError" | "canRetry">, searchConfigured: boolean): OwnRunState {
+  const reason = run.statusReason?.trim() || run.lastError?.trim() || null;
+  switch (run.status) {
+    case "running":
+      return { label: RESEARCHING, icon: "running", tone: "info", active: true, reason: null, retry: false };
+    case "queued":
+      return { label: "Queued", icon: "queued", tone: "info", active: true, reason: null, retry: false };
+    case "failed":
+      return { label: "Failed", icon: "retry", tone: "bad", active: false, reason: reason ?? RESEARCH_FAILED, retry: run.canRetry };
+    case "pending":
+      return searchConfigured
+        ? { label: "Pending", icon: "pending", tone: "info", active: false, reason, retry: run.canRetry }
+        : { label: "Setup needed", icon: "setup", tone: "warn", active: false, reason, retry: false };
+    case "blocked":
+      return { label: "Blocked", icon: "blocked", tone: "bad", active: false, reason, retry: run.canRetry };
+    default:
+      return { label: "Nothing to open", icon: "empty", tone: "neutral", active: false, reason, retry: run.canRetry };
+  }
+}
 
 /**
  * The one orange action under the Research title. Before launch: "Run first research batch". Afterwards only
  * when something needs the rep: pick a site, retry a failed run, or run work left pending once search is configured.
+ * When the batch needs nothing, a brief of the rep's own that waits on a site choice gets it ("Pick a site ·
+ * <company>", newest first; `briefs` is GET /api/briefs, see ownPickAction).
  */
-export function primaryAction(batch: BatchView, rows: ResearchRow[], ctx: Pick<RowContext, "searchConfigured">): PrimaryAction | null {
+export function primaryAction(
+  batch: BatchView,
+  rows: ResearchRow[],
+  ctx: Pick<RowContext, "searchConfigured">,
+  briefs: readonly OwnBriefInfo[] = [],
+): PrimaryAction | null {
   if (!batch.launchedAt) return { kind: "launch", label: "Run first research batch" };
   for (const row of rows) {
     if (row.company.status === "needs_selection" && row.company.outputBriefId) {
-      return { kind: "pick", label: `Pick a site · ${row.name}`, href: briefHref(row.company.outputBriefId), runId: row.company.id };
+      return { kind: "pick", label: pickASiteLabel(row.name), href: briefHref(row.company.outputBriefId), runId: row.company.id };
     }
   }
   for (const row of rows) {
@@ -405,7 +503,7 @@ export function primaryAction(batch: BatchView, rows: ResearchRow[], ctx: Pick<R
     if (row.discovery?.status === "failed" && row.discovery.canRetry) return { kind: "retry", label: `Retry ${row.name} matches`, runId: row.discovery.id };
   }
   if (ctx.searchConfigured && batch.runs.some((r) => r.status === "pending")) return { kind: "relaunch", label: "Run pending research" };
-  return null;
+  return ownPickAction(batch, briefs);
 }
 
 /** Progress summary for the status line under the title once the batch is launched. */
@@ -420,7 +518,8 @@ export function batchProgress(batch: BatchView): { done: number; total: number; 
 
 /**
  * R3: when every finished cell (brief and matches) states the same provenance and date, the reference section says it
- * once ("All briefs and searches · Live research · Nov 19, 2026") and the cells drop it; otherwise each cell keeps its
+ * once ("Reference company briefs and searches · Live research · Nov 19, 2026": its scope is the reference rows, never
+ * the rep's own research listed under Your research) and the cells drop it; otherwise each cell keeps its
  * own. Qualifiers that are not provenance ("Gaps", "Setup needed", "Live pending") stay on their cells either way, and
  * unfinished cells are never covered by the shared line. Needs at least two finished cells.
  */

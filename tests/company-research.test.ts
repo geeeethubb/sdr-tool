@@ -157,7 +157,7 @@ describe("executeCompanyResearch — live research with inline pages", () => {
     expect(res.queries).toEqual([
       '"Acme Snacks"',
       "Acme Snacks manufacturing facility",
-      "Acme Snacks plant address",
+      "Acme Snacks locations plants address",
       'Acme Snacks co-packer OR "manufactured by"',
       "Acme Snacks packaging OR operations manager",
     ]);
@@ -263,6 +263,91 @@ describe("executeCompanyResearch — live research with inline pages", () => {
     expect(again.briefId).toBe(res.briefId);
     expect(count(db, `SELECT COUNT(*) AS n FROM briefs`)).toBe(1);
     expect(count(db, `SELECT COUNT(*) AS n FROM facilities`)).toBe(2);
+  });
+
+  it("selecting a site holds the write lock only for the few writes that save it (Turso ends long write transactions)", async () => {
+    const db = tmpDb();
+    const { runId, res } = await researchAcme(db);
+    db.prepare(`UPDATE runs SET status = 'needs_selection' WHERE id = ?`).run(runId);
+    const plantId = (db.prepare(`SELECT id FROM facilities WHERE city = 'Sacramento'`).get() as { id: string }).id;
+
+    // Track our own transaction depth and the statements each top-level transaction prepares.
+    let depth = 0;
+    const topLevel: { origin: string; statements: number }[] = [];
+    let reviewNested = false;
+    const origTx = db.transaction.bind(db);
+    const origPrepare = db.prepare.bind(db);
+    (db as unknown as { transaction: unknown }).transaction = (fn: (...a: unknown[]) => unknown) =>
+      origTx(function (this: unknown, ...a: unknown[]) {
+        const stack = new Error().stack ?? "";
+        // The review's own passes nest inside the review's transaction; inside any other transaction is the bug.
+        if (/revalidateWorkspace/.test(stack) && depth > 0 && topLevel[topLevel.length - 1].origin !== "review") reviewNested = true;
+        if (depth === 0) topLevel.push({ origin: /revalidateWorkspace/.test(stack) ? "review" : "other", statements: 0 });
+        depth++;
+        try {
+          return fn.apply(this, a);
+        } finally {
+          depth--;
+        }
+      });
+    (db as unknown as { prepare: unknown }).prepare = (sql: string) => {
+      if (depth > 0) topLevel[topLevel.length - 1].statements++;
+      return origPrepare(sql);
+    };
+
+    const view = selectBriefSite(db, res.briefId!, plantId);
+    expect(view.status).toBe("ready");
+    expect(view.facilityId).toBe(plantId);
+    // The credibility review runs after the choice is committed, never nested inside its write transaction.
+    expect(reviewNested).toBe(false);
+    expect(topLevel.some((t) => t.origin === "review")).toBe(true);
+    // Every other write transaction is short: no brief build or review inside it.
+    const longest = Math.max(...topLevel.filter((t) => t.origin === "other").map((t) => t.statements));
+    expect(longest).toBeLessThan(25);
+    const run = db.prepare(`SELECT status, input_json FROM runs WHERE id = ?`).get(runId) as { status: string; input_json: string };
+    expect(run.status).toBe("succeeded");
+    expect(JSON.parse(run.input_json).selectedFacilityId).toBe(plantId);
+  });
+
+  it("a site choice is still saved when marking the run ready fails afterwards (the batch pass repairs the run)", async () => {
+    const db = tmpDb();
+    const { runId, res } = await researchAcme(db);
+    db.prepare(`UPDATE runs SET status = 'needs_selection' WHERE id = ?`).run(runId);
+    const plantId = (db.prepare(`SELECT id FROM facilities WHERE city = 'Sacramento'`).get() as { id: string }).id;
+    db.exec(
+      `CREATE TRIGGER fail_run_ready BEFORE UPDATE OF status ON runs WHEN NEW.status = 'succeeded'
+       BEGIN SELECT RAISE(ABORT, 'simulated failure after the choice was saved'); END;`,
+    );
+    const errors: unknown[][] = [];
+    const orig = console.error;
+    console.error = (...a: unknown[]) => void errors.push(a);
+    try {
+      const view = selectBriefSite(db, res.briefId!, plantId);
+      expect(view.status).toBe("ready");
+      expect(view.facilityId).toBe(plantId);
+    } finally {
+      console.error = orig;
+    }
+    expect(errors.some((a) => String(a[0]).includes("[select-site]"))).toBe(true);
+    const run = db.prepare(`SELECT status, input_json FROM runs WHERE id = ?`).get(runId) as { status: string; input_json: string };
+    expect(run.status).toBe("needs_selection");
+    expect(JSON.parse(run.input_json).selectedFacilityId).toBe(plantId);
+  });
+
+  it("a candidate site that is no longer saved is a 400, not a server error", async () => {
+    const db = tmpDb();
+    const { res } = await researchAcme(db);
+    const brief = db.prepare(`SELECT candidates_json FROM briefs WHERE id = ?`).get(res.briefId!) as { candidates_json: string };
+    const ids = JSON.parse(brief.candidates_json) as string[];
+    db.prepare(`UPDATE briefs SET candidates_json = ? WHERE id = ?`).run(JSON.stringify([...ids, "fac_gone"]), res.briefId!);
+    let err: unknown = null;
+    try {
+      selectBriefSite(db, res.briefId!, "fac_gone");
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(BriefSelectionError);
+    expect((err as BriefSelectionError).status).toBe(400);
   });
 
   it("the batch lead's expected city selects the site without asking", async () => {

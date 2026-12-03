@@ -33,6 +33,12 @@ export function errorJson(status: number, error: string, code?: string, details?
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 }
 
+/**
+ * The 500 text for an unexpected error. It must not promise anything about what was saved: the handler does not know
+ * what the failed request did (a rep read the old "Your saved work is intact." as "this research was saved").
+ */
+export const INTERNAL_ERROR_MESSAGE = "Something went wrong on the server, so this may not have finished. Reload the page to see the current state.";
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Ctx = { params: Promise<any> };
 
@@ -133,7 +139,7 @@ export function handle<C extends Ctx = Ctx>(fn: (req: Request, ctx: C) => Promis
       if (e instanceof HttpError) return errorJson(e.status, e.message, e.code, e.details);
       if (e instanceof ZodError) return errorJson(400, "Invalid request", "validation", e.issues);
       console.error("[api]", req.method, new URL(req.url).pathname, e);
-      return errorJson(500, "Something went wrong on the server. Your saved work is intact.", "internal");
+      return errorJson(500, INTERNAL_ERROR_MESSAGE, "internal");
     }
   };
 }

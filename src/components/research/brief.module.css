@@ -127,6 +127,32 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* "Not one of these? Research the plant by its city or address": a plain line under the candidates, never a button. */
+.pickerMore {
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+/* "We didn't find a site at …. This brief covers …": the rep's location matched no site (under the title). */
+.locationMiss {
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.locationMiss p {
+  margin: 0;
+  min-width: 0;
+}
+.locationMiss a {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.locationMissIcon {
+  flex: none;
+  margin-top: 3px;
+}
 
 /* ---------- Local matches (reference briefs): what to open next ---------- */
 .local {

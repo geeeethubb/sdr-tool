@@ -749,8 +749,8 @@ match list). Pilot API fields are read when present (`fit`, `routeLine`, `askFor
     beneath; "Review M held" (→ `#needs-review`, "0 eligible" beneath); "0 matches" (→ `#edit-search`) with
     "Edit this search" (→ `/research?edit=<id>#find-similar`) and "K removed by validation" beneath. Unreviewed runs keep
     "View N matches". A blocked search whose brief exists offers "Open brief to confirm evidence" (R7).
-  - Provenance: one line "All briefs and searches · Live research · Nov 19, 2026" (`data-field="shared-provenance"`) when
-    every finished brief and search shares it; otherwise each cell keeps its own. "Gaps"/"Setup needed" stay per cell.
+  - Provenance: one line "Reference company briefs and searches · Live research · Nov 19, 2026" (`data-field="shared-provenance"`) when
+    every finished reference brief and search shares it; otherwise each cell keeps its own. "Gaps"/"Setup needed" stay per cell.
   - Text links in cells have no leading icon or trailing chevron.
   - Phone rows: "Company · City, ST" on one line, the two actions on the next, no cell labels (row ≤ 120 px at 390).
   - History rows: name · count · date (provenance in front of the date only when not live; fixtures always), a status
@@ -833,7 +833,7 @@ match list). Pilot API fields are read when present (`fit`, `routeLine`, `askFor
 | `/research` | research.openSearch "Open search" (0 matches) | 0 matches + Edit this search (beneath: N removed by validation) | `/^0 matches\b/`; `/^Edit this search\b/` | `ZERO_MATCHES`, `EDIT_THIS_SEARCH`, `removedLabel` (wave 0) | a finished search with nothing eligible or held |
 | `/research` | (new) | Open brief to confirm evidence | `/^Open brief to confirm evidence/` | `OPEN_BRIEF_TO_CONFIRM` | a match search is blocked and its brief exists |
 | `/research` | research.why "Why" | unchanged label; the source is now `<summary>Why</summary>` (no icon) | `Why` | literal in `BatchTable.tsx` | pending/partial/failed run |
-| `/research` | research.live / saved / fixture (per cell) | All briefs and searches · <provenance> (once) | text | `sharedProvenanceLabel`, `ALL_BRIEFS_AND_SEARCHES` (wave 0); `data-field="shared-provenance"` | every finished cell shares provenance and day (else per cell, unchanged words) |
+| `/research` | research.live / saved / fixture (per cell) | Reference company briefs and searches · <provenance> (once) | text | `sharedProvenanceLabel`, `REFERENCE_BRIEFS_AND_SEARCHES`; `data-field="shared-provenance"` | every finished cell shares provenance and day (else per cell, unchanged words) |
 | `/research` | (new) | Find plants · Research a company (shortcuts) | nav `Start new research`; links `Find plants`, `Research a company` | `START_NEW_RESEARCH`, `FIND_PLANTS`, `RESEARCH_A_COMPANY` (wave 0) | always |
 | `/research` | Reference intro paragraph | Use a reference company to find similar plants in the territory (<territory>). | text | `researchIntroText` | always |
 | `/research` | "East Bay matches" column | Matches | column header | `MATCHES_COLUMN` | desktop table |

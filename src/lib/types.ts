@@ -176,12 +176,34 @@ export interface TerritoryCheck {
 /* ------------------------------------------------------------------ */
 
 export interface CompanyResearchInput {
-  /** Name or domain the rep entered. */
+  /**
+   * Name or domain the rep entered — the company part only: a plant location typed into the name field ("Creative
+   * Werks 1350 Munger Rd Bartlett IL") is split off by POST /api/research into the hints below, so it never becomes
+   * part of the organization's name.
+   */
   query: string;
-  /** Optional hints from the batch definition (README leads to verify). */
+  /**
+   * Optional hints: the batch definition's README leads to verify, or the plant location the rep entered in Research
+   * a company (locationSource "rep"). Leads steer the prompt, the queries and site selection; none is stored as a
+   * fact on its own.
+   */
   hints?: {
     expectedCity?: string; // "Reno"
     expectedState?: string; // "NV"
+    /**
+     * Street line of the plant the rep means ("1350 Munger Rd"), parsed from the location they entered. Site
+     * selection prefers the candidate with the same house number and street before the city rule; a page that
+     * names this street in the hinted city can add it as an unconfirmed lead site.
+     */
+    expectedStreet?: string;
+    /** ZIP of the plant the rep means ("60103"), when they entered one. */
+    expectedZip?: string;
+    /**
+     * Who named the expected location: "rep" when the rep entered it in Research a company (the selection reason
+     * then says "Matched the location you entered: …"); absent for a batch definition's README lead ("Selected by
+     * batch lead: …").
+     */
+    locationSource?: "rep";
     relatedNames?: string[]; // aliases / operator / parent leads, e.g. ["Dare Foods"], ["WP Logistics"], ["Vero Foods","Courage Production"]
     seedUrls?: string[]; // README source links to read first
     extraQueries?: string[];

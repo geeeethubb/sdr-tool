@@ -44,6 +44,11 @@
  *    transport failure (a write, anything inside a transaction) is thrown as is, never repeated, and the next statement
  *    starts on a fresh connection. Statements prepared before a reconnect re-prepare themselves on the new connection.
  *    The auth token lives only in the reopen closure, never on the instance.
+ * 10. Remote mode never saves a partial transaction. A transaction whose stream was lost, or that the server ended
+ *    (sqld rolls back a write transaction older than 5 s when another writer waits), is marked lost: every later
+ *    statement in it throws RemoteTransactionLostError, even if an inner caller caught the first error, and it never
+ *    commits. Rollback failures never replace the caller's error. isRetryableTransactionError() tells callers when a
+ *    whole unit of work may simply be run again.
  *
  * The `libsql` module is loaded on first use only, so the default better-sqlite3 driver never loads its native binary.
  * Every connection counts its statements (stats()) so read paths can be costed for remote mode (~2 round trips per
@@ -109,6 +114,40 @@ export function isRemoteTransportError(e: unknown): boolean {
   return /Hrana\((?:Http|Stream)\b|connection closed before message completed|error sending request|connection reset|broken pipe|tcp connect error|STREAM_EXPIRED|stream (?:has )?expired|expired due to inactivity|stream not found/i.test(
     msg,
   );
+}
+
+/**
+ * Remote: the server ended the transaction this statement ran in (as opposed to an error about the statement). sqld
+ * rolls back a write transaction older than its timeout (5 s) when another writer waits for the lock; the statements
+ * after it then report the missing transaction or savepoint (docs/vercel/research-docs.md).
+ */
+export function isRemoteTransactionAbort(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : typeof e === "string" ? e : String((e as { message?: unknown } | null)?.message ?? "");
+  return /TRANSACTION_TIMEOUT|transaction (?:has )?timed[- ]?out|no transaction is active|no such savepoint/i.test(msg);
+}
+
+/**
+ * Thrown for a statement issued inside a transaction the server has already ended (a lost stream or a server-side
+ * abort that an inner caller caught). Without it the statement would run in autocommit and save a partial write.
+ */
+export class RemoteTransactionLostError extends Error {
+  constructor(readonly causeError: unknown) {
+    const why = causeError instanceof Error ? causeError.message : String(causeError);
+    super(`The database ended this transaction before it finished; nothing in it was saved (${why})`);
+    this.name = "RemoteTransactionLostError";
+  }
+}
+
+/**
+ * A failure that may go away if the work runs again: a lost connection, a transaction the server ended (lock
+ * timeout), or a busy database. Usually nothing was saved, but not always (a COMMIT whose reply was lost may have
+ * committed), so callers retry only work that is safe to repeat as a whole and never promise the rep it was not saved.
+ */
+export function isRetryableTransactionError(e: unknown): boolean {
+  if (e instanceof RemoteTransactionLostError || (e as { name?: unknown } | null)?.name === "RemoteTransactionLostError") return true;
+  if (isRemoteTransportError(e) || isRemoteTransactionAbort(e)) return true;
+  const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
+  return (typeof code === "string" && /^SQLITE_BUSY(_|$)/.test(code)) || (typeof message === "string" && /database is locked/i.test(message));
 }
 
 /** Statements whose execution cannot change data (safe to repeat after a transport failure). */
@@ -593,6 +632,12 @@ export class LibsqlCompatDatabase {
   private lastActive = Date.now();
   /** Remote: a transport failure left the connection unusable; replace it before the next use outside a transaction. */
   private stale = false;
+  /**
+   * Remote: the open transaction is gone (its stream was lost, or the server ended it) although an inner caller may
+   * have caught the error. Every later statement in it throws RemoteTransactionLostError and it never commits.
+   * Cleared when the outermost transaction call returns.
+   */
+  private txLost: unknown = null;
   private readonly idleMs: number;
   private reconnectCount = 0;
   /** Last value passed to defaultSafeIntegers() (re-applied to a new connection). */
@@ -641,7 +686,13 @@ export class LibsqlCompatDatabase {
    * that a transport failure left unusable. Never inside a transaction (its state lives on that connection).
    */
   freshen(): void {
-    if (this.mode !== "remote" || !this.isOpen || this.depth > 0) return;
+    if (this.mode !== "remote" || !this.isOpen) return;
+    if (this.depth > 0) {
+      // Never reconnect inside a transaction; and never let a statement run after the transaction is gone (it would
+      // autocommit on its own and leave a partial write behind).
+      if (this.txLost) throw new RemoteTransactionLostError(this.txLost);
+      return;
+    }
     // A broken connection is replaced on the wrapper's own depth alone: after a lost stream the native flag can still
     // say "in a transaction" although the server has ended it, and trusting it would keep the dead connection forever.
     if (this.stale) this.reconnect();
@@ -674,9 +725,15 @@ export class LibsqlCompatDatabase {
       this.lastActive = Date.now();
       return r;
     } catch (e) {
-      if (!isRemoteTransportError(e)) throw e;
+      if (!isRemoteTransportError(e)) {
+        // The server ended the transaction (lock timeout): nothing more may run in it, even if a caller catches this.
+        if (this.depth > 0 && isRemoteTransactionAbort(e)) this.txLost ??= e;
+        throw e;
+      }
       if (!repeatable || !this.isOpen || this.inTx()) {
         this.stale = true;
+        // The server discards a transaction whose stream is lost.
+        if (this.depth > 0) this.txLost ??= e;
         throw e;
       }
       this.reconnect();
@@ -853,6 +910,9 @@ export class LibsqlCompatDatabase {
       if (result && typeof (result as { then?: unknown }).then === "function") {
         throw new TypeError("Transaction function cannot return a promise");
       }
+      // Remote: the function caught an error that ended the transaction on the server. Committing now would commit
+      // nothing (or only the statements that ran in autocommit after it): fail instead.
+      if (this.txLost) throw new RemoteTransactionLostError(this.txLost);
       this.exec(nested ? `RELEASE ${sp}` : "COMMIT");
       return result;
     } catch (e) {
@@ -860,6 +920,7 @@ export class LibsqlCompatDatabase {
       throw e;
     } finally {
       this.depth--;
+      if (this.depth === 0) this.txLost = null;
     }
   }
 
@@ -867,9 +928,10 @@ export class LibsqlCompatDatabase {
     // Closed inside the transaction function: nothing to undo here (closing ended the transaction), and the native
     // connection must not be touched.
     if (!this.isOpen) return;
-    // Remote and the transport is gone: the server ends a transaction whose stream is lost, and trying to roll it back
-    // would only replace the caller's error with a transport one. The next use outside a transaction reconnects.
-    if (this.mode === "remote" && this.stale) return;
+    if (this.mode === "remote") {
+      this.undoRemote(nested, sp);
+      return;
+    }
     if (this.inner.inTransaction) {
       if (nested) {
         this.exec(`ROLLBACK TO ${sp}`);
@@ -877,15 +939,41 @@ export class LibsqlCompatDatabase {
       } else this.exec("ROLLBACK");
       return;
     }
-    // Remote: the native flag mirrors the server's autocommit state; if it ever lags, still try to end our own
-    // transaction so the connection is not left inside it. An error here only means nothing was open.
-    if (this.mode === "remote" && !nested) {
+  }
+
+  /**
+   * Remote rollback. Never replaces the caller's error: a failed ROLLBACK TO / ROLLBACK only tells us the server has
+   * already ended the transaction (lock timeout) or the stream is gone.
+   * - Transport gone (stale): the server discards a transaction whose stream is lost; rolling back would only fail
+   *   again. The next use outside a transaction reconnects.
+   * - Nested: roll back to the savepoint. If that fails, the whole transaction is gone: mark it lost so the outer
+   *   level fails too instead of carrying on in autocommit.
+   * - Top level: ROLLBACK; when the transaction was lost or the ROLLBACK fails, replace the connection before its next
+   *   use, because the native "in a transaction" flag may lag behind the server after a failed request.
+   */
+  private undoRemote(nested: boolean, sp: string): void {
+    if (this.stale) return;
+    const raw = (sql: string) => {
+      this.counters.exec++;
+      this.inner.exec(sql);
+    };
+    if (nested) {
+      if (this.txLost) return;
       try {
-        this.exec("ROLLBACK");
-      } catch {
-        /* no transaction was open */
+        raw(`ROLLBACK TO ${sp}`);
+        raw(`RELEASE ${sp}`);
+      } catch (e) {
+        this.txLost = e;
       }
+      return;
     }
+    try {
+      raw("ROLLBACK");
+    } catch {
+      this.stale = true; // nothing was open on the server, or the stream is gone
+      return;
+    }
+    if (this.txLost) this.stale = true;
   }
 
   /**

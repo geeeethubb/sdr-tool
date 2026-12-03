@@ -5,7 +5,12 @@
  *  - A fact belongs to a site only when the same page states that site's street address. On a single-address
  *    page every fact belongs to that site; on a multi-address page a fact belongs to the nearest address within
  *    a short window. Anything else is a company-level statement.
- *  - Phones are routes, never fax lines. A person gets a route only when a number is printed right next to them.
+ *  - Phones are routes, never fax lines. A person gets a route only when a number is printed right next to them and
+ *    the number's own address is theirs (company.ts).
+ *  - On a page that is not the company's own, an address is a site of the company only when the page ties it to the
+ *    company (addressNamedWithCompany): a village agenda's letterhead is not a plant. Facts printed with such a
+ *    set-aside address (in its paragraph) stay with it and are dropped (factAddress): its switchboard is never the
+ *    company's line.
  */
 import type { DB } from "../db";
 import type { EvidenceStatus, FacilityType, PhoneKind, Provenance, RouteType, TagKind } from "../types";
@@ -28,7 +33,8 @@ import type {
   ExtractedRole,
   ExtractedTag,
 } from "./types";
-import { cap } from "./researchUtil";
+import { extractAddresses } from "./extract";
+import { cap, namesMentioned } from "./researchUtil";
 import { isCompanyDescription } from "../review/evidence";
 import { classifyRouteType, routeFactsFor } from "../review/routes";
 
@@ -118,20 +124,211 @@ export function siteTagsFor(doc: PageDoc, addr: ExtractedAddress, addresses: Ext
   return doc.facts.tags.filter((t) => !isCompanyDescription(t.quote) && sameAddress(nearestAddress(addresses, quoteIndex(doc.text, t.quote)), addr));
 }
 
-/** Tags on the page that no address claims (company-level statements), including company descriptions. */
-export function companyLevelTags(doc: PageDoc, addresses: ExtractedAddress[]): ExtractedTag[] {
-  if (!addresses.length) return doc.facts.tags;
-  return doc.facts.tags.filter((t) => isCompanyDescription(t.quote) || !nearestAddress(addresses, quoteIndex(doc.text, t.quote)));
+/** A blank line: where a paragraph ends. */
+const BLANK_LINE_RE = /\n[ \t\r]*\n/;
+
+/** Are two page offsets in different paragraphs (a blank line between them)? */
+function inOtherParagraphs(text: string, a: number, b: number): boolean {
+  return BLANK_LINE_RE.test(text.slice(Math.max(0, Math.min(a, b)), Math.max(a, b)));
 }
 
-/** Facility type stated for an address (nearest type mention; production beats a bare office mention). */
+/**
+ * The address a fact printed at `index` of `text` belongs to, when only some of the page's addresses are the
+ * company's sites (`sites`, a subset of `all`: a third-party page's letterhead was set aside by
+ * addressNamedWithCompany). Distance decides among ALL the page's addresses, so a fact printed with the letterhead
+ * stays with the letterhead:
+ *  - a site address: the fact is that site's;
+ *  - null: no address is near it — a company-level statement;
+ *  - undefined: it is printed with an address that is not the company's (the Village Hall's switchboard under its
+ *    letterhead) — not the company's fact at all, so it is dropped, never moved to the company's remaining site.
+ * A set-aside address keeps only the facts of its own paragraph: a statement printed after a blank line below the
+ * letterhead is the page's text about the company (company-level), not the letterhead's. When every address is a site
+ * this is nearestAddress (a page's only address takes every fact on it). A lone set-aside address takes only the
+ * facts printed near it; the rest of the page is company-level.
+ */
+export function factAddress(
+  all: ExtractedAddress[],
+  sites: ExtractedAddress[],
+  index: number,
+  text: string,
+  names: string[] = [],
+): ExtractedAddress | null | undefined {
+  if (sites.length === all.length) return nearestAddress(sites, index);
+  if (index < 0) return null;
+  const a = all.length === 1 ? (Math.abs(all[0].index - index) <= NEAR_ADDRESS_WINDOW ? all[0] : null) : nearestAddress(all, index);
+  if (!a) return null;
+  if (sites.includes(a)) return a;
+  // Nearest to a set-aside address: dropped, unless the fact sits in a later paragraph that itself names the company
+  // (a company statement below the letterhead). A paragraph break alone is not enough: rendered pages often put a
+  // blank line between letterhead lines, and the Village Hall's switchboard must never become the company's line.
+  return inOtherParagraphs(text, a.index, index) && namesMentioned(paragraphAt(text, index), names).length ? null : undefined;
+}
+
+/** The paragraph (text between blank lines) around an offset. */
+function paragraphAt(text: string, index: number): string {
+  const i = Math.max(0, Math.min(index, text.length));
+  let start = 0;
+  let end = text.length;
+  for (const m of text.matchAll(/\n[ \t\r]*\n/g)) {
+    const from = m.index ?? 0;
+    const to = from + m[0].length;
+    if (to <= i) start = to;
+    else if (from >= i) {
+      end = from;
+      break;
+    }
+  }
+  return text.slice(start, end);
+}
+
+/**
+ * Tags on the page that no address claims (company-level statements), including company descriptions. `sites` are
+ * the addresses that are the company's sites when not all of `addresses` are (factAddress): a tag printed with a
+ * set-aside letterhead is neither a site's nor the company's.
+ */
+export function companyLevelTags(doc: PageDoc, addresses: ExtractedAddress[], sites: ExtractedAddress[] = addresses, names: string[] = []): ExtractedTag[] {
+  if (!addresses.length) return doc.facts.tags;
+  return doc.facts.tags.filter((t) => isCompanyDescription(t.quote) || factAddress(addresses, sites, quoteIndex(doc.text, t.quote), doc.text, names) === null);
+}
+
+/**
+ * Where a facility-type mention sits on the page: the type word itself when the extractor recorded it, else the start
+ * of its quote. Anchoring on the word (not the sentence start) keeps "… request for Acme LLC, a co-packer, at 1460
+ * Brummel Avenue" on 1460 Brummel instead of an address printed just above the sentence.
+ */
+function typeIndex(doc: PageDoc, t: ExtractedFacilityType): number {
+  return typeof t.index === "number" && t.index >= 0 && t.index < doc.text.length ? t.index : quoteIndex(doc.text, t.quote);
+}
+
+/**
+ * Facility type stated for an address (nearest type mention; production beats a bare office mention). Only the
+ * mentions this address owns count (the nearest address within the window, or the page's only address), and of each
+ * type only the first one the page prints: a descriptive sentence ("Our production plant bakes crackers") stays the
+ * evidence even when a bare label ("Plant: 100 Industrial Way") sits closer, while on a page listing two plants each
+ * address still gets the type printed next to it.
+ */
 export function facilityTypeFor(doc: PageDoc, addr: ExtractedAddress, addresses: ExtractedAddress[]): ExtractedFacilityType | null {
-  const own = doc.facts.facilityTypes.filter((t) => sameAddress(nearestAddress(addresses, quoteIndex(doc.text, t.quote)), addr));
+  const firstOfType = new Map<string, ExtractedFacilityType>();
+  for (const t of doc.facts.facilityTypes) {
+    if (!firstOfType.has(t.type) && sameAddress(nearestAddress(addresses, typeIndex(doc, t)), addr)) firstOfType.set(t.type, t);
+  }
+  const own = [...firstOfType.values()];
   if (!own.length) return null;
   const operating = own.filter((t) => t.type !== "brand_office" && t.type !== "unconfirmed");
   const pool = operating.length ? operating : own;
-  pool.sort((a, b) => Math.abs(quoteIndex(doc.text, a.quote) - addr.index) - Math.abs(quoteIndex(doc.text, b.quote) - addr.index));
+  pool.sort((a, b) => Math.abs(typeIndex(doc, a) - addr.index) - Math.abs(typeIndex(doc, b) - addr.index));
   return pool[0];
+}
+
+/** Lines (non-empty, trimmed) of `text` that end at or before `lineStart`, nearest first. */
+function linesAbove(text: string, lineStart: number, max: number): string[] {
+  const out: string[] = [];
+  let end = lineStart - 1; // the "\n" that ends the line above
+  while (end > 0 && out.length < max) {
+    const start = text.lastIndexOf("\n", end - 1) + 1;
+    const line = text.slice(start, end).trim();
+    if (line) out.push(line);
+    end = start - 1;
+  }
+  return out;
+}
+
+/** How far before an address (in its paragraph) the company's name still ties the address to it. */
+const NAMED_BEFORE_WINDOW = 300;
+/** How many non-empty lines above an address a listing's name heading may sit ("Acme LLC\nCo-packer\n\nAddress:\n…"). */
+const NAMED_LINES_ABOVE = 4;
+/** A label that states a site's address ("Location: 480 Terminal St, …", "Address:\n1350 Munger Rd"): never a letterhead's. */
+const SITE_LABEL_RE = /^(?:job\s+|work\s+|plant\s+|facility\s+|site\s+)?(?:location|address|plant|facility|site|warehouse)\s*[:–—-]?$/i;
+
+/** The address is stated under a site label, on its own line ("Location: …") or on the line right above it ("Address:"). */
+function siteLabelled(text: string, index: number, lineStart: number): boolean {
+  const label = text.slice(lineStart, index).trim();
+  if (label) return SITE_LABEL_RE.test(label);
+  const above = linesAbove(text, lineStart, 1)[0];
+  return !!above && SITE_LABEL_RE.test(above);
+}
+
+/**
+ * Where the page has named the company by: the end of its first mention (the earliest word boundary by which the
+ * text names it); -1 when the text never names it.
+ */
+function firstMentionEnd(text: string, names: string[]): number {
+  let start = 0;
+  for (const line of text.split("\n")) {
+    if (namesMentioned(line, names).length) {
+      const ends: number[] = [];
+      const re = /[^A-Za-z0-9'’&]+/g;
+      for (let m = re.exec(line); m; m = re.exec(line)) ends.push(m.index);
+      ends.push(line.length);
+      // Naming is monotonic over prefixes that end at a word boundary: the first one that names the company.
+      let lo = 0;
+      let hi = ends.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (namesMentioned(line.slice(0, ends[mid]), names).length) hi = mid;
+        else lo = mid + 1;
+      }
+      return start + ends[lo];
+    }
+    start += line.length + 1;
+  }
+  return -1;
+}
+
+/**
+ * Where the text that may name this address's company begins: the start of the nearest other address the page prints
+ * before it (0 when none). Whatever is named before that address is that address's — the entry above in a directory
+ * listing, the company's own item above a footer letterhead — not this one's.
+ */
+function afterPreviousAddress(addresses: ExtractedAddress[], addr: ExtractedAddress, index: number): number {
+  let from = 0;
+  for (const o of addresses) {
+    if (o !== addr && o.index < index && !sameAddress(o, addr)) from = Math.max(from, o.index);
+  }
+  return from;
+}
+
+/**
+ * Is the company named where this address is stated (third-party pages, U1 attribution)? A page that is not the
+ * company's own may print its own letterhead, masthead, meeting place or store address above whatever it says about
+ * the company; that address is not the company's site. Only the letterhead is set aside — an address the page ties to
+ * the company in any of these ways is kept:
+ *  - the address's own sentence names the company ("… request for Acme LLC, a co-packer, at 1460 Brummel Avenue,
+ *    Elk Grove Village, IL 60007");
+ *  - the company is named in the ~300 characters before it, in the same paragraph (no blank line between): a news
+ *    story's previous sentence, a label on its line ("Acme LLC — our Bartlett plant is at 1350 Munger Rd …");
+ *  - the company is named in one of the few non-empty lines above it: a listing or directory profile whose name
+ *    heads the entry, blank lines and field labels between ("Acme LLC\n\nCo-packer\n\nAddress:\n1350 Munger Rd …");
+ *  - the page's title names the company and the address is not in the page's leading block before the text first
+ *    names the company (where a third party prints its letterhead or masthead) — a page about the company that
+ *    lists its plants, on a domain unlike the company's name (a parent's site) — or it is, but stated under a site
+ *    label ("Location: 480 Terminal St, …" atop a job posting titled for the company), which no letterhead carries.
+ * For the paragraph and the lines above, the company's name must be the nearest thing named before the address: no
+ * other address of the page is printed between them. The next entries of a directory listing after the company's, and
+ * a footer letterhead below the company's item (which states the plant's own address), are not tied to it.
+ * A letterhead ("VILLAGE OF ELK GROVE VILLAGE\n901 Wellington Avenue, …" atop an agenda titled "Village Board
+ * Agenda") is none of these. `names` are the org set's names and aliases; the page's addresses are its extracted
+ * facts' (read from the text when the doc carries none).
+ */
+export function addressNamedWithCompany(
+  doc: Pick<PageDoc, "text"> & { title?: string | null; facts?: Pick<ExtractedFacts, "addresses"> },
+  addr: ExtractedAddress,
+  names: string[],
+): boolean {
+  if (namesMentioned(addr.quote, names).length) return true;
+  const text = doc.text;
+  const index = Math.max(0, Math.min(addr.index, text.length));
+  const from = Math.min(index, afterPreviousAddress(doc.facts?.addresses ?? extractAddresses(text), addr, index));
+  const paragraph = text.slice(Math.max(from, index - NAMED_BEFORE_WINDOW), index).split(BLANK_LINE_RE).pop() ?? "";
+  if (namesMentioned(paragraph, names).length) return true;
+  const lineStart = text.lastIndexOf("\n", index - 1) + 1;
+  // The lines above, cut where the previous address begins (none when it is printed on this address's own line).
+  if (linesAbove(text.slice(from), lineStart - from, NAMED_LINES_ABOVE).some((l) => namesMentioned(l, names).length > 0)) return true;
+  if (doc.title && namesMentioned(doc.title, names).length) {
+    const named = firstMentionEnd(text, names);
+    return named < 0 || index >= named || siteLabelled(text, index, lineStart);
+  }
+  return false;
 }
 
 export function formatAddress(a: ExtractedAddress): string {

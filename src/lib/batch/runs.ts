@@ -752,7 +752,9 @@ export function markRunBriefReady(
     recordSufficiency(db, runId, o.briefId, o.sufficientForDiscovery, nextStatus, now);
     audit(db, "run", runId, "brief_ready", { briefId: o.briefId, status: nextStatus });
   }).immediate();
-  afterRun(db, runId);
+  // Re-queueing dependents is bookkeeping after the run is already ready: never fail the rep's site choice over it
+  // (the batch pass re-queues them later), as executeRun does.
+  afterRunSafely(db, runId);
   return getRunView(db, runId);
 }
 

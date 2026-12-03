@@ -229,6 +229,8 @@ export interface ExtractedTag {
 export interface ExtractedFacilityType {
   type: FacilityType;
   quote: string;
+  /** Char offset of the type word itself (the quote starts at its sentence); absent on facts built elsewhere. */
+  index?: number;
 }
 
 export interface ExtractedRelationship {

@@ -59,10 +59,13 @@ export function openHashTarget(id: string, opts: { focus?: boolean; block?: Scro
 
 /** The first field a keyboard user types into inside a form section. */
 const FIRST_FIELD = "input:not([type=hidden]):not([disabled]), select, textarea";
+/** A field the form marks as the one to land on instead (Research a company prefilled with a company: its location field). */
+const LANDING_FIELD = "[data-first-field]:not([disabled])";
 
 /**
  * Land on a form (B10: /research#find-similar, the Edit this search form): scroll the section (an element or its id)
- * below the sticky header and focus its first field. False when the section is not on the page.
+ * below the sticky header and focus its first field — or the field the form marks with data-first-field, when the
+ * part already filled in is not where the rep types next. False when the section is not on the page.
  */
 export function focusFirstField(target: string | HTMLElement | null | undefined): boolean {
   if (typeof document === "undefined" || !target) return false;
@@ -72,7 +75,7 @@ export function focusFirstField(target: string | HTMLElement | null | undefined)
   const top = el.getBoundingClientRect().top;
   const offset = headerOffset() + 8;
   if (top < offset) window.scrollBy({ top: top - offset, behavior: "auto" });
-  el.querySelector<HTMLElement>(FIRST_FIELD)?.focus({ preventScroll: true });
+  (el.querySelector<HTMLElement>(LANDING_FIELD) ?? el.querySelector<HTMLElement>(FIRST_FIELD))?.focus({ preventScroll: true });
   return true;
 }
 

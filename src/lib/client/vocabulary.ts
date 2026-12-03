@@ -389,9 +389,14 @@ export const OPEN_CALL_QUEUE = "Open call queue";
 export const FIND_PLANTS = "Find plants";
 export const FIND_OTHER_PLANTS = "Find other plants";
 export const RESEARCH_A_COMPANY = "Research a company";
+/** Research a company's optional second field: the plant the rep means (POST /api/research `location`). */
+export const PLANT_LOCATION_LABEL = "Plant city or address (optional)";
+export const PLANT_LOCATION_PLACEHOLDER = "e.g. Bartlett, IL or 1350 Munger Rd, Bartlett, IL";
+/** The site picker's way out when the plant the rep means is not among the candidates. */
+export const NOT_ONE_OF_THESE = "Not one of these?";
+export const RESEARCH_THE_PLANT = "Research the plant by its city or address";
 export const BUILD_FIRST_CALL_LIST = "Build your first call list";
 export const NO_ELIGIBLE_YET = "No eligible facilities yet";
-export const ALL_BRIEFS_AND_SEARCHES = "All briefs and searches";
 export const ZERO_MATCHES = "0 matches";
 export const LAST_OPENED = "Last opened";
 // Shared by more than one wave-1 owner (rule 7), so they are wave-0 exports:
@@ -693,9 +698,12 @@ export function researchIntroText(territoryName: string | null | undefined): str
     ? `Use a reference company to find similar plants in the territory (${t}).`
     : "Use a reference company to find similar plants in the territory.";
 }
-/** One provenance line for every finished brief and search when they all share it (R3). */
+/**
+ * One provenance line for every finished reference brief and search when they all share it (R3). It names its scope,
+ * the reference companies (REFERENCE_BRIEFS_AND_SEARCHES), so it never reads as covering the rep's own research.
+ */
 export function sharedProvenanceLabel(provenance: string): string {
-  return `${ALL_BRIEFS_AND_SEARCHES} · ${provenance}`;
+  return `${REFERENCE_BRIEFS_AND_SEARCHES} · ${provenance}`;
 }
 /** A blocked discovery whose brief exists: its next step (R7). */
 export const OPEN_BRIEF_TO_CONFIRM = "Open brief to confirm evidence";
@@ -994,3 +1002,39 @@ export const COUNTING_RULES: readonly string[] = [
   "Research to first dial is the median time from a facility's first research to its first dial (or its first saved call, when that came first).",
 ];
 // </wave1:UI-CALLS>
+
+// <fix:RESEARCH-HOME-OWN>
+/*
+ * Research home: the rep's own research. A company researched by name ("Research a company") is not a reference
+ * company: the reference rows only ever show the first batch. So the rep's own briefs get their own list right under
+ * the reference section, the shared provenance line names the reference companies as its scope, and a brief of the
+ * rep's own that waits on a site choice can be the one action under the title. A run of the rep's own that has no
+ * brief yet (still going, or stopped short) is listed at the top of that list, so it is findable after leaving the page.
+ */
+/** Scope of the reference section's shared provenance line: the reference companies' results only. */
+export const REFERENCE_BRIEFS_AND_SEARCHES = "Reference company briefs and searches";
+/** Heading of the rep's own briefs on Research (not produced by the reference batch), newest first. */
+export const YOUR_RESEARCH = "Your research";
+/** Link from Your research to the full Briefs list in Research history (#history-briefs, opened on arrival). */
+export const SEE_ALL_BRIEFS = "See all briefs";
+/** The one action under the Research title when a brief waits on a site choice: "Pick a site · Creative Werks". */
+export function pickASiteLabel(company: string): string {
+  return `Pick a site · ${company}`;
+}
+/** A run of the rep's own still going (Your research): "Creative Werks · Researching…". */
+export const RESEARCHING = "Researching…";
+/** A failed run of the rep's own that recorded no reason. */
+export const RESEARCH_FAILED = "Research failed.";
+// </fix:RESEARCH-HOME-OWN>
+
+// <fix:RESEARCH-TARGETING>
+/**
+ * The brief's notice when the plant location the rep entered in Research a company matches none of the sites research
+ * found (never a silent pick of another plant): "We didn't find a site at 1350 Munger Rd, Bartlett, IL. This brief
+ * covers 1470 Brummel Avenue, Elk Grove Village, IL 60007." Without `site` (the rep picks one, or none was found)
+ * only the first sentence.
+ */
+export function locationMissText(location: string, site: string | null): string {
+  return site ? `We didn't find a site at ${location}. This brief covers ${site}.` : `We didn't find a site at ${location}.`;
+}
+// </fix:RESEARCH-TARGETING>

@@ -60,6 +60,7 @@ import {
   SAY_THIS,
   SCRIPTS,
   SEARCH_NAME_LABEL,
+  SEE_ALL_BRIEFS,
   SHOW_HIDDEN,
   SOURCES_NEEDING_NAME,
   TERRITORY_LABEL,
@@ -68,6 +69,7 @@ import {
   VERIFY_FIRST,
   VERIFY_IDENTITY,
   WHY_IT_FITS,
+  YOUR_RESEARCH,
   ZERO_MATCHES,
 } from "@/lib/client/vocabulary";
 import { QUEUE_CHIPS, type QueueChip } from "@/components/calls/queue";
@@ -267,7 +269,11 @@ export const CONTROLS = {
     savedSearches: ctl(R, "disclosure", "Saved searches", { name: /^Saved searches/, source: 'title="Saved searches"' }),
     briefs: ctl(R, "disclosure", "Briefs", { name: /^Briefs/, source: 'title="Briefs"' }),
     savedRecords: ctl(R, "disclosure", "Saved public records", { name: /^Saved public records/, source: 'title="Saved public records"' }),
-    // Said once for the whole section ("All briefs and searches · Live research · <date>") when every result shares it.
+    // The rep's own research (Research a company), between the reference companies and the tools; newest first.
+    yourResearch: ctl(R, "heading", YOUR_RESEARCH, { source: "{YOUR_RESEARCH}", when: "a company was researched by name" }),
+    seeAllBriefs: ctl(R, "link", SEE_ALL_BRIEFS, { source: "{SEE_ALL_BRIEFS}", when: "a company was researched by name" }),
+    // Said once for the reference section ("Reference company briefs and searches · Live research · <date>") when every
+    // reference result shares it.
     live: ctl(R, "text", PROVENANCE_LABEL.live, { name: new RegExp(esc(PROVENANCE_LABEL.live)), source: "PROVENANCE_LABEL.live" }),
     saved: ctl(R, "text", PROVENANCE_LABEL.saved, { name: new RegExp(esc(PROVENANCE_LABEL.saved)), source: "PROVENANCE_LABEL.saved" }),
     fixture: ctl(R, "text", PROVENANCE_LABEL.fixture, { source: "PROVENANCE_LABEL.fixture", when: "fixture (test) search only" }),
@@ -603,7 +609,7 @@ export const GUIDE_CHAPTERS: readonly GuideChapter[] = [
         parts: t`${Rs.findPlantsShortcut} and ${Rs.researchCompanyShortcut} beside the title jump to the two forms. For one company by name, use ${Rs.researchCompany}: type it in ${Rs.nameOrDomain} and choose ${Rs.researchButton}; you land on its brief. For local plants, use ${Rs.findSimilar}: describe them in ${Rs.whatToFind}, optionally pick a ${Rs.referenceBrief}, and choose ${Rs.findPlants}; you land on its match list.`,
       },
       {
-        parts: t`To resume earlier work, open ${Rs.history}: ${Rs.savedSearches}, ${Rs.briefs} and ${Rs.savedRecords} list each saved result with its date. A reference brief also lists its searches under ${B.localMatches}.`,
+        parts: t`To resume earlier work: companies you researched by name are listed under ${Rs.yourResearch}, newest first, each with its state; ${Rs.seeAllBriefs} opens the full list. Everything is also under ${Rs.history}: ${Rs.savedSearches}, ${Rs.briefs} and ${Rs.savedRecords} list each saved result with its date. A reference brief also lists its searches under ${B.localMatches}.`,
       },
       {
         parts: t`When a run is empty or unsuccessful: ${Rs.setupNeeded} links to Settings and ${Rs.setupLine} names the fix, while saved research stays open. ${Rs.retry} runs a failed run again (open ${Rs.why} first for the reason). ${Rs.zeroMatches} means the search succeeded and found nothing eligible; ${Rs.reviewHeld} means everything found is held for review.`,

@@ -177,6 +177,13 @@ export interface BatchView {
 
 /** POST /api/runs/[id]/retry -> RunView (202 while running) */
 
+/**
+ * GET /api/runs -> the rep's own "Research a company" runs (no batch) that have no brief yet or are queued, running,
+ * pending or failed: newest first, at most 10, from the last 14 days (src/lib/batch/views.ts ownRunsView). Research
+ * home lists them at the top of Your research so a run left while it was going is findable on return.
+ */
+export type OwnRunsView = RunView[];
+
 /* ------------------------------------------------------------------ */
 /* Research & briefs                                                   */
 /* ------------------------------------------------------------------ */
@@ -184,6 +191,11 @@ export interface BatchView {
 /** POST /api/research */
 export interface ResearchRequest {
   query: string; // company name or domain
+  /**
+   * Optional plant location the rep means ("Bartlett, IL", "1350 Munger Rd, Bartlett, IL 60103"; squished, at most
+   * 200 characters). Becomes the run's location hints; omitted or empty keeps the name-only research.
+   */
+  location?: string | null;
 }
 export interface StartedRun {
   runId: string;

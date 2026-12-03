@@ -95,7 +95,7 @@
   color: var(--text-2);
   max-width: var(--measure);
 }
-/* "All briefs and searches · Live research · Nov 19, 2026": said once when every result shares it. */
+/* "Reference company briefs and searches · Live research · Nov 19, 2026": said once when every result shares it. */
 .sharedProvenance {
   margin: 0 0 8px;
   font-size: var(--fs-meta);
@@ -342,6 +342,61 @@ a.stateLink:hover .stateLabel {
   }
 }
 
+/* ---------- Your research: the rep's own briefs, history rows under a section title ---------- */
+.own {
+  margin-top: var(--space-task, 32px);
+}
+.ownHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin-bottom: 8px;
+}
+.ownHead .metaLink {
+  font-size: var(--fs-meta);
+}
+/* A run of the rep's own with no brief yet: the company is plain text (nothing to open), its state beside it. */
+.ownRunName {
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.ownRunState {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+}
+/* Why it stopped short ("Failed" / "Setup needed"): a full-width line under the row. */
+.ownRunReason {
+  margin: 4px 0 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  max-width: var(--measure);
+  overflow-wrap: anywhere;
+}
+
+/* The one action under the title when its label carries a name the rep typed ("Pick a site · <company>", up to 200
+   characters): never wider than the bar; the name ends in an ellipsis on one line, and the link keeps the whole label
+   as its text (accessible name) and its title. */
+.primaryPick {
+  max-width: 100%;
+  min-width: 0;
+}
+.primaryPick svg {
+  flex: none;
+}
+.primaryLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---------- Research tools (white) ---------- */
 .secondary {
   display: grid;
@@ -375,6 +430,10 @@ a.stateLink:hover .stateLabel {
 .toolForm .grow {
   flex: 1 1 220px;
   min-width: 0;
+}
+/* A field that takes a whole row of the form (Research a company's name; the location shares the next row with the button). */
+.toolForm .fullRow {
+  flex-basis: 100%;
 }
 .toolStatus {
   margin-top: 10px;
@@ -417,8 +476,13 @@ a.stateLink:hover .stateLabel {
 .historyGroup {
   border-top: 1px solid var(--divider);
 }
-.historyGroup:last-child {
+/* last-of-type: a load error (.historyAlert, a div) may follow the last group. */
+.historyGroup:last-of-type {
   border-bottom: 1px solid var(--divider);
+}
+/* A list that failed to load: its notice and Retry stay visible under the closed group. */
+.historyAlert {
+  margin: 4px 0 12px;
 }
 .historyGroup > summary {
   display: flex;
@@ -535,6 +599,7 @@ a.stateLink:hover .stateLabel {
     grid-column: 1 / -1;
   }
   .history,
+  .own,
   .secondary {
     margin-top: var(--space-task, 28px);
   }
